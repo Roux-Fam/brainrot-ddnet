@@ -21,10 +21,12 @@ bool IsValidGameTile(int Index)
 		Index == TILE_FREEZE ||
 		(Index >= TILE_UNFREEZE && Index <= TILE_DUNFREEZE) ||
 		(Index >= TILE_LFREEZE && Index <= TILE_LUNFREEZE) ||
+		Index == TILE_BRAINTEE_SPAWN_TIER3 ||
 		(Index >= TILE_WALLJUMP && Index <= TILE_SOLO_DISABLE) ||
 		(Index >= TILE_REFILL_JUMPS && Index <= TILE_STOPA) ||
 		(Index >= TILE_CP && Index <= TILE_THROUGH_DIR) ||
 		(Index >= TILE_OLDLASER && Index <= TILE_UNLOCK_TEAM) ||
+		(Index >= TILE_BRAINTEE_SPAWN_TIER1 && Index <= TILE_BRAINTEE_SPAWN_TIER2) ||
 		(Index >= TILE_NPC_DISABLE && Index <= TILE_NPH_DISABLE) ||
 		(Index >= TILE_TELE_GUN_ENABLE && Index <= TILE_TELE_GUN_DISABLE) ||
 		(Index >= TILE_TELE_GRENADE_ENABLE && Index <= TILE_TELE_GRENADE_DISABLE) ||
@@ -43,10 +45,12 @@ bool IsValidFrontTile(int Index)
 		Index == TILE_FREEZE ||
 		(Index >= TILE_UNFREEZE && Index <= TILE_DUNFREEZE) ||
 		(Index >= TILE_LFREEZE && Index <= TILE_LUNFREEZE) ||
+		Index == TILE_BRAINTEE_SPAWN_TIER3 ||
 		(Index >= TILE_WALLJUMP && Index <= TILE_SOLO_DISABLE) ||
 		(Index >= TILE_REFILL_JUMPS && Index <= TILE_STOPA) ||
 		(Index >= TILE_CP && Index <= TILE_THROUGH_DIR) ||
 		(Index >= TILE_OLDLASER && Index <= TILE_UNLOCK_TEAM) ||
+		(Index >= TILE_BRAINTEE_SPAWN_TIER1 && Index <= TILE_BRAINTEE_SPAWN_TIER2) ||
 		(Index >= TILE_NPC_DISABLE && Index <= TILE_NPH_DISABLE) ||
 		(Index >= TILE_TELE_GUN_ENABLE && Index <= TILE_ALLOW_BLUE_TELE_GUN) ||
 		(Index >= TILE_TELE_GRENADE_ENABLE && Index <= TILE_TELE_GRENADE_DISABLE) ||
@@ -146,6 +150,7 @@ bool IsValidEntity(int Index)
 	return (
 		(Index >= ENTITY_SPAWN && Index <= ENTITY_LASER_O_FAST) ||
 		(Index >= ENTITY_PLASMAE && Index <= ENTITY_ARMOR_LASER) ||
+		(Index >= ENTITY_BRAINTEE_SPAWN_TIER1 && Index <= ENTITY_BRAINTEE_SPAWN_TIER3) ||
 		(Index >= ENTITY_DRAGGER_WEAK && Index <= ENTITY_DRAGGER_STRONG_NW) ||
 		Index == ENTITY_DOOR);
 }

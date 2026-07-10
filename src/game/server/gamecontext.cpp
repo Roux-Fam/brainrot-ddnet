@@ -2,6 +2,7 @@
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
 #include "gamecontext.h"
 
+#include "braintee/braintee_tiles.h"
 #include "entities/character.h"
 #include "gamemodes/ddnet.h"
 #include "gamemodes/mod.h"
@@ -1160,6 +1161,8 @@ void CGameContext::OnTick()
 	// copy tuning
 	*m_World.GetTuning(0) = m_aTuningList[0];
 	m_World.Tick();
+
+	m_BrainTeeManager.Tick();
 
 	UpdatePlayerMaps();
 
@@ -4354,6 +4357,7 @@ void CGameContext::OnInit(const void *pPersistentData)
 	Score()->LoadMapInfo();
 
 	// create all entities from the game layer
+	m_BrainTeeManager.Init(this);
 	CreateAllEntities(true);
 
 	m_pAntibot->RoundStart(this);
@@ -4364,6 +4368,10 @@ void CGameContext::CreateAllEntities(bool Initial)
 	const CTile *pTiles = m_Collision.GameLayer();
 	const CTile *pFront = m_Collision.FrontLayer();
 	const CSwitchTile *pSwitch = m_Collision.SwitchLayer();
+	const CTuneTile *pTune = m_Collision.TuneLayer();
+
+	if(!Initial)
+		m_BrainTeeManager.Reset();
 
 	for(int y = 0; y < m_Collision.GetHeight(); y++)
 	{
@@ -4398,6 +4406,10 @@ void CGameContext::CreateAllEntities(bool Initial)
 				{
 					GlobalTuning()->Set("player_hooking", 0);
 					dbg_msg("game_layer", "found no player hooking tile");
+				}
+				else if(BrainTeeTiles::IsSpawnGameTile(GameIndex))
+				{
+					m_BrainTeeManager.OnGameTile(GameIndex, vec2(x * 32.0f + 16.0f, y * 32.0f + 16.0f));
 				}
 				else if(GameIndex >= ENTITY_OFFSET)
 				{
@@ -4448,6 +4460,22 @@ void CGameContext::CreateAllEntities(bool Initial)
 				{
 					m_pController->OnEntity(SwitchType - ENTITY_OFFSET, x, y, LAYER_SWITCH, pSwitch[Index].m_Flags, Initial, pSwitch[Index].m_Number);
 				}
+			}
+		}
+	}
+
+	if(pTune)
+	{
+		for(int y = 0; y < m_Collision.GetHeight(); y++)
+		{
+			for(int x = 0; x < m_Collision.GetWidth(); x++)
+			{
+				const int Index = y * m_Collision.GetWidth() + x;
+				if(!pTune[Index].m_Type)
+					continue;
+				const int TuneNumber = pTune[Index].m_Number;
+				if(BrainTeeTiles::IsSpawnTuneNumber(TuneNumber))
+					m_BrainTeeManager.OnTuneTile(TuneNumber, vec2(x * 32.0f + 16.0f, y * 32.0f + 16.0f));
 			}
 		}
 	}

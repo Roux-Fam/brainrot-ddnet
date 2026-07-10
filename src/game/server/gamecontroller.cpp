@@ -2,6 +2,7 @@
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
 #include "gamecontroller.h"
 
+#include "braintee/braintee_tiles.h"
 #include "entities/character.h"
 #include "entities/door.h"
 #include "entities/dragger.h"
@@ -386,6 +387,11 @@ bool IGameController::OnEntity(int Index, int x, int y, int Layer, int Flags, bo
 	else if(Index == ENTITY_PLASMAU)
 	{
 		new CGun(&GameServer()->m_World, Pos, false, false, Layer, Number);
+	}
+	else if(BrainTeeTiles::IsSpawnEntity(Index))
+	{
+		GameServer()->BrainTeeManager()->OnSpawnTile(Index, Pos);
+		return true;
 	}
 
 	if(Type != -1) // NOLINT(clang-analyzer-unix.Malloc)

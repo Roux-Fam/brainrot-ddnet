@@ -1,0 +1,96 @@
+{
+	"tier_weights": {
+		"1": {
+			"Basic": 5,
+			"Common": 15,
+			"Rare": 25,
+			"Epic": 30,
+			"Legendary": 20,
+			"Mythic": 5
+		},
+		"2": {
+			"Basic": 15,
+			"Common": 25,
+			"Rare": 25,
+			"Epic": 20,
+			"Legendary": 10,
+			"Mythic": 5
+		},
+		"3": {
+			"Basic": 30,
+			"Common": 35,
+			"Rare": 20,
+			"Epic": 10,
+			"Legendary": 4,
+			"Mythic": 1
+		}
+	},
+	"braintees": [
+		{
+			"name": "Pebbles",
+			"skin": "default",
+			"use_custom_color": true,
+			"color_body": 16711680,
+			"color_feet": 255,
+			"clan": "BrainTee",
+			"rarity": "Basic",
+			"tier": 3,
+			"extra": {}
+		},
+		{
+			"name": "Breezy",
+			"skin": "brownbear",
+			"use_custom_color": true,
+			"color_body": 65280,
+			"color_feet": 16776960,
+			"clan": "Forest",
+			"rarity": "Common",
+			"tier": 3,
+			"extra": {}
+		},
+		{
+			"name": "Spark",
+			"skin": "toptri",
+			"use_custom_color": true,
+			"color_body": 65535,
+			"color_feet": 16711935,
+			"clan": "Storm",
+			"rarity": "Rare",
+			"tier": 2,
+			"extra": {}
+		},
+		{
+			"name": "Nova",
+			"skin": "swardy",
+			"use_custom_color": true,
+			"color_body": 16744448,
+			"color_feet": 16777215,
+			"clan": "Sky",
+			"rarity": "Epic",
+			"tier": 2,
+			"extra": {}
+		},
+		{
+			"name": "Crown",
+			"skin": "paintgre",
+			"use_custom_color": true,
+			"color_body": 16766720,
+			"color_feet": 16711680,
+			"clan": "Royal",
+			"rarity": "Legendary",
+			"tier": 1,
+			"extra": {}
+		},
+		{
+			"name": "Voidling",
+			"skin": "default",
+			"use_custom_color": true,
+			"color_body": 1,
+			"color_feet": 1,
+			"clan": "Myth",
+			"rarity": "Mythic",
+			"tier": 1,
+			"extra": {}
+		}
+	]
+}

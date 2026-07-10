@@ -548,6 +548,8 @@ void CCharacter::FireWeapon()
 			Hits++;
 		}
 
+		GameServer()->BrainTeeManager()->OnPlayerHammer(this, ProjStartPos);
+
 		// if we Hit anything, we have to wait for the reload
 		if(Hits)
 		{

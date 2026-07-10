@@ -1197,6 +1197,8 @@ set(EXPECTED_DATA
   autoexec_server.cfg
   background_noise.png
   blob.png
+  braintee/braintee.cfg.example
+  braintee/braintees.json
   censorlist.txt
   communityicons/none.png
   countryflags/AD.png
@@ -2941,6 +2943,23 @@ if(SERVER)
 
   set_src(GAME_SERVER GLOB_RECURSE src/game/server
     # tidy-alphabetical-start
+    braintee/braintee_definition.h
+    braintee/braintee_entity.cpp
+    braintee/braintee_entity.h
+    braintee/braintee_manager.cpp
+    braintee/braintee_manager.h
+    braintee/braintee_mount.cpp
+    braintee/braintee_mount.h
+    braintee/braintee_rarity.cpp
+    braintee/braintee_rarity.h
+    braintee/braintee_registry.cpp
+    braintee/braintee_registry.h
+    braintee/braintee_spawner.cpp
+    braintee/braintee_spawner.h
+    braintee/braintee_tiles.cpp
+    braintee/braintee_tiles.h
+    braintee/braintee_weights.cpp
+    braintee/braintee_weights.h
     ddracechat.cpp
     ddracecommands.cpp
     entities/character.cpp

@@ -1,0 +1,4 @@
+# BrainTee server configuration example
+# Add to autoexec_server.cfg or maps/<map>.map.cfg
+
+sv_braintee_file "braintee/braintees.json"

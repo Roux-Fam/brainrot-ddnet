@@ -9,6 +9,8 @@
 
 #include <base/types.h>
 
+#include "braintee/braintee_manager.h"
+
 #include <engine/console.h>
 #include <engine/server.h>
 
@@ -233,6 +235,7 @@ public:
 
 	IGameController *m_pController;
 	CGameWorld m_World;
+	CBrainTeeManager m_BrainTeeManager;
 
 	// helper functions
 	CCharacter *GetPlayerChar(int ClientId);
@@ -636,6 +639,7 @@ private:
 public:
 	CLayers *Layers() { return &m_Layers; }
 	CScore *Score() { return m_pScore; }
+	CBrainTeeManager *BrainTeeManager() { return &m_BrainTeeManager; }
 
 	enum
 	{
