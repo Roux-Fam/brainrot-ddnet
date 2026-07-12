@@ -2,3 +2,61 @@
 # Add to autoexec_server.cfg or maps/<map>.map.cfg
 
 sv_braintee_file "braintee/braintees.json"
+
+# ---------------------------------------------------------------------------
+# braintees.json format
+# ---------------------------------------------------------------------------
+# {
+#   "rarity_weights": { "<Rarity>": <weight>, ... },
+#   "braintees": [
+#     {
+#       "id":                "tung_tung_sahur",
+#       "name":              "Tung Tung Tung Sahur",
+#       "skin":              "default",
+#       "color_body":        16711680,
+#       "color_feet":        255,
+#       "rarity":            "Mythic",
+#       "cost":              50000,
+#       "income_per_second": 120,
+#       "rainbow_chance":    5,
+#       "hard_spawn":        true
+#     }
+#   ]
+# }
+#
+# ---------------------------------------------------------------------------
+# Map tiles (game layer)
+# ---------------------------------------------------------------------------
+# 150  TILE_BRAINTEE_BASE           - base anchor
+# 152  TILE_BRAINTEE_DOOR_TOP       - door top marker (same X column as 153)
+# 153  TILE_BRAINTEE_DOOR_BOTTOM    - door bottom marker (up to 7 tiles between top and bottom)
+# 154  TILE_BRAINTEE_BUTTON         - open door for 30 seconds (members only)
+# 155  TILE_BRAINTEE_SLOT           - brainrot slot
+# 156  TILE_BRAINTEE_SELL           - sell brainrot (70% of cost)
+# 157  TILE_BRAINTEE_RICH_HOOK      - hooking braintees here requires enough money
+# 160  TILE_BRAINTEE_SPAWNER        - normal spawner (every 6s)
+# 161  TILE_BRAINTEE_HARD_SPAWNER   - rare hard_spawn pool + broadcast
+# 162  TILE_BRAINTEE_ADMIN_SPAWNER  - rcon-only marker
+#
+# Entities 39-41 mirror spawner types 160-162.
+#
+# ---------------------------------------------------------------------------
+# Player chat commands
+# ---------------------------------------------------------------------------
+# /register <login> <password>
+# /login <login> <password>
+# /money
+# /pay <login> <amount>
+# /add_team <player_name>
+# /home  (toggle respawn: spawn / base)
+#
+# ---------------------------------------------------------------------------
+# RCON commands
+# ---------------------------------------------------------------------------
+# braintee_reload
+# braintee_spawn [x] [y]
+# braintee_spawn_id <id> [x] [y]
+# braintee_hard_spawn [x] [y]
+# braintee_admin_spawn <id> [x] [y]
+# braintee_give_money <client> <amount>
+# braintee_set_base <client> <base_id>

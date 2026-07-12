@@ -76,10 +76,10 @@ void CCollision::Init(class CLayers *pLayers)
 		unsigned int Size = m_pLayers->Map()->GetDataSize(m_pLayers->SwitchLayer()->m_Switch);
 		if(Size >= (size_t)m_Width * m_Height * sizeof(CSwitchTile))
 			m_pSwitch = static_cast<CSwitchTile *>(m_pLayers->Map()->GetData(m_pLayers->SwitchLayer()->m_Switch));
-
-		m_pDoor = new CDoorTile[m_Width * m_Height];
-		mem_zero(m_pDoor, (size_t)m_Width * m_Height * sizeof(CDoorTile));
 	}
+
+	m_pDoor = new CDoorTile[m_Width * m_Height];
+	mem_zero(m_pDoor, (size_t)m_Width * m_Height * sizeof(CDoorTile));
 
 	if(m_pLayers->TuneLayer())
 	{

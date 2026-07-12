@@ -3,6 +3,8 @@
 #include "gamecontext.h"
 
 #include "braintee/braintee_tiles.h"
+#include "braintee/braintee_account.h"
+#include "braintee/braintee_debug.h"
 #include "entities/character.h"
 #include "gamemodes/ddnet.h"
 #include "gamemodes/mod.h"
@@ -1665,11 +1667,19 @@ void CGameContext::ProgressVoteOptions(int ClientId)
 
 void CGameContext::OnClientEnter(int ClientId)
 {
+	BrainTeeDbg("OnClientEnter: client %d", ClientId);
+	if(!m_apPlayers[ClientId])
+	{
+		BrainTeeDbg("OnClientEnter: client %d has no CPlayer, aborting", ClientId);
+		return;
+	}
 	if(m_TeeHistorianActive)
 	{
 		m_TeeHistorian.RecordPlayerReady(ClientId);
 	}
+	BrainTeeDbg("OnClientEnter: client %d after teehistorian", ClientId);
 	m_pController->OnPlayerConnect(m_apPlayers[ClientId]);
+	BrainTeeDbg("OnClientEnter: client %d after OnPlayerConnect", ClientId);
 
 	{
 		CNetMsg_Sv_CommandInfoGroupStart Msg;
@@ -1707,6 +1717,7 @@ void CGameContext::OnClientEnter(int ClientId)
 		CNetMsg_Sv_CommandInfoGroupEnd Msg;
 		Server()->SendPackMsg(&Msg, MSGFLAG_VITAL | MSGFLAG_NORECORD, ClientId);
 	}
+	BrainTeeDbg("OnClientEnter: client %d after command info", ClientId);
 
 	{
 		int Empty = -1;
@@ -1725,6 +1736,7 @@ void CGameContext::OnClientEnter(int ClientId)
 		m_apPlayers[ClientId]->m_EligibleForFinishCheck = time_get();
 		Server()->SendPackMsg(&Msg, MSGFLAG_VITAL | MSGFLAG_NORECORD, ClientId);
 	}
+	BrainTeeDbg("OnClientEnter: client %d after bot report chat", ClientId);
 
 	IServer::CClientInfo Info;
 	if(Server()->GetClientInfo(ClientId, &Info) && Info.m_GotDDNetVersion)
@@ -1833,6 +1845,7 @@ void CGameContext::OnClientEnter(int ClientId)
 		m_Mutes.Mute(Server()->ClientAddr(ClientId), g_Config.m_SvChatInitialDelay, "Initial chat delay", Server()->ClientName(ClientId), true);
 	}
 
+	BrainTeeDbg("OnClientEnter: client %d done", ClientId);
 	LogEvent("Connect", ClientId);
 }
 
@@ -1905,6 +1918,7 @@ void CGameContext::OnClientDrop(int ClientId, const char *pReason)
 
 	AbortVoteKickOnDisconnect(ClientId);
 	m_pController->OnPlayerDisconnect(m_apPlayers[ClientId], pReason);
+	m_BrainTeeManager.OnPlayerDisconnect(ClientId);
 	delete m_apPlayers[ClientId];
 	m_apPlayers[ClientId] = nullptr;
 
@@ -3052,6 +3066,8 @@ void CGameContext::OnEnableSpectatorCountNetMessage(const CNetMsg_Cl_EnableSpect
 void CGameContext::OnStartInfoNetMessage(const CNetMsg_Cl_StartInfo *pMsg, int ClientId)
 {
 	CPlayer *pPlayer = m_apPlayers[ClientId];
+	if(!pPlayer)
+		return;
 
 	if(pPlayer->m_IsReady)
 		return;
@@ -3918,6 +3934,411 @@ void CGameContext::ConchainPracticeByDefaultUpdate(IConsole::IResult *pResult, v
 	}
 }
 
+static vec2 GetBrainTeeSpawnPos(CGameContext *pSelf, IConsole::IResult *pResult, int CoordArgOffset)
+{
+	vec2 Pos(0.0f, 0.0f);
+	if(pResult->NumArguments() >= CoordArgOffset + 2)
+	{
+		Pos.x = pResult->GetFloat(CoordArgOffset);
+		Pos.y = pResult->GetFloat(CoordArgOffset + 1);
+	}
+	else
+	{
+		bool Found = false;
+		for(int ClientId = 0; ClientId < SERVER_MAX_CLIENTS; ClientId++)
+		{
+			CCharacter *pCharacter = pSelf->GetPlayerChar(ClientId);
+			if(pCharacter)
+			{
+				Pos = pCharacter->m_Pos;
+				Found = true;
+				break;
+			}
+		}
+		if(!Found)
+			Pos = vec2(pSelf->Collision()->GetWidth() * 16.0f, pSelf->Collision()->GetHeight() * 16.0f);
+	}
+	return Pos;
+}
+
+void CGameContext::ConBrainTeeSpawn(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	vec2 Pos = GetBrainTeeSpawnPos(pSelf, pResult, 0);
+	const int Before = pSelf->BrainTeeManager()->NumEntities();
+	pSelf->BrainTeeManager()->SpawnAt(BrainTeeTiles::SPAWNER_NORMAL, Pos);
+	if(pSelf->BrainTeeManager()->NumEntities() > Before)
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "spawned braintee");
+}
+
+void CGameContext::ConBrainTeeSpawnId(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	if(pResult->NumArguments() < 1)
+	{
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "usage: braintee_spawn_id <id> [x] [y]");
+		return;
+	}
+	const char *pId = pResult->GetString(0);
+	vec2 Pos = GetBrainTeeSpawnPos(pSelf, pResult, 1);
+	if(pSelf->BrainTeeManager()->SpawnById(pId, Pos, false))
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "spawned braintee");
+}
+
+void CGameContext::ConBrainTeeHardSpawn(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	vec2 Pos = GetBrainTeeSpawnPos(pSelf, pResult, 0);
+	if(pSelf->BrainTeeManager()->SpawnHard(Pos))
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "hard spawn triggered");
+}
+
+void CGameContext::ConBrainTeeAdminSpawn(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	if(pResult->NumArguments() < 1)
+	{
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "usage: braintee_admin_spawn <id> [x] [y]");
+		return;
+	}
+	const char *pId = pResult->GetString(0);
+	vec2 Pos = GetBrainTeeSpawnPos(pSelf, pResult, 1);
+	if(pSelf->BrainTeeManager()->SpawnById(pId, Pos, true))
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "admin spawn complete");
+}
+
+void CGameContext::ConBrainTeeGiveMoney(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	if(pResult->NumArguments() < 2)
+		return;
+	const int ClientId = pResult->GetVictim();
+	const int Amount = pResult->GetInteger(1);
+	if(pSelf->BrainTeeManager()->GiveMoney(ClientId, Amount))
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "money given");
+}
+
+void CGameContext::ConBrainTeeSetBase(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	if(pResult->NumArguments() < 2)
+		return;
+	const int ClientId = pResult->GetVictim();
+	const int BaseId = pResult->GetInteger(1);
+	if(pSelf->BrainTeeManager()->SetBaseForClient(ClientId, BaseId))
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "base assigned");
+}
+
+void CGameContext::ConBrainTeeReload(IConsole::IResult *pResult, void *pUserData)
+{
+	(void)pResult;
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	if(pSelf->BrainTeeManager()->ReloadConfig())
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "reloaded definitions");
+	else
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "failed to reload definitions");
+}
+
+void CGameContext::ConBrainTeeRegister(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	const int ClientId = pResult->m_ClientId;
+	if(pResult->NumArguments() < 2)
+	{
+		pSelf->SendChatTarget(ClientId, "Usage: /register <login> <password>");
+		return;
+	}
+
+	std::string Error;
+	if(pSelf->BrainTeeManager()->Accounts()->Register(pResult->GetString(0), pResult->GetString(1), Error))
+		pSelf->SendChatTarget(ClientId, "Account registered. Use /login to sign in.");
+	else
+		pSelf->SendChatTarget(ClientId, Error.c_str());
+}
+
+void CGameContext::ConBrainTeeLogin(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	const int ClientId = pResult->m_ClientId;
+	if(pResult->NumArguments() < 2)
+	{
+		pSelf->SendChatTarget(ClientId, "Usage: /login <login> <password>");
+		return;
+	}
+
+	const char *pLogin = pResult->GetString(0);
+	const SBrainTeeAccount *pExisting = pSelf->BrainTeeManager()->Accounts()->GetByLogin(pLogin);
+	if(pExisting && pExisting->m_SessionClientId >= 0 && pExisting->m_SessionClientId != ClientId)
+		pSelf->m_pServer->Kick(pExisting->m_SessionClientId, "Logged in from another client");
+
+	std::string Error;
+	if(pSelf->BrainTeeManager()->Accounts()->Login(ClientId, pLogin, pResult->GetString(1), Error))
+	{
+		char aBuf[128];
+		str_format(aBuf, sizeof(aBuf), "Logged in. Balance: %d", pSelf->BrainTeeManager()->Accounts()->Balance(ClientId));
+		pSelf->SendChatTarget(ClientId, aBuf);
+	}
+	else
+		pSelf->SendChatTarget(ClientId, Error.c_str());
+}
+
+void CGameContext::ConBrainTeePay(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	const int ClientId = pResult->m_ClientId;
+	if(pResult->NumArguments() < 2)
+	{
+		pSelf->SendChatTarget(ClientId, "Usage: /pay <login> <amount>");
+		return;
+	}
+
+	const SBrainTeeAccount *pFrom = pSelf->BrainTeeManager()->Accounts()->GetByClient(ClientId);
+	if(!pFrom)
+	{
+		pSelf->SendChatTarget(ClientId, "You must be logged in");
+		return;
+	}
+
+	std::string Error;
+	if(pSelf->BrainTeeManager()->Accounts()->Transfer(pFrom->m_aLogin, pResult->GetString(0), pResult->GetInteger(1), Error))
+		pSelf->SendChatTarget(ClientId, "Payment sent");
+	else
+		pSelf->SendChatTarget(ClientId, Error.c_str());
+}
+
+void CGameContext::ConBrainTeeMoney(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	const int ClientId = pResult->m_ClientId;
+
+	const SBrainTeeAccount *pAcc = pSelf->BrainTeeManager()->Accounts()->GetByClient(ClientId);
+	if(!pAcc)
+	{
+		pSelf->SendChatTarget(ClientId, "You must be logged in");
+		return;
+	}
+
+	char aBuf[128];
+	str_format(aBuf, sizeof(aBuf), "Balance: %d", pAcc->m_Balance);
+	pSelf->SendChatTarget(ClientId, aBuf);
+}
+
+static int FindBrainTeePlayerByName(CGameContext *pSelf, const char *pName)
+{
+	for(int i = 0; i < SERVER_MAX_CLIENTS; i++)
+	{
+		if(!pSelf->m_apPlayers[i])
+			continue;
+		if(str_startswith_nocase(pSelf->Server()->ClientName(i), pName))
+			return i;
+	}
+	return -1;
+}
+
+void CGameContext::ConBrainTeeTeamAdd(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	const int ClientId = pResult->m_ClientId;
+	if(pResult->NumArguments() < 1)
+	{
+		pSelf->SendChatTarget(ClientId, "Использование: /team_add <имя>");
+		return;
+	}
+
+	const SBrainTeeAccount *pOwner = pSelf->BrainTeeManager()->Accounts()->GetByClient(ClientId);
+	if(!pOwner)
+	{
+		pSelf->SendChatTarget(ClientId, "Сначала /login");
+		return;
+	}
+
+	const int TargetId = FindBrainTeePlayerByName(pSelf, pResult->GetString(0));
+	if(TargetId < 0)
+	{
+		pSelf->SendChatTarget(ClientId, "Игрок не найден");
+		return;
+	}
+
+	const SBrainTeeAccount *pMember = pSelf->BrainTeeManager()->Accounts()->GetByClient(TargetId);
+	if(!pMember)
+	{
+		pSelf->SendChatTarget(ClientId, "Этот игрок не залогинен");
+		return;
+	}
+
+	std::string Error;
+	if(pSelf->BrainTeeManager()->Accounts()->SendTeamInvite(pOwner->m_aLogin, pMember->m_aLogin, Error))
+	{
+		pSelf->SendChatTarget(ClientId, "Приглашение в команду отправлено");
+		char aBuf[128];
+		str_format(aBuf, sizeof(aBuf), "%s приглашает вас в команду. /team_accept или /team_decline", pSelf->Server()->ClientName(ClientId));
+		pSelf->SendChatTarget(TargetId, aBuf);
+	}
+	else
+		pSelf->SendChatTarget(ClientId, Error.c_str());
+}
+
+void CGameContext::ConBrainTeeTeamAccept(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	const int ClientId = pResult->m_ClientId;
+
+	const char *pFromName = pResult->NumArguments() >= 1 ? pResult->GetString(0) : nullptr;
+	const char *pFromLogin = nullptr;
+	char aFromLogin[64];
+	if(pFromName)
+	{
+		const int FromId = FindBrainTeePlayerByName(pSelf, pFromName);
+		const SBrainTeeAccount *pFrom = FromId >= 0 ? pSelf->BrainTeeManager()->Accounts()->GetByClient(FromId) : nullptr;
+		if(!pFrom)
+		{
+			pSelf->SendChatTarget(ClientId, "Игрок не найден");
+			return;
+		}
+		str_copy(aFromLogin, pFrom->m_aLogin);
+		pFromLogin = aFromLogin;
+	}
+
+	std::string Error;
+	if(pSelf->BrainTeeManager()->Accounts()->AcceptTeamInvite(ClientId, pFromLogin, Error))
+	{
+		const SBrainTeeAccount *pMember = pSelf->BrainTeeManager()->Accounts()->GetByClient(ClientId);
+		if(pMember && pMember->m_aTeamLeaderLogin[0])
+			pSelf->BrainTeeManager()->SyncTeamToBase(pMember->m_aTeamLeaderLogin);
+		pSelf->SendChatTarget(ClientId, "Вы вступили в команду");
+	}
+	else
+		pSelf->SendChatTarget(ClientId, Error.c_str());
+}
+
+void CGameContext::ConBrainTeeTeamDecline(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	const int ClientId = pResult->m_ClientId;
+
+	const char *pFromName = pResult->NumArguments() >= 1 ? pResult->GetString(0) : nullptr;
+	const char *pFromLogin = nullptr;
+	char aFromLogin[64];
+	if(pFromName)
+	{
+		const int FromId = FindBrainTeePlayerByName(pSelf, pFromName);
+		const SBrainTeeAccount *pFrom = FromId >= 0 ? pSelf->BrainTeeManager()->Accounts()->GetByClient(FromId) : nullptr;
+		if(!pFrom)
+		{
+			pSelf->SendChatTarget(ClientId, "Игрок не найден");
+			return;
+		}
+		str_copy(aFromLogin, pFrom->m_aLogin);
+		pFromLogin = aFromLogin;
+	}
+
+	std::string Error;
+	if(pSelf->BrainTeeManager()->Accounts()->DeclineTeamInvite(ClientId, pFromLogin, Error))
+		pSelf->SendChatTarget(ClientId, "Приглашение отклонено");
+	else
+		pSelf->SendChatTarget(ClientId, Error.c_str());
+}
+
+void CGameContext::ConBrainTeeTeamDel(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	const int ClientId = pResult->m_ClientId;
+	if(pResult->NumArguments() < 1)
+	{
+		pSelf->SendChatTarget(ClientId, "Использование: /team_del <имя>");
+		return;
+	}
+
+	const SBrainTeeAccount *pOwner = pSelf->BrainTeeManager()->Accounts()->GetByClient(ClientId);
+	if(!pOwner)
+	{
+		pSelf->SendChatTarget(ClientId, "Сначала /login");
+		return;
+	}
+
+	const int TargetId = FindBrainTeePlayerByName(pSelf, pResult->GetString(0));
+	const SBrainTeeAccount *pMember = TargetId >= 0 ? pSelf->BrainTeeManager()->Accounts()->GetByClient(TargetId) : nullptr;
+	if(!pMember)
+	{
+		for(const auto &Entry : pSelf->BrainTeeManager()->Accounts()->Accounts())
+		{
+			if(str_startswith_nocase(Entry.first.c_str(), pResult->GetString(0)))
+			{
+				pMember = &Entry.second;
+				break;
+			}
+		}
+	}
+	if(!pMember)
+	{
+		pSelf->SendChatTarget(ClientId, "Игрок не найден");
+		return;
+	}
+
+	std::string Error;
+	if(pSelf->BrainTeeManager()->Accounts()->RemoveTeamMember(pOwner->m_aLogin, pMember->m_aLogin, Error))
+	{
+		pSelf->BrainTeeManager()->SyncTeamToBase(pOwner->m_aLogin);
+		pSelf->SendChatTarget(ClientId, "Игрок удалён из команды");
+		const int MemberClientId = pSelf->BrainTeeManager()->Accounts()->FindClientByLogin(pMember->m_aLogin);
+		if(MemberClientId >= 0)
+			pSelf->SendChatTarget(MemberClientId, "Вас удалили из команды");
+	}
+	else
+		pSelf->SendChatTarget(ClientId, Error.c_str());
+}
+
+void CGameContext::ConBrainTeeTeamLeave(IConsole::IResult *pResult, void *pUserData)
+{
+	(void)pResult;
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	const int ClientId = pResult->m_ClientId;
+	const SBrainTeeAccount *pAcc = pSelf->BrainTeeManager()->Accounts()->GetByClient(ClientId);
+	if(!pAcc)
+	{
+		pSelf->SendChatTarget(ClientId, "Сначала /login");
+		return;
+	}
+
+	char aLeaderLogin[64];
+	str_copy(aLeaderLogin, pAcc->m_aTeamLeaderLogin);
+
+	std::string Error;
+	if(pSelf->BrainTeeManager()->Accounts()->LeaveTeam(pAcc->m_aLogin, Error))
+	{
+		if(aLeaderLogin[0])
+			pSelf->BrainTeeManager()->SyncTeamToBase(aLeaderLogin);
+		pSelf->SendChatTarget(ClientId, "Вы вышли из команды");
+	}
+	else
+		pSelf->SendChatTarget(ClientId, Error.c_str());
+}
+
+void CGameContext::ConBrainTeeHome(IConsole::IResult *pResult, void *pUserData)
+{
+	(void)pResult;
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	const int ClientId = pResult->m_ClientId;
+	SBrainTeeAccount *pAcc = pSelf->BrainTeeManager()->Accounts()->GetByClient(ClientId);
+	if(!pAcc)
+	{
+		pSelf->SendChatTarget(ClientId, "You must be logged in");
+		return;
+	}
+
+	pAcc->m_RespawnMode = pAcc->m_RespawnMode == 0 ? 1 : 0;
+	pSelf->BrainTeeManager()->Accounts()->SetRespawnMode(pAcc->m_aLogin, pAcc->m_RespawnMode);
+	if(pAcc->m_RespawnMode == 1)
+	{
+		if(!pAcc->m_OwnsBase || pAcc->m_BaseId < 0)
+			pSelf->SendChatTarget(ClientId, "Респавн: база (сначала захвати базу)");
+		else
+			pSelf->SendChatTarget(ClientId, "Респавн: на базе (над дверью)");
+	}
+	else
+		pSelf->SendChatTarget(ClientId, "Респавн: обычный спавн карты");
+}
+
 void CGameContext::OnConsoleInit()
 {
 	m_pServer = Kernel()->RequestInterface<IServer>();
@@ -3951,6 +4372,13 @@ void CGameContext::OnConsoleInit()
 	Console()->Register("set_team_all", "i[team-id]", CFGFLAG_SERVER, ConSetTeamAll, this, "Set team for all players (spectators = -1, game = 0)");
 	Console()->Register("hot_reload", "", CFGFLAG_SERVER | CMDFLAG_TEST, ConHotReload, this, "Reload the map while preserving the state of tees and teams");
 	Console()->Register("reload_censorlist", "", CFGFLAG_SERVER, ConReloadCensorlist, this, "Reload the censorlist");
+	Console()->Register("braintee_spawn", "?f[x] ?f[y]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeSpawn, this, "Spawn a random braintee");
+	Console()->Register("braintee_spawn_id", "r[id] ?f[x] ?f[y]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeSpawnId, this, "Spawn braintee by id");
+	Console()->Register("braintee_hard_spawn", "?f[x] ?f[y]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeHardSpawn, this, "Hard spawner roll at position");
+	Console()->Register("braintee_admin_spawn", "r[id] ?f[x] ?f[y]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeAdminSpawn, this, "Admin spawner spawn by id");
+	Console()->Register("braintee_give_money", "v[id] i[amount]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeGiveMoney, this, "Give money to logged-in player");
+	Console()->Register("braintee_set_base", "v[id] i[base_id]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeSetBase, this, "Assign base to player");
+	Console()->Register("braintee_reload", "", CFGFLAG_SERVER, ConBrainTeeReload, this, "Reload braintee definitions from file");
 
 	Console()->Register("add_vote", "s[name] r[command]", CFGFLAG_SERVER, ConAddVote, this, "Add a voting option");
 	Console()->Register("remove_vote", "r[name]", CFGFLAG_SERVER, ConRemoveVote, this, "remove a voting option");
@@ -4154,6 +4582,17 @@ void CGameContext::RegisterChatCommands()
 	Console()->Register("hitothers", "?s['all'|'hammer'|'shotgun'|'grenade'|'laser']", CFGFLAG_CHAT | CMDFLAG_PRACTICE, ConPracticeToggleHitOthers, this, "Toggles hit others");
 
 	Console()->Register("kill", "", CFGFLAG_CHAT | CFGFLAG_SERVER, ConProtectedKill, this, "Kill yourself when kill-protected during a long game (use f1, kill for regular kill)");
+
+	Console()->Register("register", "s[login] s[password]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeRegister, this, "Register a BrainTee account");
+	Console()->Register("login", "s[login] s[password]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeLogin, this, "Login to BrainTee account");
+	Console()->Register("pay", "s[login] i[amount]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeePay, this, "Pay another player");
+	Console()->Register("money", "", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeMoney, this, "Show your balance");
+	Console()->Register("team_add", "r[player name]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeTeamAdd, this, "Invite player to your team");
+	Console()->Register("team_accept", "?r[player name]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeTeamAccept, this, "Accept team invite");
+	Console()->Register("team_decline", "?r[player name]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeTeamDecline, this, "Decline team invite");
+	Console()->Register("team_del", "r[player name]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeTeamDel, this, "Remove player from your team");
+	Console()->Register("team_leave", "", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeTeamLeave, this, "Leave your team");
+	Console()->Register("home", "", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeHome, this, "Toggle respawn between spawn and base");
 }
 
 void CGameContext::OnInit(const void *pPersistentData)
@@ -4197,6 +4636,8 @@ void CGameContext::OnInit(const void *pPersistentData)
 	m_Layers.Init(Map(), false, false);
 	m_Collision.Init(&m_Layers);
 	m_World.Init(&m_Collision, m_aTuningList);
+	BrainTeeRepairWorldSwitchers(this);
+	BrainTeeDbg("OnInit: world+collision ready, switchers=%d", (int)m_World.m_Core.m_vSwitchers.size());
 	m_MapBugs = CMapBugs::Create(Map()->BaseName(), Map()->Size(), Map()->Sha256());
 
 	// Reset Tunezones
@@ -4250,6 +4691,7 @@ void CGameContext::OnInit(const void *pPersistentData)
 	Console()->ExecuteFile(g_Config.m_SvResetFile, IConsole::CLIENT_ID_UNSPECIFIED);
 
 	LoadMapSettings();
+	BrainTeeDbg("OnInit: LoadMapSettings done");
 
 	m_pConfigManager->SetGameSettingsReadOnly(true);
 
@@ -4270,10 +4712,12 @@ void CGameContext::OnInit(const void *pPersistentData)
 		}
 	}
 
+	BrainTeeDbg("OnInit: creating controller (gametype '%s')", Config()->m_SvGametype);
 	if(!str_comp(Config()->m_SvGametype, "mod"))
 		m_pController = new CGameControllerMod(this);
 	else
 		m_pController = new CGameControllerDDNet(this);
+	BrainTeeDbg("OnInit: controller ready, switchers=%d", (int)m_World.m_Core.m_vSwitchers.size());
 
 	for(const char *pReservedGameType : {"DM", "TDM", "CTF", "LMS", "LTS"})
 	{
@@ -4357,8 +4801,15 @@ void CGameContext::OnInit(const void *pPersistentData)
 	Score()->LoadMapInfo();
 
 	// create all entities from the game layer
+	BrainTeeDbg("OnInit: BrainTeeManager.Init");
 	m_BrainTeeManager.Init(this);
+	BrainTeeDbg("OnInit: CreateAllEntities");
 	CreateAllEntities(true);
+	BrainTeeDbg("OnInit: CreateAllEntities done");
+	if(m_BrainTeeManager.NumEntities() > 0)
+		dbg_msg("braintee", "spawned %d braintees on map load", m_BrainTeeManager.NumEntities());
+	else if(m_BrainTeeManager.Registry().IsLoaded())
+		dbg_msg("braintee", "no braintee spawns found on this map (check spawn tiles/entities)");
 
 	m_pAntibot->RoundStart(this);
 }
@@ -4369,6 +4820,15 @@ void CGameContext::CreateAllEntities(bool Initial)
 	const CTile *pFront = m_Collision.FrontLayer();
 	const CSwitchTile *pSwitch = m_Collision.SwitchLayer();
 	const CTuneTile *pTune = m_Collision.TuneLayer();
+	(void)pTune;
+
+	if(!pTiles)
+	{
+		log_error("braintee", "map game layer missing, skipping entity creation");
+		if(Initial)
+			m_BrainTeeManager.BuildBases();
+		return;
+	}
 
 	if(!Initial)
 		m_BrainTeeManager.Reset();
@@ -4464,21 +4924,8 @@ void CGameContext::CreateAllEntities(bool Initial)
 		}
 	}
 
-	if(pTune)
-	{
-		for(int y = 0; y < m_Collision.GetHeight(); y++)
-		{
-			for(int x = 0; x < m_Collision.GetWidth(); x++)
-			{
-				const int Index = y * m_Collision.GetWidth() + x;
-				if(!pTune[Index].m_Type)
-					continue;
-				const int TuneNumber = pTune[Index].m_Number;
-				if(BrainTeeTiles::IsSpawnTuneNumber(TuneNumber))
-					m_BrainTeeManager.OnTuneTile(TuneNumber, vec2(x * 32.0f + 16.0f, y * 32.0f + 16.0f));
-			}
-		}
-	}
+	if(Initial)
+		m_BrainTeeManager.BuildBases();
 }
 
 CPlayer *CGameContext::CreatePlayer(int ClientId, int StartTeam, bool Afk, int LastWhisperTo)
@@ -4657,6 +5104,8 @@ void CGameContext::OnShutdown(void *pPersistentData)
 	// Stop any demos being recorded.
 	Server()->StopDemos();
 
+	m_BrainTeeManager.PrepareMapShutdown();
+
 	DeleteTempfile();
 	ConfigManager()->ResetGameSettings();
 	Collision()->Unload();
@@ -4707,6 +5156,14 @@ void CGameContext::OnSnap(int ClientId, bool GlobalSnap, bool RecordingDemo)
 	// sixup should only snap during global snap
 	dbg_assert(!Server()->IsSixup(ClientId) || GlobalSnap, "sixup should only snap during global snap");
 
+	static bool s_aFirstSnap[MAX_CLIENTS] = {};
+	const bool FirstSnap = ClientId >= 0 && ClientId < MAX_CLIENTS && !s_aFirstSnap[ClientId];
+	if(FirstSnap)
+	{
+		s_aFirstSnap[ClientId] = true;
+		BrainTeeDbg("OnSnap: first snap for client %d (global=%d)", ClientId, (int)GlobalSnap);
+	}
+
 	// add tuning to demo
 	if(RecordingDemo && mem_comp(&CTuningParams::DEFAULT, &m_aTuningList[0], sizeof(CTuningParams)) != 0)
 	{
@@ -4725,10 +5182,17 @@ void CGameContext::OnSnap(int ClientId, bool GlobalSnap, bool RecordingDemo)
 			pPlayer->Snap(ClientId);
 	}
 
-	if(ClientId > -1)
+	if(FirstSnap)
+		BrainTeeDbg("OnSnap: client %d after player snap", ClientId);
+
+	if(ClientId > -1 && m_apPlayers[ClientId])
 		m_apPlayers[ClientId]->FakeSnap();
 
 	m_World.Snap(ClientId);
+	if(FirstSnap)
+		BrainTeeDbg("OnSnap: client %d after world snap", ClientId);
+	if(m_BrainTeeManager.Registry().IsLoaded())
+		m_BrainTeeManager.Mount()->Snap(m_BrainTeeManager, ClientId);
 
 	// events are only sent on global snapshots
 	if(GlobalSnap)

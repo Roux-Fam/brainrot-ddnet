@@ -11,7 +11,7 @@
 //////////////////////////////////////////////////
 // Entity
 //////////////////////////////////////////////////
-CEntity::CEntity(CGameWorld *pGameWorld, int ObjType, bool SnapFreeId, vec2 Pos, int ProximityRadius)
+CEntity::CEntity(CGameWorld *pGameWorld, int ObjType, bool SnapFreeId, vec2 Pos, int ProximityRadius, int ForceSnapId)
 {
 	m_pGameWorld = pGameWorld;
 	m_pCCollision = GameServer()->Collision();
@@ -21,8 +21,14 @@ CEntity::CEntity(CGameWorld *pGameWorld, int ObjType, bool SnapFreeId, vec2 Pos,
 	m_ProximityRadius = ProximityRadius;
 
 	m_MarkedForDestroy = false;
-	if(SnapFreeId)
+	m_SnapIdFromPool = false;
+	if(ForceSnapId >= 0)
+		m_Id = ForceSnapId;
+	else if(SnapFreeId)
+	{
 		m_Id = Server()->SnapNewId();
+		m_SnapIdFromPool = m_Id.has_value();
+	}
 
 	m_pPrevTypeEntity = nullptr;
 	m_pNextTypeEntity = nullptr;
@@ -31,7 +37,7 @@ CEntity::CEntity(CGameWorld *pGameWorld, int ObjType, bool SnapFreeId, vec2 Pos,
 CEntity::~CEntity()
 {
 	GameWorld()->RemoveEntity(this);
-	if(m_Id.has_value())
+	if(m_Id.has_value() && m_SnapIdFromPool)
 		Server()->SnapFreeId(m_Id.value());
 }
 
@@ -94,24 +100,38 @@ bool CEntity::GetNearestAirPosPlayer(vec2 PlayerPos, vec2 *pOutPos)
 
 bool NetworkClipped(const CGameContext *pGameServer, int SnappingClient, vec2 CheckPos)
 {
-	if(SnappingClient == SERVER_DEMO_CLIENT || pGameServer->m_apPlayers[SnappingClient]->m_ShowAll)
+	if(SnappingClient == SERVER_DEMO_CLIENT)
 		return false;
 
-	float dx = pGameServer->m_apPlayers[SnappingClient]->m_ViewPos.x - CheckPos.x;
-	if(absolute(dx) > pGameServer->m_apPlayers[SnappingClient]->m_ShowDistance.x)
+	CPlayer *pSnapPlayer = pGameServer->m_apPlayers[SnappingClient];
+	if(!pSnapPlayer)
+		return false;
+
+	if(pSnapPlayer->m_ShowAll)
+		return false;
+
+	float dx = pSnapPlayer->m_ViewPos.x - CheckPos.x;
+	if(absolute(dx) > pSnapPlayer->m_ShowDistance.x)
 		return true;
 
-	float dy = pGameServer->m_apPlayers[SnappingClient]->m_ViewPos.y - CheckPos.y;
-	return absolute(dy) > pGameServer->m_apPlayers[SnappingClient]->m_ShowDistance.y;
+	float dy = pSnapPlayer->m_ViewPos.y - CheckPos.y;
+	return absolute(dy) > pSnapPlayer->m_ShowDistance.y;
 }
 
 bool NetworkClippedLine(const CGameContext *pGameServer, int SnappingClient, vec2 StartPos, vec2 EndPos)
 {
-	if(SnappingClient == SERVER_DEMO_CLIENT || pGameServer->m_apPlayers[SnappingClient]->m_ShowAll)
+	if(SnappingClient == SERVER_DEMO_CLIENT)
 		return false;
 
-	vec2 &ViewPos = pGameServer->m_apPlayers[SnappingClient]->m_ViewPos;
-	vec2 &ShowDistance = pGameServer->m_apPlayers[SnappingClient]->m_ShowDistance;
+	CPlayer *pSnapPlayer = pGameServer->m_apPlayers[SnappingClient];
+	if(!pSnapPlayer)
+		return false;
+
+	if(pSnapPlayer->m_ShowAll)
+		return false;
+
+	vec2 &ViewPos = pSnapPlayer->m_ViewPos;
+	vec2 &ShowDistance = pSnapPlayer->m_ShowDistance;
 
 	vec2 DistanceToLine, ClosestPoint;
 	if(closest_point_on_line(StartPos, EndPos, ViewPos, ClosestPoint))

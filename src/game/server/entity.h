@@ -31,6 +31,7 @@ private:
 	CCollision *m_pCCollision;
 
 	std::optional<int> m_Id;
+	bool m_SnapIdFromPool = false;
 	int m_ObjType;
 
 	/*
@@ -54,7 +55,7 @@ public: // TODO: Maybe make protected
 	std::optional<int> GetId() const { return m_Id; }
 
 	/* Constructor */
-	CEntity(CGameWorld *pGameWorld, int Objtype, bool SnapFreeId, vec2 Pos = vec2(0, 0), int ProximityRadius = 0);
+	CEntity(CGameWorld *pGameWorld, int Objtype, bool SnapFreeId, vec2 Pos = vec2(0, 0), int ProximityRadius = 0, int ForceSnapId = -1);
 
 	/* Destructor */
 	virtual ~CEntity();

@@ -1,96 +1,120 @@
 {
-	"tier_weights": {
-		"1": {
-			"Basic": 5,
-			"Common": 15,
-			"Rare": 25,
-			"Epic": 30,
-			"Legendary": 20,
-			"Mythic": 5
-		},
-		"2": {
-			"Basic": 15,
-			"Common": 25,
-			"Rare": 25,
-			"Epic": 20,
-			"Legendary": 10,
-			"Mythic": 5
-		},
-		"3": {
-			"Basic": 30,
-			"Common": 35,
-			"Rare": 20,
-			"Epic": 10,
-			"Legendary": 4,
-			"Mythic": 1
-		}
+	"rarity_weights": {
+		"Basic": 20,
+		"Common": 25,
+		"Rare": 20,
+		"Epic": 15,
+		"Legendary": 12,
+		"Mythic": 8
 	},
 	"braintees": [
 		{
-			"name": "Pebbles",
-			"skin": "default",
-			"use_custom_color": true,
-			"color_body": 16711680,
-			"color_feet": 255,
-			"clan": "BrainTee",
+			"id": "noobie_pososine",
+			"name": "Noobie Pososine",
+			"skin": "oldschool",
+			"color_body": 3079936,
+			"color_feet": 3407642,
 			"rarity": "Basic",
-			"tier": 3,
-			"extra": {}
+			"cost": 100,
+			"income_per_second": 1,
+			"rainbow_chance": 3,
+			"hard_spawn": false
 		},
 		{
-			"name": "Breezy",
-			"skin": "brownbear",
-			"use_custom_color": true,
-			"color_body": 65280,
-			"color_feet": 16776960,
-			"clan": "Forest",
+			"id": "br_br_papabil",
+			"name": "Br Br Papabil",
+			"skin": "nanas",
+			"color_body": 4491264,
+			"color_feet": 4038938,
 			"rarity": "Common",
-			"tier": 3,
-			"extra": {}
+			"cost": 500,
+			"income_per_second": 3,
+			"rainbow_chance": 4,
+			"hard_spawn": false
 		},
 		{
-			"name": "Spark",
-			"skin": "toptri",
-			"use_custom_color": true,
-			"color_body": 65535,
-			"color_feet": 16711935,
-			"clan": "Storm",
-			"rarity": "Rare",
-			"tier": 2,
-			"extra": {}
-		},
-		{
-			"name": "Nova",
-			"skin": "swardy",
-			"use_custom_color": true,
+			"id": "tung_tung_sahur",
+			"name": "Tung Tung Tung Sahur",
+			"skin": "default",
 			"color_body": 16744448,
 			"color_feet": 16777215,
-			"clan": "Sky",
-			"rarity": "Epic",
-			"tier": 2,
-			"extra": {}
+			"rarity": "Mythic",
+			"cost": 50000,
+			"income_per_second": 120,
+			"rainbow_chance": 5,
+			"hard_spawn": true
 		},
 		{
-			"name": "Crown",
-			"skin": "paintgre",
-			"use_custom_color": true,
-			"color_body": 16766720,
-			"color_feet": 16711680,
-			"clan": "Royal",
+			"id": "br_br_patapim",
+			"name": "Br Br Patapim",
+			"skin": "brownbear",
+			"color_body": 9127187,
+			"color_feet": 16777215,
 			"rarity": "Legendary",
-			"tier": 1,
-			"extra": {}
+			"cost": 25000,
+			"income_per_second": 60,
+			"rainbow_chance": 5,
+			"hard_spawn": true
 		},
 		{
+			"id": "tralalero_tralala",
+			"name": "Tralalero Tralala",
+			"skin": "swardy",
+			"color_body": 65535,
+			"color_feet": 16711935,
+			"rarity": "Epic",
+			"cost": 10000,
+			"income_per_second": 25,
+			"rainbow_chance": 5,
+			"hard_spawn": false
+		},
+		{
+			"id": "bombardiro_crocodilo",
+			"name": "Bombardiro Crocodilo",
+			"skin": "paintgre",
+			"color_body": 32768,
+			"color_feet": 16711680,
+			"rarity": "Legendary",
+			"cost": 30000,
+			"income_per_second": 80,
+			"rainbow_chance": 5,
+			"hard_spawn": true
+		},
+		{
+			"id": "lirili_larila",
+			"name": "Lirili Larila",
+			"skin": "toptri",
+			"color_body": 16766720,
+			"color_feet": 255,
+			"rarity": "Rare",
+			"cost": 2500,
+			"income_per_second": 8,
+			"rainbow_chance": 4,
+			"hard_spawn": false
+		},
+		{
+			"id": "brr_brr_patapim",
+			"name": "Brr Brr Patapim",
+			"skin": "default",
+			"color_body": 255,
+			"color_feet": 16777215,
+			"rarity": "Epic",
+			"cost": 8000,
+			"income_per_second": 20,
+			"rainbow_chance": 5,
+			"hard_spawn": false
+		},
+		{
+			"id": "voidling",
 			"name": "Voidling",
 			"skin": "default",
-			"use_custom_color": true,
 			"color_body": 1,
 			"color_feet": 1,
-			"clan": "Myth",
 			"rarity": "Mythic",
-			"tier": 1,
-			"extra": {}
+			"cost": 75000,
+			"income_per_second": 150,
+			"rainbow_chance": 8,
+			"hard_spawn": true
 		}
 	]
 }

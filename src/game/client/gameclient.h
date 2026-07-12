@@ -30,6 +30,7 @@
 // components
 #include "components/background.h"
 #include "components/binds.h"
+#include "components/braintee_farmind.h"
 #include "components/broadcast.h"
 #include "components/camera.h"
 #include "components/censor.h"
@@ -173,6 +174,7 @@ public:
 	CSpectator m_Spectator;
 
 	CPlayers m_Players;
+	CBrainTeeFarmInd m_BrainTeeFarmInd;
 	CNamePlates m_NamePlates;
 	CFreezeBars m_FreezeBars;
 	CItems m_Items;

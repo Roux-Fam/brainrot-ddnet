@@ -6,6 +6,7 @@
 #include "components/background.h"
 #include "components/binds.h"
 #include "components/broadcast.h"
+#include "components/braintee_farmind.h"
 #include "components/camera.h"
 #include "components/chat.h"
 #include "components/console.h"
@@ -142,6 +143,7 @@ void CGameClient::OnConsoleInit()
 					      &m_Items,
 					      &m_Ghost,
 					      &m_Players,
+					      &m_BrainTeeFarmInd,
 					      &m_MapLayersForeground,
 					      &m_Particles.m_RenderExplosions,
 					      &m_NamePlates,

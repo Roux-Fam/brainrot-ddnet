@@ -2,6 +2,7 @@
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
 #include "gamecontroller.h"
 
+#include "braintee/braintee_account.h"
 #include "braintee/braintee_tiles.h"
 #include "entities/character.h"
 #include "entities/door.h"
@@ -171,6 +172,20 @@ bool IGameController::CanSpawn(int Team, vec2 *pOutPos, int ClientId)
 	// spectators can't spawn
 	if(Team == TEAM_SPECTATORS)
 		return false;
+
+	if(GameServer()->BrainTeeManager())
+	{
+		const SBrainTeeAccount *pAcc = GameServer()->BrainTeeManager()->Accounts()->GetByClient(ClientId);
+		if(pAcc && pAcc->m_RespawnMode == 1 && pAcc->m_OwnsBase && pAcc->m_BaseId >= 0)
+		{
+			const vec2 HomePos = GameServer()->BrainTeeManager()->Bases()->HomeSpawnPos(pAcc->m_BaseId);
+			if(HomePos.x != 0.0f || HomePos.y != 0.0f)
+			{
+				*pOutPos = HomePos;
+				return true;
+			}
+		}
+	}
 
 	CSpawnEval Eval;
 	EvaluateSpawnType(&Eval, SPAWNTYPE_DEFAULT, ClientId);

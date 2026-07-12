@@ -5,6 +5,7 @@
 
 #include <generated/protocol.h>
 
+#include <game/collision.h>
 #include <game/mapitems.h>
 #include <game/server/gamecontext.h>
 #include <game/server/player.h>
@@ -25,6 +26,17 @@ CDoor::CDoor(CGameWorld *pGameWorld, vec2 Pos, float Rotation, int Length,
 	GameWorld()->InsertEntity(this);
 }
 
+void CDoor::SetLaserEndpoint(vec2 To)
+{
+	m_To = To;
+}
+
+void CDoor::SetLaserClosed(bool Closed)
+{
+	m_LaserClosed = Closed;
+	m_UseLaserClosedState = true;
+}
+
 void CDoor::ResetCollision()
 {
 	if(GameServer()->Collision()->GetTile(m_Pos.x, m_Pos.y) || GameServer()->Collision()->GetFrontTile(m_Pos.x, m_Pos.y))
@@ -35,47 +47,84 @@ void CDoor::ResetCollision()
 		vec2 CurrentPos = m_Pos + m_Direction * i;
 		if(GameServer()->Collision()->CheckPoint(CurrentPos))
 			break;
-		else
-			GameServer()->Collision()->SetDoorCollisionAt(CurrentPos.x, CurrentPos.y, TILE_STOPA, 0, m_Number);
+		GameServer()->Collision()->SetDoorCollisionAt(CurrentPos.x, CurrentPos.y, TILE_STOPA, 0, m_Number);
 	}
+}
+
+void CDoor::ClearCollision()
+{
+	for(int i = 0; i < m_Length - 1; i++)
+	{
+		vec2 CurrentPos = m_Pos + m_Direction * i;
+		if(GameServer()->Collision()->CheckPoint(CurrentPos))
+			break;
+		GameServer()->Collision()->SetDoorCollisionAt(CurrentPos.x, CurrentPos.y, TILE_AIR, 0, 0);
+	}
+}
+
+void CDoor::UpdateCollisionState(bool Closed)
+{
+	if(Closed)
+		ResetCollision();
+	else
+		ClearCollision();
 }
 
 void CDoor::Reset()
 {
+	ClearCollision();
 	m_MarkedForDestroy = true;
+}
+
+static bool DoorLaserClosed(CGameContext *pGameServer, int SnappingClient, int SwitchNumber)
+{
+	if(!pGameServer || SwitchNumber <= 0 || pGameServer->Switchers().empty())
+		return false;
+
+	CCharacter *pChr = pGameServer->GetPlayerChar(SnappingClient);
+	if(SnappingClient != SERVER_DEMO_CLIENT && pGameServer->m_apPlayers[SnappingClient] &&
+		(pGameServer->m_apPlayers[SnappingClient]->GetTeam() == TEAM_SPECTATORS || pGameServer->m_apPlayers[SnappingClient]->IsPaused()) &&
+		pGameServer->m_apPlayers[SnappingClient]->SpectatorId() != SPEC_FREEVIEW)
+	{
+		pChr = pGameServer->GetPlayerChar(pGameServer->m_apPlayers[SnappingClient]->SpectatorId());
+	}
+
+	if(!pChr || !pChr->IsAlive() || pChr->Team() == TEAM_SUPER)
+		return false;
+
+	auto &vSwitchers = pGameServer->Switchers();
+	if((size_t)SwitchNumber >= vSwitchers.size())
+		return false;
+
+	return vSwitchers[SwitchNumber].m_aStatus[pChr->Team()];
 }
 
 void CDoor::Snap(int SnappingClient)
 {
-	if((NetworkClipped(SnappingClient, m_Pos) && NetworkClipped(SnappingClient, m_To)) || !GetId().has_value())
+	vec2 BeamEnd = m_To;
+	if(distance(BeamEnd, m_Pos) < 16.0f)
+		BeamEnd = m_Pos + m_Direction * std::max(1.0f, (float)m_Length - 1.0f);
+
+	if((NetworkClipped(SnappingClient, m_Pos) && NetworkClipped(SnappingClient, BeamEnd)) || !GetId().has_value())
 		return;
 
-	int SnappingClientVersion = GameServer()->GetClientVersion(SnappingClient);
+	if(distance(BeamEnd, m_Pos) < 8.0f)
+		return;
+
+	const int SnappingClientVersion = GameServer()->GetClientVersion(SnappingClient);
+	const bool Closed = m_UseLaserClosedState ? m_LaserClosed : DoorLaserClosed(GameServer(), SnappingClient, m_Number);
 
 	vec2 From;
 	int StartTick;
-
-	if(SnappingClientVersion >= VERSION_DDNET_ENTITY_NETOBJS)
+	if(Closed)
 	{
-		From = m_To;
-		StartTick = -1;
+		From = BeamEnd;
+		StartTick = Server()->Tick();
 	}
 	else
 	{
-		CCharacter *pChr = GameServer()->GetPlayerChar(SnappingClient);
-
-		if(SnappingClient != SERVER_DEMO_CLIENT && (GameServer()->m_apPlayers[SnappingClient]->GetTeam() == TEAM_SPECTATORS || GameServer()->m_apPlayers[SnappingClient]->IsPaused()) && GameServer()->m_apPlayers[SnappingClient]->SpectatorId() != SPEC_FREEVIEW)
-			pChr = GameServer()->GetPlayerChar(GameServer()->m_apPlayers[SnappingClient]->SpectatorId());
-
-		if(pChr && pChr->Team() != TEAM_SUPER && pChr->IsAlive() && !Switchers().empty() && Switchers()[m_Number].m_aStatus[pChr->Team()])
-		{
-			From = m_To;
-		}
-		else
-		{
-			From = m_Pos;
-		}
-		StartTick = Server()->Tick();
+		From = m_Pos;
+		StartTick = -1;
 	}
 
 	GameServer()->SnapLaserObject(CSnapContext(SnappingClientVersion, Server()->IsSixup(SnappingClient), SnappingClient), GetId().value(),

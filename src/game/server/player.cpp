@@ -3,6 +3,7 @@
 #include "player.h"
 
 #include "entities/character.h"
+#include "braintee/braintee_debug.h"
 #include "gamecontext.h"
 #include "gamecontroller.h"
 #include "score.h"
@@ -329,7 +330,8 @@ void CPlayer::Snap(int SnappingClient)
 	Server()->SnapNewItem(TranslatedId, ClientInfo);
 
 	int SnappingClientVersion = GameServer()->GetClientVersion(SnappingClient);
-	int Latency = SnappingClient == SERVER_DEMO_CLIENT ? m_Latency.m_Min : GameServer()->m_apPlayers[SnappingClient]->m_aCurLatency[m_ClientId];
+	int Latency = SnappingClient == SERVER_DEMO_CLIENT ? m_Latency.m_Min :
+		(GameServer()->m_apPlayers[SnappingClient] ? GameServer()->m_apPlayers[SnappingClient]->m_aCurLatency[m_ClientId] : 0);
 	int Score = GameServer()->m_pController->SnapPlayerScore(SnappingClient, this);
 
 	if(!Server()->IsSixup(SnappingClient))
@@ -449,6 +451,7 @@ void CPlayer::Snap(int SnappingClient)
 	Server()->SnapNewItem(TranslatedId, DDNetPlayer);
 
 	if(Server()->IsSixup(SnappingClient) && m_pCharacter && m_pCharacter->m_DDRaceState == ERaceState::STARTED &&
+		GameServer()->m_apPlayers[SnappingClient] &&
 		GameServer()->m_apPlayers[SnappingClient]->m_TimerType == TIMERTYPE_SIXUP)
 	{
 		protocol7::CNetObj_PlayerInfoRace RaceInfo = {};
@@ -461,7 +464,7 @@ void CPlayer::Snap(int SnappingClient)
 	if(SnappingClient != SERVER_DEMO_CLIENT)
 	{
 		CPlayer *pSnapPlayer = GameServer()->m_apPlayers[SnappingClient];
-		ShowSpec = ShowSpec && (GameServer()->GetDDRaceTeam(m_ClientId) == GameServer()->GetDDRaceTeam(SnappingClient) || pSnapPlayer->m_ShowOthers == SHOW_OTHERS_ON || (pSnapPlayer->GetTeam() == TEAM_SPECTATORS || pSnapPlayer->IsPaused()));
+		ShowSpec = ShowSpec && pSnapPlayer && (GameServer()->GetDDRaceTeam(m_ClientId) == GameServer()->GetDDRaceTeam(SnappingClient) || pSnapPlayer->m_ShowOthers == SHOW_OTHERS_ON || (pSnapPlayer->GetTeam() == TEAM_SPECTATORS || pSnapPlayer->IsPaused()));
 	}
 
 	if(ShowSpec)
@@ -701,14 +704,19 @@ void CPlayer::TryRespawn()
 {
 	vec2 SpawnPos;
 
+	BrainTeeDbg("TryRespawn: client %d team=%d spawning=%d", m_ClientId, m_Team, (int)m_Spawning);
 	if(!GameServer()->m_pController->CanSpawn(m_Team, &SpawnPos, m_ClientId))
+	{
+		BrainTeeDbg("TryRespawn: client %d CanSpawn failed", m_ClientId);
 		return;
+	}
 
 	m_WeakHookSpawn = false;
 	m_Spawning = false;
 	m_pCharacter = new(m_ClientId) CCharacter(&GameServer()->m_World, GameServer()->GetLastPlayerInput(m_ClientId));
 	m_ViewPos = SpawnPos;
 	m_pCharacter->Spawn(this, SpawnPos);
+	BrainTeeDbg("TryRespawn: client %d spawned at (%.0f, %.0f)", m_ClientId, SpawnPos.x, SpawnPos.y);
 	GameServer()->CreatePlayerSpawn(SpawnPos, GameServer()->m_pController->GetMaskForPlayerWorldEvent(m_ClientId));
 
 	if(g_Config.m_SvTeam == SV_TEAM_FORCED_SOLO)

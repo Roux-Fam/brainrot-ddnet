@@ -4,51 +4,111 @@
 
 namespace BrainTeeTiles
 {
+bool IsBaseTile(int TileIndex)
+{
+	return TileIndex == TILE_BRAINTEE_BASE;
+}
+
+bool IsSlotTile(int TileIndex)
+{
+	return TileIndex == TILE_BRAINTEE_SLOT;
+}
+
+bool IsDoorTopTile(int TileIndex)
+{
+	return TileIndex == TILE_BRAINTEE_DOOR_TOP;
+}
+
+bool IsDoorBottomTile(int TileIndex)
+{
+	return TileIndex == TILE_BRAINTEE_DOOR_BOTTOM;
+}
+
+bool IsButtonTile(int TileIndex)
+{
+	return TileIndex == TILE_BRAINTEE_BUTTON;
+}
+
+bool IsSellTile(int TileIndex)
+{
+	return TileIndex == TILE_BRAINTEE_SELL;
+}
+
+bool IsRichHookTile(int TileIndex)
+{
+	return TileIndex == TILE_BRAINTEE_RICH_HOOK;
+}
+
+bool IsBrainTeeTile(int TileIndex)
+{
+	return IsBaseTile(TileIndex) || IsSlotTile(TileIndex) || IsDoorTopTile(TileIndex) ||
+	       IsDoorBottomTile(TileIndex) || IsButtonTile(TileIndex) || IsSellTile(TileIndex) ||
+	       IsRichHookTile(TileIndex) ||
+	       TileIndex == TILE_BRAINTEE_SPAWNER || TileIndex == TILE_BRAINTEE_HARD_SPAWNER ||
+	       TileIndex == TILE_BRAINTEE_ADMIN_SPAWNER;
+}
+
+bool IsBaseRelatedTile(int TileIndex)
+{
+	return IsBaseTile(TileIndex) || IsSlotTile(TileIndex) || IsDoorTopTile(TileIndex) ||
+	       IsDoorBottomTile(TileIndex) || IsButtonTile(TileIndex) || IsSellTile(TileIndex);
+}
+
 bool IsSpawnEntity(int EntityIndex)
 {
-	return EntityIndex >= ENTITY_BRAINTEE_SPAWN_TIER1 && EntityIndex <= ENTITY_BRAINTEE_SPAWN_TIER3;
+	return EntityIndex >= ENTITY_BRAINTEE_SPAWNER && EntityIndex <= ENTITY_BRAINTEE_ADMIN_SPAWNER;
 }
 
 bool IsSpawnGameTile(int TileIndex)
 {
-	return TileIndex == TILE_BRAINTEE_SPAWN_TIER1 || TileIndex == TILE_BRAINTEE_SPAWN_TIER2 || TileIndex == TILE_BRAINTEE_SPAWN_TIER3;
+	return TileIndex == TILE_BRAINTEE_SPAWNER || TileIndex == TILE_BRAINTEE_HARD_SPAWNER ||
+	       TileIndex == TILE_BRAINTEE_ADMIN_SPAWNER;
 }
 
-bool IsSpawnTuneNumber(int TuneNumber)
+ESpawnerType SpawnerTypeFromEntity(int EntityIndex)
 {
-	return TuneNumber == TUNE_SPAWN_TIER1 || TuneNumber == TUNE_SPAWN_TIER2 || TuneNumber == TUNE_SPAWN_TIER3;
+	if(EntityIndex == ENTITY_BRAINTEE_SPAWNER)
+		return SPAWNER_NORMAL;
+	if(EntityIndex == ENTITY_BRAINTEE_HARD_SPAWNER)
+		return SPAWNER_HARD;
+	if(EntityIndex == ENTITY_BRAINTEE_ADMIN_SPAWNER)
+		return SPAWNER_ADMIN;
+	return SPAWNER_NONE;
 }
 
-int TierFromEntity(int EntityIndex)
+ESpawnerType SpawnerTypeFromGameTile(int TileIndex)
 {
-	if(EntityIndex == ENTITY_BRAINTEE_SPAWN_TIER1)
-		return 1;
-	if(EntityIndex == ENTITY_BRAINTEE_SPAWN_TIER2)
-		return 2;
-	if(EntityIndex == ENTITY_BRAINTEE_SPAWN_TIER3)
-		return 3;
-	return 0;
+	if(TileIndex == TILE_BRAINTEE_SPAWNER)
+		return SPAWNER_NORMAL;
+	if(TileIndex == TILE_BRAINTEE_HARD_SPAWNER)
+		return SPAWNER_HARD;
+	if(TileIndex == TILE_BRAINTEE_ADMIN_SPAWNER)
+		return SPAWNER_ADMIN;
+	return SPAWNER_NONE;
 }
 
-int TierFromGameTile(int TileIndex)
+ETileRole TileRoleFromIndex(int TileIndex)
 {
-	if(TileIndex == TILE_BRAINTEE_SPAWN_TIER1)
-		return 1;
-	if(TileIndex == TILE_BRAINTEE_SPAWN_TIER2)
-		return 2;
-	if(TileIndex == TILE_BRAINTEE_SPAWN_TIER3)
-		return 3;
-	return 0;
-}
-
-int TierFromTuneNumber(int TuneNumber)
-{
-	if(TuneNumber == TUNE_SPAWN_TIER1)
-		return 1;
-	if(TuneNumber == TUNE_SPAWN_TIER2)
-		return 2;
-	if(TuneNumber == TUNE_SPAWN_TIER3)
-		return 3;
-	return 0;
+	if(IsBaseTile(TileIndex))
+		return TILE_ROLE_BASE;
+	if(IsSlotTile(TileIndex))
+		return TILE_ROLE_SLOT;
+	if(IsDoorTopTile(TileIndex))
+		return TILE_ROLE_DOOR_TOP;
+	if(IsDoorBottomTile(TileIndex))
+		return TILE_ROLE_DOOR_BOTTOM;
+	if(IsButtonTile(TileIndex))
+		return TILE_ROLE_BUTTON;
+	if(IsSellTile(TileIndex))
+		return TILE_ROLE_SELL;
+	if(IsRichHookTile(TileIndex))
+		return TILE_ROLE_RICH_HOOK;
+	if(TileIndex == TILE_BRAINTEE_SPAWNER)
+		return TILE_ROLE_SPAWNER;
+	if(TileIndex == TILE_BRAINTEE_HARD_SPAWNER)
+		return TILE_ROLE_HARD_SPAWNER;
+	if(TileIndex == TILE_BRAINTEE_ADMIN_SPAWNER)
+		return TILE_ROLE_ADMIN_SPAWNER;
+	return TILE_ROLE_NONE;
 }
 }

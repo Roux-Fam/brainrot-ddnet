@@ -11,6 +11,8 @@
 
 #include <game/mapitems.h>
 #include <game/server/entities/character.h>
+#include <game/server/braintee/braintee_account.h>
+#include <game/server/braintee/braintee_debug.h>
 #include <game/server/gamecontext.h>
 #include <game/server/player.h>
 #include <game/server/score.h>
@@ -124,6 +126,10 @@ void CGameControllerDDNet::SetArmorProgress(CCharacter *pCharacter, int Progress
 
 int CGameControllerDDNet::SnapPlayerScore(int SnappingClient, CPlayer *pPlayer)
 {
+	const SBrainTeeAccount *pAcc = GameServer()->BrainTeeManager()->Accounts()->GetByClient(pPlayer->GetCid());
+	if(pAcc && GameServer()->BrainTeeManager()->Registry().IsLoaded())
+		return pAcc->m_Balance;
+
 	bool HideScore = g_Config.m_SvHideScore && SnappingClient != pPlayer->GetCid();
 	std::optional<float> Score = GameServer()->Score()->PlayerData(pPlayer->GetCid())->m_BestTime;
 
@@ -182,25 +188,32 @@ IGameController::CFinishTime CGameControllerDDNet::SnapMapBestTime(int SnappingC
 
 void CGameControllerDDNet::OnPlayerConnect(CPlayer *pPlayer)
 {
-	IGameController::OnPlayerConnect(pPlayer);
 	int ClientId = pPlayer->GetCid();
+	BrainTeeDbg("DDNet OnPlayerConnect: client %d begin", ClientId);
+	IGameController::OnPlayerConnect(pPlayer);
+	BrainTeeDbg("DDNet OnPlayerConnect: client %d after base connect", ClientId);
 
 	// init the player
 	Score()->PlayerData(ClientId)->Reset();
+	BrainTeeDbg("DDNet OnPlayerConnect: client %d after score reset", ClientId);
 
 	// Can't set score here as LoadScore() is threaded, run it in
 	// LoadScoreThreaded() instead
 	Score()->LoadPlayerData(ClientId);
+	BrainTeeDbg("DDNet OnPlayerConnect: client %d after LoadPlayerData", ClientId);
 
 	if(!Server()->ClientPrevIngame(ClientId))
 	{
 		char aBuf[512];
 		str_format(aBuf, sizeof(aBuf), "'%s' entered and joined the %s", Server()->ClientName(ClientId), GetTeamName(pPlayer->GetTeam()));
 		GameServer()->SendChat(-1, TEAM_ALL, aBuf, -1, CGameContext::FLAG_SIX);
+		BrainTeeDbg("DDNet OnPlayerConnect: client %d after join chat", ClientId);
 
 		GameServer()->SendChatTarget(ClientId, "DDraceNetwork Mod. Version: " GAME_VERSION);
 		GameServer()->SendChatTarget(ClientId, "please visit DDNet.org or say /info and make sure to read our /rules");
+		BrainTeeDbg("DDNet OnPlayerConnect: client %d after welcome chat", ClientId);
 	}
+	BrainTeeDbg("DDNet OnPlayerConnect: client %d done", ClientId);
 }
 
 void CGameControllerDDNet::OnPlayerDisconnect(CPlayer *pPlayer, const char *pReason)

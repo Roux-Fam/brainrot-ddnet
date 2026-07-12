@@ -3,20 +3,46 @@
 
 namespace BrainTeeTiles
 {
-enum
+constexpr int MAX_DOOR_TILES = 7;
+
+enum ESpawnerType
 {
-	TUNE_SPAWN_TIER1 = 201,
-	TUNE_SPAWN_TIER2 = 202,
-	TUNE_SPAWN_TIER3 = 203,
+	SPAWNER_NONE = 0,
+	SPAWNER_NORMAL,
+	SPAWNER_HARD,
+	SPAWNER_ADMIN,
 };
+
+enum ETileRole
+{
+	TILE_ROLE_NONE = 0,
+	TILE_ROLE_BASE,
+	TILE_ROLE_SLOT,
+	TILE_ROLE_DOOR_TOP,
+	TILE_ROLE_DOOR_BOTTOM,
+	TILE_ROLE_BUTTON,
+	TILE_ROLE_SELL,
+	TILE_ROLE_RICH_HOOK,
+	TILE_ROLE_SPAWNER,
+	TILE_ROLE_HARD_SPAWNER,
+	TILE_ROLE_ADMIN_SPAWNER,
+};
+
+bool IsBaseTile(int TileIndex);
+bool IsSlotTile(int TileIndex);
+bool IsDoorTopTile(int TileIndex);
+bool IsDoorBottomTile(int TileIndex);
+bool IsButtonTile(int TileIndex);
+bool IsSellTile(int TileIndex);
+bool IsRichHookTile(int TileIndex);
+bool IsBrainTeeTile(int TileIndex);
+bool IsBaseRelatedTile(int TileIndex);
 
 bool IsSpawnEntity(int EntityIndex);
 bool IsSpawnGameTile(int TileIndex);
-bool IsSpawnTuneNumber(int TuneNumber);
-
-int TierFromEntity(int EntityIndex);
-int TierFromGameTile(int TileIndex);
-int TierFromTuneNumber(int TuneNumber);
+ESpawnerType SpawnerTypeFromEntity(int EntityIndex);
+ESpawnerType SpawnerTypeFromGameTile(int TileIndex);
+ETileRole TileRoleFromIndex(int TileIndex);
 }
 
 #endif

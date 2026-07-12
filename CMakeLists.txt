@@ -2483,6 +2483,8 @@ if(CLIENT)
     components/background.h
     components/binds.cpp
     components/binds.h
+    components/braintee_farmind.cpp
+    components/braintee_farmind.h
     components/broadcast.cpp
     components/broadcast.h
     components/camera.cpp
@@ -2943,6 +2945,10 @@ if(SERVER)
 
   set_src(GAME_SERVER GLOB_RECURSE src/game/server
     # tidy-alphabetical-start
+    braintee/braintee_account.cpp
+    braintee/braintee_account.h
+    braintee/braintee_base.cpp
+    braintee/braintee_base.h
     braintee/braintee_definition.h
     braintee/braintee_entity.cpp
     braintee/braintee_entity.h

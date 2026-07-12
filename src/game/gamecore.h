@@ -19,6 +19,10 @@
 class CCollision;
 class CTeamsCore;
 
+using FBrainTeeDoorSwitchFilter = bool (*)(unsigned char SwitchNumber, int ClientId, bool DefaultActive);
+void SetBrainTeeDoorSwitchFilter(FBrainTeeDoorSwitchFilter pfn);
+FBrainTeeDoorSwitchFilter GetBrainTeeDoorSwitchFilter();
+
 class CTuneParam
 {
 	int m_Value;

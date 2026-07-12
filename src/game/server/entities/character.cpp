@@ -18,6 +18,9 @@
 #include <generated/server_data.h>
 
 #include <game/mapitems.h>
+#include <game/server/braintee/braintee_manager.h>
+#include <game/server/braintee/braintee_entity.h>
+#include <game/server/braintee/braintee_tiles.h>
 #include <game/server/gamecontext.h>
 #include <game/server/gamecontroller.h>
 #include <game/server/player.h>
@@ -548,7 +551,73 @@ void CCharacter::FireWeapon()
 			Hits++;
 		}
 
-		GameServer()->BrainTeeManager()->OnPlayerHammer(this, ProjStartPos);
+		CEntity *apBrainTees[MAX_CLIENTS];
+		CEntity *apFound[MAX_CLIENTS];
+		int BrainTeeNum = 0;
+		const float SearchRadius = GetProximityRadius() * 1.5f;
+
+		auto AddUniqueBrainTee = [&](CEntity *pEntity) {
+			if(!pEntity || BrainTeeNum >= MAX_CLIENTS)
+				return;
+			for(int j = 0; j < BrainTeeNum; j++)
+			{
+				if(apBrainTees[j] == pEntity)
+					return;
+			}
+			apBrainTees[BrainTeeNum++] = pEntity;
+		};
+
+		int Found = GameServer()->m_World.FindEntities(m_Pos, SearchRadius, apFound, MAX_CLIENTS, CGameWorld::ENTTYPE_BRAINTEE);
+		for(int i = 0; i < Found; i++)
+			AddUniqueBrainTee(apFound[i]);
+		Found = GameServer()->m_World.FindEntities(ProjStartPos, SearchRadius, apFound, MAX_CLIENTS, CGameWorld::ENTTYPE_BRAINTEE);
+		for(int i = 0; i < Found; i++)
+			AddUniqueBrainTee(apFound[i]);
+
+		for(int i = 0; i < BrainTeeNum; ++i)
+		{
+			auto *pBrainTee = static_cast<CBrainTeeEntity *>(apBrainTees[i]);
+			if(!pBrainTee->CanBeHitBy(m_pPlayer->GetCid()))
+				continue;
+
+			const bool Based = pBrainTee->State() == CBrainTeeEntity::EState::BASED;
+			const float MaxReach = Based ? GetProximityRadius() * 2.75f : GetProximityRadius() * 1.35f;
+			if(distance(pBrainTee->m_Pos, m_Pos) > MaxReach && distance(pBrainTee->m_Pos, ProjStartPos) > MaxReach)
+				continue;
+
+			if(length(pBrainTee->m_Pos - ProjStartPos) > 0.0f)
+				GameServer()->CreateHammerHit(pBrainTee->m_Pos - normalize(pBrainTee->m_Pos - ProjStartPos) * GetProximityRadius() * 0.5f, TeamMask());
+			else
+				GameServer()->CreateHammerHit(ProjStartPos, TeamMask());
+
+			vec2 Dir;
+			if(length(pBrainTee->m_Pos - m_Pos) > 0.0f)
+				Dir = normalize(pBrainTee->m_Pos - m_Pos);
+			else
+				Dir = vec2(0.f, -1.f);
+
+			const float Strength = GetTuning(m_TuneZone)->m_HammerStrength;
+			const bool CanHammerMove = pBrainTee->State() == CBrainTeeEntity::EState::FREE ||
+				pBrainTee->State() == CBrainTeeEntity::EState::ABANDONED ||
+				(pBrainTee->State() == CBrainTeeEntity::EState::CLAIMED &&
+					pBrainTee->CarrierClientId() == m_pPlayer->GetCid());
+			if(CanHammerMove)
+			{
+				vec2 Temp = pBrainTee->Core().m_Vel + normalize(Dir + vec2(0.f, -1.1f)) * 10.0f;
+				const vec2 Force = (vec2(0.f, -1.0f) + Temp - pBrainTee->Core().m_Vel) * Strength;
+				pBrainTee->Core().m_Vel += Force;
+			}
+
+			GameServer()->BrainTeeManager()->OnPlayerHammerHit(this, pBrainTee);
+			Hits++;
+		}
+
+		CBrainTeeBaseManager *pBases = GameServer()->BrainTeeManager()->Bases();
+		int ButtonBaseId = pBases->FindBaseIdAtButton(ProjStartPos);
+		if(ButtonBaseId < 0)
+			ButtonBaseId = pBases->FindBaseIdAtButton(m_Pos);
+		if(ButtonBaseId >= 0)
+			GameServer()->BrainTeeManager()->OnButtonHammerHit(this, ButtonBaseId);
 
 		// if we Hit anything, we have to wait for the reload
 		if(Hits)
@@ -834,9 +903,16 @@ void CCharacter::Tick()
 	if(m_Core.m_TriggeredEvents & COREEVENT_HOOK_ATTACH_PLAYER)
 	{
 		const int HookedPlayer = m_Core.HookedPlayer();
-		if(HookedPlayer != -1 && GameServer()->m_apPlayers[HookedPlayer]->GetTeam() != TEAM_SPECTATORS)
+		if(HookedPlayer != -1)
 		{
-			Antibot()->OnHookAttach(m_pPlayer->GetCid(), true);
+			if(CBrainTeeManager::IsVirtualClientId(HookedPlayer))
+			{
+				GameServer()->BrainTeeManager()->OnPlayerHooked(m_pPlayer->GetCid(), HookedPlayer);
+			}
+			else if(GameServer()->m_apPlayers[HookedPlayer] && GameServer()->m_apPlayers[HookedPlayer]->GetTeam() != TEAM_SPECTATORS)
+			{
+				Antibot()->OnHookAttach(m_pPlayer->GetCid(), true);
+			}
 		}
 	}
 
@@ -1029,6 +1105,8 @@ void CCharacter::Die(int Killer, int Weapon, bool SendKillMsg)
 	m_Alive = false;
 	SetSolo(false);
 
+	GameServer()->BrainTeeManager()->OnPlayerDeath(m_pPlayer->GetCid());
+
 	GameServer()->m_World.RemoveEntity(this);
 	GameServer()->m_World.m_Core.m_apCharacters[m_pPlayer->GetCid()] = nullptr;
 	Teams()->OnCharacterDeath(GetPlayer()->GetCid(), Weapon);
@@ -1128,7 +1206,8 @@ void CCharacter::SnapCharacter(int SnappingClient, int Id)
 	}
 
 	if(m_pPlayer->GetCid() == SnappingClient || SnappingClient == SERVER_DEMO_CLIENT ||
-		(!g_Config.m_SvStrictSpectateMode && m_pPlayer->GetCid() == GameServer()->m_apPlayers[SnappingClient]->SpectatorId()))
+		(!g_Config.m_SvStrictSpectateMode && GameServer()->m_apPlayers[SnappingClient] &&
+			m_pPlayer->GetCid() == GameServer()->m_apPlayers[SnappingClient]->SpectatorId()))
 	{
 		Health = m_Health;
 		Armor = m_Armor;
@@ -1201,6 +1280,8 @@ bool CCharacter::CanSnapCharacter(int SnappingClient)
 
 	CCharacter *pSnapChar = GameServer()->GetPlayerChar(SnappingClient);
 	CPlayer *pSnapPlayer = GameServer()->m_apPlayers[SnappingClient];
+	if(!pSnapPlayer)
+		return false;
 
 	if(pSnapPlayer->GetTeam() == TEAM_SPECTATORS || pSnapPlayer->IsPaused())
 	{
@@ -1564,7 +1645,15 @@ bool CCharacter::IsSwitchActiveCb(unsigned char Number, void *pUser)
 {
 	CCharacter *pThis = (CCharacter *)pUser;
 	auto &aSwitchers = pThis->Switchers();
-	return !aSwitchers.empty() && pThis->Team() != TEAM_SUPER && aSwitchers[Number].m_aStatus[pThis->Team()];
+	const bool InBounds = (size_t)Number < aSwitchers.size();
+	bool DefaultActive = InBounds && pThis->Team() != TEAM_SUPER && aSwitchers[Number].m_aStatus[pThis->Team()];
+
+	if(FBrainTeeDoorSwitchFilter pfn = GetBrainTeeDoorSwitchFilter())
+	{
+		if(pThis->GetPlayer())
+			return pfn(Number, pThis->GetPlayer()->GetCid(), DefaultActive);
+	}
+	return DefaultActive;
 }
 
 void CCharacter::SetTimeCheckpoint(int TimeCheckpoint)

@@ -5,12 +5,12 @@
 
 class CBrainTeeWeights
 {
-	int m_aaWeights[4][(int)EBrainTeeRarity::NUM] = {};
+	int m_aWeights[(int)EBrainTeeRarity::NUM] = {};
 
 public:
 	void SetDefaults();
-	bool LoadFromJson(const struct _json_value *pTierWeightsObject);
-	int GetWeight(int Tier, EBrainTeeRarity Rarity) const;
+	bool LoadFromJson(const struct _json_value *pWeightsObject);
+	int GetWeight(EBrainTeeRarity Rarity) const;
 };
 
 #endif

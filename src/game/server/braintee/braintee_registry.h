@@ -23,6 +23,9 @@ public:
 	const std::vector<SBrainTeeDefinition> &Definitions() const { return m_vDefinitions; }
 	const CBrainTeeWeights &Weights() const { return m_Weights; }
 	bool IsLoaded() const { return m_Loaded; }
+
+	const SBrainTeeDefinition *FindById(const char *pId) const;
+	int FindIndexById(const char *pId) const;
 };
 
 #endif

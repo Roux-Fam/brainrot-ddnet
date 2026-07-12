@@ -3,6 +3,9 @@
 
 #include "braintee_definition.h"
 
+#include <base/vmath.h>
+#include <engine/shared/protocol.h>
+
 class CBrainTeeEntity;
 class CCharacter;
 
@@ -10,17 +13,24 @@ struct SBrainTeeMountState
 {
 	int m_CarrierClientId = -1;
 	int m_DefinitionIndex = -1;
+	int m_VirtualClientId = -1;
 	SBrainTeeDefinition m_Definition;
+	bool m_IsRainbow = false;
+	bool m_Purchased = false;
 	bool m_Active = false;
+	bool m_IsStolen = false;
+	char m_aBrainTeeOwnerLogin[64] = "";
+	int m_OriginalBaseId = -1;
+	int m_OriginalSlotIndex = -1;
+	int m_StoredBalance = 0;
 };
 
 class CBrainTeeMount
 {
 public:
-	static vec2 HeadOffset();
-
-	bool TryMount(CCharacter *pCarrier, CBrainTeeEntity *pBrainTee);
-	void Dismount(int ClientId);
+	bool TryMount(CCharacter *pCarrier, CBrainTeeEntity *pBrainTee, bool Stolen = false);
+	void Dismount(class CBrainTeeManager &Manager, int ClientId);
+	void ClearAll();
 	void Tick(class CBrainTeeManager &Manager);
 	void Snap(class CBrainTeeManager &Manager, int SnappingClient);
 

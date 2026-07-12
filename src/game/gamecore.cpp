@@ -350,7 +350,7 @@ void CCharacterCore::Tick(bool UseInput, bool DoDeferredTick)
 			for(int i = 0; i < MAX_CLIENTS; i++)
 			{
 				CCharacterCore *pCharCore = m_pWorld->m_apCharacters[i];
-				if(!pCharCore || pCharCore == this || (!(m_Super || pCharCore->m_Super) && ((m_Id != -1 && !m_pTeams->CanCollide(i, m_Id)) || pCharCore->m_Solo || m_Solo)))
+				if(!pCharCore || pCharCore == this || (m_Id != -1 && m_pTeams && !m_pTeams->CanHook(m_Id, i)) || (!(m_Super || pCharCore->m_Super) && ((m_Id != -1 && !m_pTeams->CanCollide(i, m_Id)) || pCharCore->m_Solo || m_Solo)))
 					continue;
 
 				vec2 ClosestPoint;
@@ -724,6 +724,18 @@ void CCharacterCore::SetHookedPlayer(int HookedPlayer)
 
 // DDRace
 
+static FBrainTeeDoorSwitchFilter s_pfnBrainTeeDoorSwitchFilter = nullptr;
+
+void SetBrainTeeDoorSwitchFilter(FBrainTeeDoorSwitchFilter pfn)
+{
+	s_pfnBrainTeeDoorSwitchFilter = pfn;
+}
+
+FBrainTeeDoorSwitchFilter GetBrainTeeDoorSwitchFilter()
+{
+	return s_pfnBrainTeeDoorSwitchFilter;
+}
+
 void CCharacterCore::SetTeamsCore(CTeamsCore *pTeams)
 {
 	m_pTeams = pTeams;
@@ -732,10 +744,14 @@ void CCharacterCore::SetTeamsCore(CTeamsCore *pTeams)
 bool CCharacterCore::IsSwitchActiveCb(unsigned char Number, void *pUser)
 {
 	CCharacterCore *pThis = (CCharacterCore *)pUser;
-	if(pThis->m_pWorld && !pThis->m_pWorld->m_vSwitchers.empty())
+	bool DefaultActive = false;
+	if(pThis->m_pWorld && (size_t)Number < pThis->m_pWorld->m_vSwitchers.size() && pThis->m_pTeams)
 		if(pThis->m_Id != -1 && pThis->m_pTeams->Team(pThis->m_Id) != (pThis->m_pTeams->m_IsDDRace16 ? VANILLA_TEAM_SUPER : TEAM_SUPER))
-			return pThis->m_pWorld->m_vSwitchers[Number].m_aStatus[pThis->m_pTeams->Team(pThis->m_Id)];
-	return false;
+			DefaultActive = pThis->m_pWorld->m_vSwitchers[Number].m_aStatus[pThis->m_pTeams->Team(pThis->m_Id)];
+
+	if(s_pfnBrainTeeDoorSwitchFilter && pThis->m_Id >= 0)
+		return s_pfnBrainTeeDoorSwitchFilter(Number, pThis->m_Id, DefaultActive);
+	return DefaultActive;
 }
 
 void CWorldCore::InitSwitchers(int HighestSwitchNumber)

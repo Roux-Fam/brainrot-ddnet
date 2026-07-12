@@ -7,7 +7,6 @@
 #include <base/io.h>
 #include <base/log.h>
 #include <base/str.h>
-#include <base/system.h>
 
 #include <algorithm>
 
@@ -15,6 +14,11 @@ bool CBrainTeeRegistry::ParseDefinition(const json_value *pObject, SBrainTeeDefi
 {
 	if(!pObject || pObject->type != json_object)
 		return false;
+
+	const json_value *pId = json_object_get(pObject, "id");
+	if(!pId || pId->type != json_string)
+		return false;
+	str_copy(DefOut.m_aId, json_string_get(pId));
 
 	const json_value *pName = json_object_get(pObject, "name");
 	if(!pName || pName->type != json_string)
@@ -25,9 +29,7 @@ bool CBrainTeeRegistry::ParseDefinition(const json_value *pObject, SBrainTeeDefi
 	if(pSkin && pSkin->type == json_string)
 		str_copy(DefOut.m_aSkin, json_string_get(pSkin));
 
-	const json_value *pUseCustomColor = json_object_get(pObject, "use_custom_color");
-	if(pUseCustomColor && (pUseCustomColor->type == json_boolean || pUseCustomColor->type == json_integer))
-		DefOut.m_UseCustomColor = json_boolean_get(pUseCustomColor);
+	DefOut.m_UseCustomColor = true;
 
 	const json_value *pColorBody = json_object_get(pObject, "color_body");
 	if(pColorBody && pColorBody->type == json_integer)
@@ -37,19 +39,25 @@ bool CBrainTeeRegistry::ParseDefinition(const json_value *pObject, SBrainTeeDefi
 	if(pColorFeet && pColorFeet->type == json_integer)
 		DefOut.m_ColorFeet = json_int_get(pColorFeet);
 
-	const json_value *pClan = json_object_get(pObject, "clan");
-	if(pClan && pClan->type == json_string)
-		str_copy(DefOut.m_aClan, json_string_get(pClan));
-
 	const json_value *pRarity = json_object_get(pObject, "rarity");
 	if(!pRarity || pRarity->type != json_string || !BrainTeeRarityFromString(json_string_get(pRarity), DefOut.m_Rarity))
 		DefOut.m_Rarity = EBrainTeeRarity::COMMON;
 
-	const json_value *pTier = json_object_get(pObject, "tier");
-	if(pTier && pTier->type == json_integer)
-		DefOut.m_Tier = std::clamp(json_int_get(pTier), 1, 3);
+	const json_value *pCost = json_object_get(pObject, "cost");
+	if(pCost && pCost->type == json_integer)
+		DefOut.m_Cost = std::max(0, (int)json_int_get(pCost));
 
-	(void)json_object_get(pObject, "extra");
+	const json_value *pIncome = json_object_get(pObject, "income_per_second");
+	if(pIncome && pIncome->type == json_integer)
+		DefOut.m_IncomePerSecond = std::max(0, (int)json_int_get(pIncome));
+
+	const json_value *pRainbowChance = json_object_get(pObject, "rainbow_chance");
+	if(pRainbowChance && pRainbowChance->type == json_integer)
+		DefOut.m_RainbowChance = std::clamp((int)json_int_get(pRainbowChance), 0, 100);
+
+	const json_value *pHardSpawn = json_object_get(pObject, "hard_spawn");
+	if(pHardSpawn && (pHardSpawn->type == json_boolean || pHardSpawn->type == json_integer))
+		DefOut.m_HardSpawn = json_boolean_get(pHardSpawn);
 
 	return true;
 }
@@ -72,9 +80,10 @@ bool CBrainTeeRegistry::Load(IStorage *pStorage, const char *pPath)
 		return false;
 	}
 
+	json_settings JsonSettings{};
 	char aError[256];
-	json_value *pRoot = JsonParseEx(nullptr, (const json_char *)pFileData, FileSize, aError);
-	io_free(pFileData);
+	json_value *pRoot = JsonParseEx(&JsonSettings, (const json_char *)pFileData, FileSize, aError);
+	free(pFileData);
 
 	if(!pRoot)
 	{
@@ -89,9 +98,9 @@ bool CBrainTeeRegistry::Load(IStorage *pStorage, const char *pPath)
 		return false;
 	}
 
-	const json_value *pTierWeights = json_object_get(pRoot, "tier_weights");
-	if(pTierWeights)
-		m_Weights.LoadFromJson(pTierWeights);
+	const json_value *pWeights = json_object_get(pRoot, "rarity_weights");
+	if(pWeights)
+		m_Weights.LoadFromJson(pWeights);
 	else
 		m_Weights.SetDefaults();
 
@@ -128,4 +137,28 @@ void CBrainTeeRegistry::Clear()
 	m_vDefinitions.clear();
 	m_Weights.SetDefaults();
 	m_Loaded = false;
+}
+
+const SBrainTeeDefinition *CBrainTeeRegistry::FindById(const char *pId) const
+{
+	if(!pId || !pId[0])
+		return nullptr;
+	for(const SBrainTeeDefinition &Def : m_vDefinitions)
+	{
+		if(str_comp(Def.m_aId, pId) == 0)
+			return &Def;
+	}
+	return nullptr;
+}
+
+int CBrainTeeRegistry::FindIndexById(const char *pId) const
+{
+	if(!pId || !pId[0])
+		return -1;
+	for(int i = 0; i < (int)m_vDefinitions.size(); i++)
+	{
+		if(str_comp(m_vDefinitions[i].m_aId, pId) == 0)
+			return i;
+	}
+	return -1;
 }

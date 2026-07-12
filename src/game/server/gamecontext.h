@@ -234,8 +234,8 @@ public:
 	CNetObj_PlayerInput GetLastPlayerInput(int ClientId) const;
 
 	IGameController *m_pController;
-	CGameWorld m_World;
 	CBrainTeeManager m_BrainTeeManager;
+	CGameWorld m_World;
 
 	// helper functions
 	CCharacter *GetPlayerChar(int ClientId);
@@ -586,6 +586,24 @@ private:
 	static void ConUninvite(IConsole::IResult *pResult, void *pUserData);
 
 	static void ConReloadCensorlist(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeSpawn(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeReload(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeSpawnId(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeHardSpawn(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeAdminSpawn(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeGiveMoney(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeSetBase(IConsole::IResult *pResult, void *pUserData);
+
+	static void ConBrainTeeRegister(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeLogin(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeePay(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeMoney(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeTeamAdd(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeTeamAccept(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeTeamDecline(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeTeamDel(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeTeamLeave(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeHome(IConsole::IResult *pResult, void *pUserData);
 
 	CCharacter *GetPracticeCharacter(IConsole::IResult *pResult);
 

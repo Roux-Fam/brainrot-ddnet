@@ -8,28 +8,129 @@
 
 class CBrainTeeEntity : public CEntity
 {
+public:
+	enum class EState
+	{
+		FREE,
+		BASED,
+		CLAIMED,
+		CARRIED,
+		ABANDONED,
+	};
+
+	enum class EAbandonReason
+	{
+		FROM_BASE,
+		OWNER_REMOVED,
+		CLAIM_RELEASED,
+	};
+
+	static constexpr int ABANDON_DESPAWN_BASE_SECONDS = 20;
+	static constexpr int ABANDON_DESPAWN_OWNER_SECONDS = 180;
+	static constexpr int FREE_DESPAWN_SECONDS = 60;
+	static constexpr int CLAIM_MAX_DISTANCE = 1000;
+	static constexpr int CLAIM_FREEZE_RELEASE_SECONDS = 15;
+	static constexpr int STEAL_HAMMER_HITS = 10;
+	static constexpr int OWNER_HAMMER_HITS = 3;
+	static constexpr int HAMMER_HIT_WINDOW_SECONDS = 5;
+	static constexpr int UNPIN_PLACE_SECONDS = 5;
+
+private:
 	SBrainTeeDefinition m_Definition;
 	int m_DefinitionIndex;
+	int m_VirtualClientId;
 	CCharacterCore m_Core;
-	bool m_Mounted;
+	EState m_State;
+	bool m_IsRainbow;
+	bool m_Purchased;
+	int m_BaseId;
+	int m_SlotIndex;
+	char m_aOwnerLogin[64];
 	int m_CarrierClientId;
+	int m_AbandonStartTick;
+	EAbandonReason m_AbandonReason;
+	int m_SpawnTick;
+	int m_HammerHits;
+	int m_LastHammerTick;
+	int m_UnpinHammerHits;
+	int m_LastUnpinHammerTick;
+	int m_UnpinReadyTick;
+	int m_ClaimFreezeStartTick;
+	int m_StoredBalance;
+	int m_SellImmuneUntilTick = -1;
 
 	void SettleOnGround();
+	void ReleaseFromStand();
+	void RegisterWorldCore();
+	void UpdateTeam();
+	void UpdateInteractionFlags();
+	void UpdateFromMap();
+	void ApplySpeedupTiles(const vec2 &PrevPos);
+	void ApplySpeedupTile(int Index);
+	void HandleDeathTiles();
+	bool IsOnOwnBase() const;
+	bool TouchesDeathTile() const;
+	int RainbowColor(int HueOffset) const;
+
+	static constexpr float SPEEDUP_FACTOR = 0.2f;
 
 public:
-	CBrainTeeEntity(CGameWorld *pGameWorld, vec2 Pos, const SBrainTeeDefinition &Definition, int DefinitionIndex);
+	CBrainTeeEntity(CGameWorld *pGameWorld, vec2 Pos, const SBrainTeeDefinition &Definition, int DefinitionIndex, int VirtualClientId, bool IsRainbow);
+	~CBrainTeeEntity() override;
 
 	const SBrainTeeDefinition &Definition() const { return m_Definition; }
 	int DefinitionIndex() const { return m_DefinitionIndex; }
+	int EffectiveIncome() const { return m_Definition.EffectiveIncome(m_IsRainbow); }
+	int EffectiveCost() const { return m_Definition.EffectiveCost(m_IsRainbow); }
+	int VirtualClientId() const { return m_VirtualClientId; }
+	CCharacterCore &Core() { return m_Core; }
 
-	bool IsMounted() const { return m_Mounted; }
+	EState State() const { return m_State; }
+	bool IsRainbow() const { return m_IsRainbow; }
+	bool IsPurchased() const { return m_Purchased; }
+	int BaseId() const { return m_BaseId; }
+	int SlotIndex() const { return m_SlotIndex; }
+	const char *OwnerLogin() const { return m_aOwnerLogin; }
 	int CarrierClientId() const { return m_CarrierClientId; }
+	int AbandonStartTick() const { return m_AbandonStartTick; }
+	EAbandonReason AbandonReason() const { return m_AbandonReason; }
+	int SpawnTick() const { return m_SpawnTick; }
+	int HammerHits() const { return m_HammerHits; }
+	int UnpinHammerHits() const { return m_UnpinHammerHits; }
+	int LastHammerTick() const { return m_LastHammerTick; }
+	int UnpinReadyTick() const { return m_UnpinReadyTick; }
+	int ClaimFreezeStartTick() const { return m_ClaimFreezeStartTick; }
+	int StoredBalance() const { return m_StoredBalance; }
+	bool IsMarkedForDestroy() const { return m_MarkedForDestroy; }
 
-	void SetMounted(int CarrierClientId, vec2 Pos);
-	void ClearMount();
+	void AddStoredIncome(int Amount);
+	int TakeStoredBalance();
+
+	void ScheduleDestroy() { m_MarkedForDestroy = true; }
+	void UnregisterWorldCore();
+	bool CanBeHitBy(int ClientId) const;
+	void RegisterHammerHit(int CurrentTick);
+	void RegisterUnpinHit(int CurrentTick);
+	void ResetHammerHits();
+	void ResetUnpinHits();
+	bool CanBeClaimedFromSpawner(int ClientId) const;
+
+	void SetBased(int BaseId, int SlotIndex, const char *pOwnerLogin, bool Purchased);
+	void SetClaimed(int CarrierClientId, const char *pOwnerLogin = nullptr, bool FromStand = false);
+	void SetCarried(int CarrierClientId);
+	void SetFree();
+	void ReleaseToNeutral(int CurrentTick);
+	void Abandon(int CurrentTick, EAbandonReason Reason);
+	void SetUnpinReady(int CurrentTick);
+	void ClearUnpinReady();
+	void SetClaimFreezeStartTick(int Tick) { m_ClaimFreezeStartTick = Tick; }
+	void SetSellImmuneUntilTick(int Tick) { m_SellImmuneUntilTick = Tick; }
+	int SellImmuneUntilTick() const { return m_SellImmuneUntilTick; }
+	void SetPurchased(bool Purchased) { m_Purchased = Purchased; }
 
 	void Reset() override;
 	void Tick() override;
+	void TickDeferred() override;
 	void Snap(int SnappingClient) override;
 };
 

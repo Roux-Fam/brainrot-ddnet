@@ -9,7 +9,10 @@ class CGameWorld;
 class CDoor : public CEntity
 {
 	vec2 m_To;
+	bool m_LaserClosed = false;
+	bool m_UseLaserClosedState = false;
 	void ResetCollision();
+	void ClearCollision();
 	int m_Length;
 	vec2 m_Direction;
 
@@ -17,6 +20,9 @@ public:
 	CDoor(CGameWorld *pGameWorld, vec2 Pos, float Rotation, int Length,
 		int Number);
 
+	void SetLaserEndpoint(vec2 To);
+	void SetLaserClosed(bool Closed);
+	void UpdateCollisionState(bool Closed);
 	void Reset() override;
 	void Snap(int SnappingClient) override;
 };
