@@ -2,7 +2,7 @@
 
 Форк **DDNet-сервера** с игровым режимом **BrainTee / Brainrot** (Steal a Braintee): игроки покупают и крадут brainrot'ов, ставят их на базу, фармят монеты, защищают базу дверью и могут играть в команде.
 
-Репозиторий: **https://github.com/ATHStudioo/brainrot-ddnet**
+Репозиторий: **https://github.com/Roux-Fam/brainrot-ddnet**
 
 ---
 
