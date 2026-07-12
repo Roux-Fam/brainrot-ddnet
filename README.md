@@ -1,238 +1,199 @@
-[![DDraceNetwork](https://ddnet.org/ddnet-small.png)](https://ddnet.org)
+# brainrot-ddnet
 
-[![Build status](https://github.com/ddnet/ddnet/actions/workflows/build.yml/badge.svg?branch=master)](https://github.com/ddnet/ddnet/actions/workflows/build.yml?branch=master)
-[![Code coverage](https://codecov.io/gh/ddnet/ddnet/branch/master/graph/badge.svg)](https://codecov.io/gh/ddnet/ddnet/branch/master)
-[![Translation status](https://hosted.weblate.org/widget/ddnet/ddnet/svg-badge.svg)](https://hosted.weblate.org/engage/ddnet/)
+Форк **DDNet-сервера** с игровым режимом **BrainTee / Brainrot** (Steal a Braintee): игроки покупают и крадут brainrot'ов, ставят их на базу, фармят монеты, защищают базу дверью и могут играть в команде.
 
-Our own flavor of DDRace, a Teeworlds mod. See the [website](https://ddnet.org) for more information.
+Репозиторий: **https://github.com/ATHStudioo/brainrot-ddnet**
 
-Development discussions happen on #ddnet on Quakenet ([Webchat](http://webchat.quakenet.org/?channels=ddnet&uio=d4)) or on [Discord in the developer channel](https://discord.gg/xsEd9xu).
+---
 
-You can get binary releases on the [DDNet website](https://ddnet.org/downloads/), find it on [Steam](https://store.steampowered.com/app/412220/DDraceNetwork/) or [install from repository](#installation-from-repository).
+## Что нужно доделать
 
-- [Code Browser](https://ddnet.org/codebrowser/DDNet/)
-- [Source Code Documentation](https://codedoc.ddnet.org/)
-- [Building Guide](docs/BUILDING.md)
-- [Debugging Guide](docs/DEBUGGING.md)
-- [Contributing Guide](docs/CONTRIBUTING.md)
+1. **Исправить логин аккаунтов** и добавить **защиту от одновременного входа** — один аккаунт не должен быть залогинен на двух игроках сразу.
+2. **Добавить новых brainrot'ов** в `data/braintee/braintees.json`.
+3. **Исправить ID brainrot'ов** — перейти на числовые id `0`, `1`, `2`, … вместо строковых slug (`tung_tung_sahur` и т.д.).
 
-If you want to learn about the source code, you can check the [Development](https://wiki.ddnet.org/wiki/Development) article on the wiki.
+---
 
-## Cloning
+## Сборка (Windows)
 
-To clone this repository with external libraries and no history (~700 MiB):
-
-```sh
-git clone --depth 1 --recursive --shallow-submodules https://github.com/ddnet/ddnet
+```powershell
+cd build
+cmake -G "Ninja" -DCMAKE_BUILD_TYPE=Release ..
+ninja
+.\DDNet-Server.bat
 ```
 
-To clone this repository when you have the necessary libraries on your system already with no history (~150 MiB):
+Перед первой сборкой создайте папку `build`, если её нет:
 
-```sh
-git clone --depth 1 https://github.com/ddnet/ddnet
+```powershell
+mkdir build
+cd build
+cmake -G "Ninja" -DCMAKE_BUILD_TYPE=Release ..
+ninja
 ```
 
-To clone this repository with external libraries and full history (~1 GiB):
+Альтернатива из корня репозитория: `build_server.bat` (собирает только сервер).
 
-```sh
-git clone --recursive https://github.com/ddnet/ddnet
+---
+
+## Запуск сервера
+
+1. Соберите проект (см. выше).
+2. Положите конфиг сервера в корень (пример: `myServerconfig.cfg`).
+3. Запустите:
+
+```powershell
+cd build
+.\DDNet-Server.bat
 ```
 
-To clone this repository when you have the necessary libraries on your system already with full history (~450 MiB):
+Минимальный конфиг (`myServerconfig.cfg`):
 
-```sh
-git clone https://github.com/ddnet/ddnet
+```cfg
+sv_name "BrainTee test server"
+sv_map "steal a braintee"
+sv_port 8303
+sv_register 0
+sv_braintee_file "braintee/braintees.json"
 ```
 
-To clone this repository since we moved the libraries to https://github.com/ddnet/ddnet-libs with history (~250 MiB):
+Аккаунты игроков сохраняются в `%APPDATA%/DDNet/braintee_accounts.json`.
 
-```sh
-git clone --shallow-exclude=included-libs https://github.com/ddnet/ddnet
+---
+
+## `data/braintee` — все brainrot'ы
+
+| Файл | Назначение |
+|------|------------|
+| `braintees.json` | Список всех brainrot'ов, редкости и веса спавна |
+| `braintee.cfg.example` | Пример конфига и описание тайлов карты |
+
+### Настройка `sv_braintee_file`
+
+В конфиге сервера:
+
+```cfg
+sv_braintee_file "braintee/braintees.json"
 ```
 
-To clone the libraries if you have previously cloned DDNet without them, or if you require the ddnet-libs history instead of a shallow clone:
+Путь относительно папки `data/`. После изменения JSON можно перезагрузить без рестарта: rcon-команда `braintee_reload`.
 
-```sh
-git submodule update --init --recursive
+### Формат `braintees.json`
+
+```json
+{
+  "rarity_weights": {
+    "Basic": 20,
+    "Common": 25,
+    "Rare": 20,
+    "Epic": 15,
+    "Legendary": 12,
+    "Mythic": 8
+  },
+  "braintees": [ ... ]
+}
 ```
 
-## Dependencies on Linux / macOS
+**`rarity_weights`** — веса редкости при случайном спавне (чем больше число, тем чаще выпадает эта редкость).
 
-You can install the required libraries on your system, `touch CMakeLists.txt` and CMake will use the system-wide libraries by default. You can install all required dependencies and CMake on Debian or Ubuntu like this:
+**Поля одного brainrot'а:**
 
-```sh
-sudo apt install build-essential cargo cmake git glslang-tools google-mock libavcodec-extra libavdevice-dev libavfilter-dev libavformat-dev libavutil-dev libcurl4-openssl-dev libfreetype6-dev libglew-dev libnotify-dev libogg-dev libopus-dev libopusfile-dev libpng-dev libsdl2-dev libsqlite3-dev libssl-dev libvulkan-dev libwavpack-dev libx264-dev ninja-build python3 rustc spirv-tools
-```
-If your distribution doesn't ship with a `rustc` that is new enough, you can use `rustup` which automatically provides `rustc` 1.85.0 and above (this command removes `rustc` and reinstalls it as part of `rustup`.):
-```sh
-sudo apt install rustup
-```
+| Поле | Значение |
+|------|----------|
+| `id` | Уникальный идентификатор (сейчас строка; планируется `0`, `1`, `2`, …) |
+| `name` | Имя над головой |
+| `skin` | Скин тее (например `default`, `oldschool`) |
+| `color_body` | Цвет тела (число RGB, например `16711680` = красный) |
+| `color_feet` | Цвет ног (то же) |
+| `rarity` | `Basic`, `Common`, `Rare`, `Epic`, `Legendary`, `Mythic` |
+| `cost` | Цена покупки |
+| `income_per_second` | Доход в секунду, когда brainrot стоит на базе |
+| `rainbow_chance` | Шанс радужного варианта (0–100) |
+| `hard_spawn` | `true` — только с hard-spawner / редкий пул; `false` — обычный спавн |
 
-In case the `rustc` dependency doesn't have the required version for any reason:
-```sh
-sudo apt install rustup-1.85
-```
+### Команды игрока (чат)
 
-On older distributions like Ubuntu 18.04 don't install `google-mock`, but instead set `-DDOWNLOAD_GTEST=ON` when building to get a more recent gtest/gmock version.
+- `/register <login> <password>` — регистрация
+- `/login <login> <password>` — вход
+- `/money` — баланс
+- `/pay <login> <amount>` — перевод
+- `/team_add`, `/team_accept`, `/team_decline`, `/team_del`, `/team_leave` — команда
+- `/home` — переключить респawn: спавн карты / своя база
 
-On older distributions `rustc` version might be too old, to get an up-to-date Rust compiler you can use [rustup](https://rustup.rs/) with stable channel instead or try the `rustc-mozilla` package.
+### RCON / тест
 
-Or on CentOS, RedHat and AlmaLinux like this:
+- `braintee_reload` — перечитать `braintees.json`
+- `braintee_spawn [x] [y]` — случайный спавн
+- `braintee_spawn_id <id> [x] [y]` — спавн по id
+- `braintee_give_money <client> <amount>`
+- `braintee_set_base <client> <base_id>`
 
-```sh
-sudo yum install cargo cmake ffmpeg-devel freetype-devel gcc gcc-c++ git glew-devel glslang gmock-devel gtest-devel libcurl-devel libnotify-devel libogg-devel libpng-devel libx264-devel ninja-build openssl-devel opus-devel opusfile-devel python3 rust SDL2-devel spirv-tools sqlite-devel vulkan-devel wavpack-devel
-```
+---
 
-Or on Fedora like this:
+## `data/maps` — карта
 
-```sh
-sudo dnf install cargo cmake ffmpeg-devel freetype-devel gcc gcc-c++ git glew-devel glslang gmock-devel gtest-devel libcurl-devel libnotify-devel libogg-devel libpng-devel make ninja-build openssl-devel opus-devel opusfile-devel python SDL2-devel spirv-tools sqlite-devel vulkan-devel wavpack-devel x264-devel
-```
+Основная карта режима: **`steal a braintee.map`**.
 
-Or on Arch Linux like this:
+**При каждой замене карты** кладите новый `.map` файл в `data/maps/` и укажите имя в конфиге:
 
-```sh
-sudo pacman -S --needed base-devel cmake curl ffmpeg freetype2 git glew glslang gmock libnotify libpng ninja opusfile python rust sdl2 spirv-tools sqlite vulkan-headers vulkan-icd-loader wavpack x264
-```
-
-Or on Gentoo like this:
-
-```sh
-emerge --ask dev-build/ninja dev-db/sqlite dev-lang/rust-bin dev-libs/glib dev-libs/openssl dev-util/glslang dev-util/spirv-headers dev-util/spirv-tools media-libs/freetype media-libs/glew media-libs/libglvnd media-libs/libogg media-libs/libpng media-libs/libsdl2 media-libs/libsdl2[vulkan] media-libs/opus media-libs/opusfile media-libs/pnglite media-libs/vulkan-loader[layers] media-sound/wavpack media-video/ffmpeg net-misc/curl x11-libs/gdk-pixbuf x11-libs/libnotify
-```
-
-Or on Void Linux like this:
-
-```sh
-sudo xbps-install -S base-devel cargo cmake ffmpeg6-devel freetype-devel git glew-devel glslang gtest-devel libcurl-devel libnotify-devel libogg-devel libpng-devel ninja openssl-devel opus-devel opusfile-devel sqlite-devel SPIRV-Tools-devel vulkan-loader wavpack-devel x264-devel SDL2-devel
+```cfg
+sv_map "steal a braintee"
 ```
 
-On macOS you can use [homebrew](https://brew.sh/) to install build dependencies like this:
+(без расширения `.map`)
 
-```sh
-brew install cmake ffmpeg freetype glew glslang googletest libpng molten-vk ninja opusfile rust SDL2 spirv-tools vulkan-headers wavpack x264
-```
+На карте должны быть тайлы BrainTee (game layer):
 
-If you don't want to use the system libraries, you can pass the `-DPREFER_BUNDLED_LIBS=ON` parameter to cmake.
+| Тайл | Назначение |
+|------|------------|
+| 150 | Якорь базы |
+| 152 / 153 | Верх / низ двери (одна колонка X) |
+| 154 | Кнопка открытия двери (30 сек, только свои) |
+| 155 | Слот для brainrot'а |
+| 156 | Продажа (70% от cost) |
+| 157 | Rich hook — нужны деньги, чтобы затащить сюда |
+| 160 | Обычный spawner (каждые ~6 сек) |
+| 161 | Hard spawner (редкий пул + broadcast) |
+| 162 | Admin spawner (только rcon) |
 
-DDNet requires additional libraries, some of which are bundled for the most common platforms (Windows, Mac, Linux, all x86 and x86\_64) for convenience and the official builds. The bundled libraries for official builds are now in the ddnet-libs submodule. Note that when you build and develop locally, you should ideally use your system's package manager to install the dependencies, instead of relying on ddnet-libs submodule, which does not contain all dependencies anyway (e.g. openssl, vulkan). See the previous section for how to get the dependencies. Alternatively see our [Building Guide](docs/BUILDING.md) for how to disable some features and their dependencies (for example, `-DVULKAN=OFF` won't require Vulkan).
+Карта в репозитории: ~2210×110 тайлов, 17 баз, двери и spawner'ы.
 
-## Building on Linux and macOS
+---
 
-To compile DDNet yourself, execute the following commands in the source root:
+## Общее по проекту
 
-```sh
-cmake -Bbuild -GNinja
-cmake --build build
-```
+### Стек
 
-## Building on Windows with the Visual Studio IDE
+- **C++** — форк DDNet 20.x
+- **CMake + Ninja** — сборка
+- **JSON** — определения brainrot'ов и сохранение аккаунтов
 
-Download and install some version of [Microsoft Visual Studio](https://www.visualstudio.com/) (At the time of writing, MSVS Community 2022) with **C++ support**.
+### Основные модули (`src/game/server/braintee/`)
 
-You'll have to install both [Python 3](https://www.python.org/downloads/) and [Rust](https://rustup.rs/) as well.
+| Модуль | Роль |
+|--------|------|
+| `braintee_manager` | Центральная логика: спавн, тик, экономика |
+| `braintee_registry` | Загрузка `braintees.json` |
+| `braintee_account` | Регистрация, логин, баланс, команды, persistence |
+| `braintee_base` | Базы с карты, двери, switch'и, слоты |
+| `braintee_entity` | Brainrot как entity в мире (virtual client id для snap) |
+| `braintee_mount` | Перенос brainrot'а на голове игрока |
+| `braintee_spawner` | Точки спавна с карты |
 
-Make sure the MSVC build tools, C++ CMake-Tools and the latest Windows SDK version appropriate to your windows version are selected in the installer.
+Интеграция в `gamecontext.cpp`, `gamecontroller.cpp`, `ddnet.cpp` (score → баланс аккаунта).
 
-Now open up your Project folder, Visual Studio should automatically detect and configure your project using CMake.
+### Зависимости
 
-On your tools hotbar next to the triangular "Run" Button, you can now select what you want to start (e.g game-client or game-server) and build it.
+Папка **`ddnet-libs/`** — бинарные библиотеки для Windows (curl, ffmpeg, sdl, …). Нужна для сборки без системных dev-пакетов.
 
-## Building on Windows with standalone MSVC build tools
+### Известные проблемы
 
-First off you will need to install the following dependencies:
+- Краш сервера при входе игрока — в отладке (см. логи `braintee-dbg`).
+- Логин / duplicate session — в TODO.
+- ID brainrot'ов — строковые, нужен переход на `0`, `1`, `2`.
 
-- [MSVC Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/),
-- [Python 3](https://www.python.org/downloads/windows/),
-- [Rust](https://www.rust-lang.org/tools/install).
+---
 
-To compile with the Vulkan graphics backend (disabled by default), you also need to install the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home).
+## База на DDNet
 
-To compile and build DDNet on Windows, use your IDE of choice either with a CMake integration (e.g Visual Studio Code), or by ~~**deprecated**~~ using the CMake GUI.
-
-Configure CMake to use the MSVC Build Tools appropriate to your System by your IDE's instructions.
-
-If you're using Visual Studio Code, you can use the [CMake Tools](https://marketplace.visualstudio.com/items?itemName=ms-vscode.cmake-tools) extension to configure and build the project.
-
-You can then open the project folder in Visual Studio Code and press `Ctrl+Shift+P` to open the command palette, then search for `CMake: Configure`.
-
-This will open up a prompt for you to select a kit, select your `Visual Studio` version and save it. You can now use the GUI (bottom left) to compile and build your project.
-
-
-<a href="https://repology.org/metapackage/ddnet/versions">
-	<img src="https://repology.org/badge/vertical-allrepos/ddnet.svg?header=" alt="Packaging status" align="right">
-</a>
-
-## Installation from Repository
-
-Debian/Ubuntu
-
-```sh
-sudo apt-get install ddnet
-```
-
-MacOS
-
-```sh
-brew install --cask ddnet
-```
-
-Fedora
-
-```sh
-sudo dnf install ddnet
-```
-
-Arch Linux
-
-```sh
-yay -S ddnet
-```
-
-FreeBSD
-
-```sh
-sudo pkg install DDNet
-```
-
-Windows (Scoop)
-```cmd
-scoop bucket add games
-scoop install games/ddnet
-```
-
-## Benchmarking
-
-Detailed instructions can be found in [`docs/BENCHMARKING.md`](docs/BENCHMARKING.md).
-
-## Working with the official DDNet Database
-
-Detailed instructions can be found in [`docs/DATABASE.md`](docs/DATABASE.md).
-
-## Debugging
-
-Detailed instructions can be found in [`docs/DEBUGGING.md`](docs/DEBUGGING.md).
-
-## Better Git Blame
-
-First, use a better tool than `git blame` itself, e.g. [`tig`](https://jonas.github.io/tig/). There's probably a good UI for Windows, too. Alternatively, use the GitHub UI, click "Blame" in any file view.
-
-For `tig`, use `tig blame path/to/file.cpp` to open the blame view, you can navigate with arrow keys or kj, press comma to go to the previous revision of the current line, q to quit.
-
-Only then you could also set up git to ignore specific formatting revisions:
-
-```sh
-git config blame.ignoreRevsFile formatting-revs.txt
-```
-
-## (Neo)Vim Syntax Highlighting for config files
-
-Copy the file detection and syntax files to your vim config folder:
-
-```sh
-# vim
-cp -R other/vim/* ~/.vim/
-
-# neovim
-cp -R other/vim/* ~/.config/nvim/
-```
+Проект основан на [DDNet](https://ddnet.org). Подробная документация upstream: [docs/BUILDING.md](docs/BUILDING.md).
