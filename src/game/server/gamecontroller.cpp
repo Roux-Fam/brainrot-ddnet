@@ -619,8 +619,11 @@ void IGameController::Tick()
 void IGameController::Snap(int SnappingClient)
 {
 	CNetObj_GameInfo GameInfo = {};
+	int SnappedGameFlags = GameFlags_ClampToSix(m_GameFlags);
+	if(GameServer()->BrainTeeManager() && GameServer()->BrainTeeManager()->Registry().IsLoaded())
+		SnappedGameFlags &= ~protocol7::GAMEFLAG_RACE;
 
-	GameInfo.m_GameFlags = GameFlags_ClampToSix(m_GameFlags);
+	GameInfo.m_GameFlags = SnappedGameFlags;
 	GameInfo.m_GameStateFlags = 0;
 	if(m_GameOverTick != -1)
 		GameInfo.m_GameStateFlags |= GAMESTATEFLAG_GAMEOVER;
@@ -658,12 +661,10 @@ void IGameController::Snap(int SnappingClient)
 
 	CNetObj_GameInfoEx GameInfoEx = {};
 	GameInfoEx.m_Flags =
-		GAMEINFOFLAG_TIMESCORE |
 		GAMEINFOFLAG_GAMETYPE_RACE |
 		GAMEINFOFLAG_GAMETYPE_DDRACE |
 		GAMEINFOFLAG_GAMETYPE_DDNET |
 		GAMEINFOFLAG_UNLIMITED_AMMO |
-		GAMEINFOFLAG_RACE_RECORD_MESSAGE |
 		GAMEINFOFLAG_ALLOW_EYE_WHEEL |
 		GAMEINFOFLAG_ALLOW_HOOK_COLL |
 		GAMEINFOFLAG_ALLOW_ZOOM |

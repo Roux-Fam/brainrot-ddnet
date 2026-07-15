@@ -9,10 +9,13 @@
 
 #include <base/log.h>
 
+#include <generated/protocol.h>
+
 #include <game/collision.h>
 #include <game/gamecore.h>
 #include <game/mapitems.h>
 #include <game/server/gamecontroller.h>
+#include <game/server/entity.h>
 #include <game/server/entities/door.h>
 #include <game/server/gamecontext.h>
 #include <game/server/player.h>
@@ -21,7 +24,9 @@
 #include <unordered_set>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <optional>
 
 static int TileKey(int X, int Y, int Width)
 {
@@ -29,6 +34,242 @@ static int TileKey(int X, int Y, int Width)
 }
 
 static bool TryReadMapDoorEntity(CGameContext *pGameServer, int TileX, int TileY, vec2 &Pos, float &Rotation, int &Length);
+
+namespace
+{
+static constexpr int DOOR_TIMER_DIGIT_ROWS = 5;
+static constexpr int DOOR_TIMER_DIGIT_COLS = 3;
+static constexpr int DOOR_TIMER_MAX_POINTS = 30;
+static constexpr float DOOR_TIMER_POINT_STEP = 10.0f;
+static constexpr float DOOR_TIMER_X_OFFSET = 64.0f;
+
+static const char *const s_apDoorTimerDigitMasks[10] = {
+	"111"
+	"101"
+	"101"
+	"101"
+	"111",
+	"010"
+	"110"
+	"010"
+	"010"
+	"111",
+	"111"
+	"001"
+	"111"
+	"100"
+	"111",
+	"111"
+	"001"
+	"111"
+	"001"
+	"111",
+	"101"
+	"101"
+	"111"
+	"001"
+	"001",
+	"111"
+	"100"
+	"111"
+	"001"
+	"111",
+	"111"
+	"100"
+	"111"
+	"101"
+	"111",
+	"111"
+	"001"
+	"001"
+	"001"
+	"001",
+	"111"
+	"101"
+	"111"
+	"101"
+	"111",
+	"111"
+	"101"
+	"111"
+	"001"
+	"111",
+};
+
+static int DoorTimerSecondsRemaining(CGameContext *pGameServer, const SBrainTeeBase &Base)
+{
+	if(!pGameServer || !Base.m_DoorClosed || Base.m_DoorCloseUntilTick <= 0)
+		return 0;
+
+	const int TicksLeft = Base.m_DoorCloseUntilTick - pGameServer->Server()->Tick();
+	if(TicksLeft <= 0)
+		return 0;
+
+	const int TickSpeed = pGameServer->Server()->TickSpeed();
+	return std::clamp((TicksLeft + TickSpeed - 1) / TickSpeed, 0, 99);
+}
+
+static vec2 DoorTimerAnchor(const SBrainTeeBase &Base)
+{
+	const float DoorX = Base.m_DoorColumnX * 32.0f + 16.0f;
+	const float DoorY = (Base.m_DoorBlockMinY + Base.m_DoorBlockMaxY) * 0.5f;
+	float X = DoorX;
+
+	if(Base.m_HasSell && Base.m_SellPos.x < DoorX)
+		X += DOOR_TIMER_X_OFFSET;
+	else
+		X -= DOOR_TIMER_X_OFFSET;
+
+	return vec2(X, DoorY);
+}
+
+class CDoorTimerDisplay : public CEntity
+{
+	CBrainTeeBaseManager *m_pBaseManager = nullptr;
+	int m_BaseId = -1;
+	std::array<std::optional<int>, DOOR_TIMER_MAX_POINTS> m_aSnapIds{};
+
+	int FillPointPositions(vec2 *pPositions, int MaxPositions)
+	{
+		if(!m_pBaseManager)
+			return 0;
+
+		SBrainTeeBase *pBase = m_pBaseManager->GetBase(m_BaseId);
+		if(!pBase)
+			return 0;
+
+		const int Seconds = DoorTimerSecondsRemaining(GameServer(), *pBase);
+		if(Seconds <= 0)
+			return 0;
+
+		const vec2 Anchor = DoorTimerAnchor(*pBase);
+		const int Tens = Seconds / 10;
+		const int Ones = Seconds % 10;
+		const bool TwoDigits = Tens > 0;
+		const int TotalCols = TwoDigits ? 7 : 3;
+		const float StartX = Anchor.x - (TotalCols - 1) * DOOR_TIMER_POINT_STEP * 0.5f;
+		const float StartY = Anchor.y - (DOOR_TIMER_DIGIT_ROWS - 1) * DOOR_TIMER_POINT_STEP * 0.5f;
+
+		int Count = 0;
+		auto AppendDigit = [&](int Digit, int ColOffset) {
+			const char *pMask = s_apDoorTimerDigitMasks[Digit];
+			for(int Row = 0; Row < DOOR_TIMER_DIGIT_ROWS; Row++)
+			{
+				for(int Col = 0; Col < DOOR_TIMER_DIGIT_COLS; Col++)
+				{
+					if(pMask[Row * DOOR_TIMER_DIGIT_COLS + Col] != '1')
+						continue;
+					if(Count >= MaxPositions)
+						return;
+					pPositions[Count++] = vec2(
+						StartX + (ColOffset + Col) * DOOR_TIMER_POINT_STEP,
+						StartY + Row * DOOR_TIMER_POINT_STEP);
+				}
+			}
+		};
+
+		if(TwoDigits)
+		{
+			AppendDigit(Tens, 0);
+			AppendDigit(Ones, 4);
+		}
+		else
+		{
+			AppendDigit(Ones, 0);
+		}
+
+		return Count;
+	}
+
+	void SnapProjectile(int SnappingClient, int SnapId, const vec2 &Pos)
+	{
+		const int Version = GameServer()->GetClientVersion(SnappingClient);
+		if(Version >= VERSION_DDNET_ENTITY_NETOBJS)
+		{
+			CNetObj_DDNetProjectile Projectile = {};
+			Projectile.m_X = round_to_int(Pos.x * 100.0f);
+			Projectile.m_Y = round_to_int(Pos.y * 100.0f);
+			Projectile.m_VelX = 0;
+			Projectile.m_VelY = 0;
+			Projectile.m_Type = WEAPON_HAMMER;
+			Projectile.m_StartTick = Server()->Tick();
+			Projectile.m_Owner = -1;
+			Projectile.m_SwitchNumber = 0;
+			Projectile.m_TuneZone = 0;
+			Projectile.m_Flags = 0;
+			Server()->SnapNewItem(SnapId, Projectile);
+		}
+		else if(Version >= VERSION_DDNET_ANTIPING_PROJECTILE)
+		{
+			CNetObj_DDRaceProjectile Projectile = {};
+			Projectile.m_X = round_to_int(Pos.x * 100.0f);
+			Projectile.m_Y = round_to_int(Pos.y * 100.0f);
+			Projectile.m_Angle = 0;
+			Projectile.m_Data = LEGACYPROJECTILEFLAG_IS_DDNET;
+			Projectile.m_StartTick = Server()->Tick();
+			Projectile.m_Type = WEAPON_HAMMER;
+
+			if(Version >= VERSION_DDNET_MSG_LEGACY)
+			{
+				Server()->SnapNewItem(SnapId, Projectile);
+			}
+			else
+			{
+				CNetObj_Projectile VanillaProjectile = {};
+				static_assert(sizeof(Projectile) == sizeof(VanillaProjectile));
+				mem_copy(&VanillaProjectile, &Projectile, sizeof(VanillaProjectile));
+				Server()->SnapNewItem(SnapId, VanillaProjectile);
+			}
+		}
+		else
+		{
+			CNetObj_Projectile Projectile = {};
+			Projectile.m_X = round_to_int(Pos.x);
+			Projectile.m_Y = round_to_int(Pos.y);
+			Projectile.m_VelX = 0;
+			Projectile.m_VelY = 0;
+			Projectile.m_StartTick = Server()->Tick();
+			Projectile.m_Type = WEAPON_HAMMER;
+			Server()->SnapNewItem(SnapId, Projectile);
+		}
+	}
+
+public:
+	CDoorTimerDisplay(CGameWorld *pGameWorld, CBrainTeeBaseManager *pBaseManager, int BaseId) :
+		CEntity(pGameWorld, CGameWorld::ENTTYPE_PROJECTILE, false),
+		m_pBaseManager(pBaseManager),
+		m_BaseId(BaseId)
+	{
+		for(auto &SnapId : m_aSnapIds)
+			SnapId = Server()->SnapNewId();
+		GameWorld()->InsertEntity(this);
+	}
+
+	~CDoorTimerDisplay() override
+	{
+		for(const auto &SnapId : m_aSnapIds)
+		{
+			if(SnapId.has_value())
+				Server()->SnapFreeId(SnapId.value());
+		}
+	}
+
+	void Snap(int SnappingClient) override
+	{
+		vec2 aPositions[DOOR_TIMER_MAX_POINTS];
+		const int NumPoints = FillPointPositions(aPositions, DOOR_TIMER_MAX_POINTS);
+		if(NumPoints <= 0)
+			return;
+		for(int i = 0; i < NumPoints; i++)
+		{
+			if(!m_aSnapIds[i].has_value() || NetworkClipped(SnappingClient, aPositions[i]))
+				continue;
+
+			SnapProjectile(SnappingClient, m_aSnapIds[i].value(), aPositions[i]);
+		}
+	}
+};
+}
 
 static void FinalizeDoorBounds(SBrainTeeBase &Base)
 {
@@ -261,6 +502,10 @@ void CBrainTeeBaseManager::BuildFromMap()
 				Base.m_SellPos = Pos;
 				Base.m_HasSell = true;
 			}
+			else if(BrainTeeTiles::IsBlockerTile(Tile))
+			{
+				Base.m_vBlockers.push_back(Pos);
+			}
 		}
 	}
 
@@ -344,6 +589,16 @@ void CBrainTeeBaseManager::SetupDoorSwitchesAndCollision()
 	if(!m_pGameServer)
 		return;
 
+	CCollision *pCollision = m_pGameServer->Collision();
+	if(pCollision)
+	{
+		for(const SBrainTeeBase &Base : m_vBases)
+		{
+			for(const vec2 &Pos : Base.m_vBlockers)
+				pCollision->SetDoorCollisionAt(Pos.x, Pos.y, TILE_STOPA, 0, 0);
+		}
+	}
+
 	for(SBrainTeeBase &Base : m_vBases)
 	{
 		if(!Base.m_HasDoor || Base.m_DoorColumnX < 0 || Base.m_DoorTopTileY < 0)
@@ -400,6 +655,8 @@ void CBrainTeeBaseManager::SpawnDoorEntities()
 			LaserEnd = Pos + vec2(0.0f, std::max(1.0f, (float)Length - 1.0f));
 		Base.m_pDoor->SetLaserEndpoint(LaserEnd);
 		Base.m_pDoor->SetLaserClosed(Base.m_DoorClosed);
+		if(!Base.m_pDoorTimer)
+			Base.m_pDoorTimer = new CDoorTimerDisplay(&m_pGameServer->m_World, this, Base.m_BaseId);
 	}
 }
 
@@ -813,21 +1070,25 @@ int CBrainTeeBaseManager::BaseIdForOwner(const char *pLogin) const
 	return -1;
 }
 
-void CBrainTeeBaseManager::OnButtonHit(int BaseId)
+void CBrainTeeBaseManager::OnButtonHit(int BaseId, int CloseSeconds)
 {
 	SBrainTeeBase *pBase = GetBase(BaseId);
 	if(!pBase || !pBase->m_HasButton || !pBase->m_HasDoor)
 		return;
+	if(CloseSeconds <= 0)
+		CloseSeconds = 30;
+
+	const int CurrentTick = m_pGameServer->Server()->Tick();
 
 	if(!pBase->m_DoorClosed)
 	{
 		SetDoorClosed(BaseId, true);
-		pBase->m_DoorCloseUntilTick = m_pGameServer->Server()->Tick() + 30 * m_pGameServer->Server()->TickSpeed();
+		if(pBase->m_DoorCloseUntilTick <= CurrentTick)
+			pBase->m_DoorCloseUntilTick = CurrentTick + CloseSeconds * m_pGameServer->Server()->TickSpeed();
 	}
 	else
 	{
 		SetDoorClosed(BaseId, false);
-		pBase->m_DoorCloseUntilTick = 0;
 	}
 }
 
@@ -866,15 +1127,31 @@ vec2 CBrainTeeBaseManager::HomeSpawnPos(int BaseId) const
 	if(!pBase)
 		return vec2(0, 0);
 
+	auto IsSpawnPosValid = [&](vec2 Pos) {
+		if(!m_pGameServer || !m_pGameServer->Collision())
+			return false;
+		const vec2 Size(CCharacterCore::PhysicalSize(), CCharacterCore::PhysicalSize());
+		return !m_pGameServer->Collision()->TestBox(Pos, Size);
+	};
+
 	if(pBase->m_HasDoor && pBase->m_DoorColumnX >= 0)
 	{
 		const int DoorBottomY = pBase->m_DoorBottomTileY >= 0 ? pBase->m_DoorBottomTileY : pBase->m_DoorTopTileY;
 		const int SpawnTileY = DoorBottomY - 1;
-		return vec2(pBase->m_DoorColumnX * 32.0f + 16.0f, SpawnTileY * 32.0f + 16.0f);
+		const vec2 DoorSpawn(pBase->m_DoorColumnX * 32.0f + 16.0f, SpawnTileY * 32.0f + 16.0f);
+		if(IsSpawnPosValid(DoorSpawn))
+			return DoorSpawn;
 	}
 
 	if(!pBase->m_vBaseTiles.empty())
+	{
+		for(const vec2 &TilePos : pBase->m_vBaseTiles)
+		{
+			if(IsSpawnPosValid(TilePos))
+				return TilePos;
+		}
 		return pBase->m_AnchorPos;
+	}
 
 	return vec2(0, 0);
 }

@@ -10,6 +10,23 @@
 
 #include <generated/protocol.h>
 
+template<size_t N>
+static void SnapSafeStrToInts(int *pInts, size_t NumInts, const char (&aSrc)[N])
+{
+	char aBuf[256];
+	dbg_assert(NumInts * sizeof(int) <= sizeof(aBuf), "SnapSafeStrToInts buffer too small");
+	str_copy(aBuf, aSrc, (int)(NumInts * sizeof(int)));
+	StrToInts(pInts, NumInts, aBuf);
+}
+
+static void SnapSafeStrToInts(int *pInts, size_t NumInts, const char *pSrc)
+{
+	char aBuf[256];
+	dbg_assert(NumInts * sizeof(int) <= sizeof(aBuf), "SnapSafeStrToInts buffer too small");
+	str_copy(aBuf, pSrc, (int)(NumInts * sizeof(int)));
+	StrToInts(pInts, NumInts, aBuf);
+}
+
 bool CBrainTeeMount::TryMount(CCharacter *pCarrier, CBrainTeeEntity *pBrainTee, bool Stolen)
 {
 	if(!pCarrier || !pBrainTee)
@@ -25,7 +42,7 @@ bool CBrainTeeMount::TryMount(CCharacter *pCarrier, CBrainTeeEntity *pBrainTee, 
 	m_aMounts[ClientId].m_CarrierClientId = ClientId;
 	m_aMounts[ClientId].m_DefinitionIndex = pBrainTee->DefinitionIndex();
 	m_aMounts[ClientId].m_Definition = pBrainTee->Definition();
-	m_aMounts[ClientId].m_IsRainbow = pBrainTee->IsRainbow();
+	m_aMounts[ClientId].m_Mutation = pBrainTee->Mutation();
 	m_aMounts[ClientId].m_Purchased = pBrainTee->IsPurchased();
 	m_aMounts[ClientId].m_VirtualClientId = pBrainTee->VirtualClientId();
 	m_aMounts[ClientId].m_IsStolen = Stolen;
@@ -121,24 +138,34 @@ void CBrainTeeMount::Snap(CBrainTeeManager &Manager, int SnappingClient)
 		const SBrainTeeMountState &Mount = m_aMounts[ClientId];
 		const vec2 Pos = pCarrier->m_Pos + vec2(0, -48);
 		const int SnapId = Mount.m_VirtualClientId;
-		if(SnapId < 0 || SnapId >= MAX_CLIENTS || pGameServer->Server()->ClientIngame(SnapId))
+		if(SnapId < 0 || SnapId >= MAX_CLIENTS || !pGameServer->Server()->ClientSlotEmpty(SnapId))
 			continue;
 
 		CNetObj_ClientInfo ClientInfo = {};
 		char aClan[MAX_CLAN_LENGTH];
 		BrainTeeFormatClan(aClan, sizeof(aClan), Mount.m_Definition.m_Rarity,
-			Mount.m_Definition.EffectiveCost(Mount.m_IsRainbow),
-			Mount.m_Definition.EffectiveIncome(Mount.m_IsRainbow));
-		StrToInts(ClientInfo.m_aName, std::size(ClientInfo.m_aName), Mount.m_Definition.m_aName);
-		StrToInts(ClientInfo.m_aClan, std::size(ClientInfo.m_aClan), aClan);
-		StrToInts(ClientInfo.m_aSkin, std::size(ClientInfo.m_aSkin), Mount.m_IsRainbow ? "rainbow" : Mount.m_Definition.m_aSkin);
+			Mount.m_Definition.EffectiveCost(Mount.m_Mutation),
+			Mount.m_Definition.EffectiveIncome(Mount.m_Mutation));
+		SnapSafeStrToInts(ClientInfo.m_aName, std::size(ClientInfo.m_aName), Mount.m_Definition.m_aName);
+		SnapSafeStrToInts(ClientInfo.m_aClan, std::size(ClientInfo.m_aClan), aClan);
+		SnapSafeStrToInts(ClientInfo.m_aSkin, std::size(ClientInfo.m_aSkin), Mount.m_Definition.m_aSkin);
 		ClientInfo.m_Country = 0;
-		ClientInfo.m_UseCustomColor = Mount.m_IsRainbow ? 1 : Mount.m_Definition.m_UseCustomColor;
-		if(Mount.m_IsRainbow)
+		ClientInfo.m_UseCustomColor = Mount.m_Mutation != EBrainTeeMutation::NONE ? 1 : Mount.m_Definition.m_UseCustomColor;
+		const int Tick = pGameServer->Server()->Tick();
+		if(Mount.m_Mutation == EBrainTeeMutation::RAINBOW)
 		{
-			const int Tick = pGameServer->Server()->Tick();
 			ClientInfo.m_ColorBody = BrainTeeRainbowColor(Tick, 0);
-			ClientInfo.m_ColorFeet = BrainTeeRainbowColor(Tick, 120);
+			ClientInfo.m_ColorFeet = BrainTeeRainbowColor(Tick, 0);
+		}
+		else if(Mount.m_Mutation == EBrainTeeMutation::RADIATION)
+		{
+			ClientInfo.m_ColorBody = BrainTeeRadiationColor(Tick, 0);
+			ClientInfo.m_ColorFeet = BrainTeeRadiationColor(Tick, 12);
+		}
+		else if(Mount.m_Mutation == EBrainTeeMutation::FIRE)
+		{
+			ClientInfo.m_ColorBody = BrainTeeFireColor(Tick, 0);
+			ClientInfo.m_ColorFeet = BrainTeeFireColor(Tick, 35);
 		}
 		else
 		{

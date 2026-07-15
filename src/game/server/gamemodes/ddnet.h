@@ -14,6 +14,7 @@ public:
 
 	CScore *Score();
 
+	void Snap(int SnappingClient) override;
 	void HandleCharacterTiles(class CCharacter *pChr, int MapIndex) override;
 	void SetArmorProgress(CCharacter *pCharacter, int Progress) override;
 	int SnapPlayerScore(int SnappingClient, CPlayer *pPlayer) override;

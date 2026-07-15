@@ -6,11 +6,18 @@
 #include <game/race_state.h>
 #include <game/server/entity.h>
 #include <game/server/save.h>
+#include <game/server/vacuum_weapon.h>
+
+#include <array>
+#include <optional>
+
+static constexpr int SWAP_HAMMER_MARKER_POINTS = 14;
 
 class CPlayer;
 class CGameTeams;
 class CGameWorld;
 class IAntibot;
+class CSpiderCompanion;
 struct CAntibotCharacterData;
 
 enum
@@ -51,7 +58,8 @@ public:
 
 	bool IsGrounded();
 
-	void SetWeapon(int W);
+	void SetWeapon(int W, int LaserMode = -1, int NinjaMode = -1, int HammerMode = -1);
+	void SyncLaserWeaponGot();
 	void SetJetpack(bool Active);
 	void SetEndlessJump(bool Active);
 	void SetJumps(int Jumps);
@@ -68,6 +76,7 @@ public:
 	void HandleWeapons();
 	void HandleNinja();
 	void HandleJetpack();
+	void HandleVacuumWeapon();
 
 	void OnPredictedInput(const CNetObj_PlayerInput *pNewInput);
 	void OnDirectInput(const CNetObj_PlayerInput *pNewInput);
@@ -88,6 +97,18 @@ public:
 	bool IncreaseArmor(int Amount);
 
 	void GiveWeapon(int Weapon, bool Remove = false);
+	void GiveVacuumWeapon(bool Remove = false);
+	void GiveGorgoneWeapon(bool Remove = false);
+	void GiveSwapHammerWeapon(bool Remove = false);
+	void EnsureHeliCompanion();
+	void RemoveHeliCompanion();
+	bool HasLaserWeapon() const { return m_LaserWeaponOwned; }
+	bool HasVacuumWeapon() const { return m_VacuumWeaponOwned; }
+	bool IsVacuumActive() const { return m_VacuumWeaponOwned && m_Core.m_ActiveWeapon == WEAPON_GRENADE && m_VacuumWeaponMode; }
+	bool HasGorgoneWeapon() const { return m_GorgoneWeaponOwned; }
+	bool IsGorgoneActive() const { return m_GorgoneWeaponOwned && m_Core.m_ActiveWeapon == WEAPON_NINJA && m_GorgoneWeaponMode && m_Core.m_Ninja.m_ActivationTick == 0; }
+	bool HasSwapHammerWeapon() const { return m_SwapHammerWeaponOwned; }
+	bool IsSwapHammerActive() const { return m_SwapHammerWeaponOwned && m_Core.m_ActiveWeapon == WEAPON_HAMMER && m_SwapHammerWeaponMode; }
 	void GiveNinja();
 	void RemoveNinja();
 	void SetEndlessHook(bool Enable);
@@ -116,6 +137,7 @@ public:
 private:
 	// player controlling this character
 	class CPlayer *m_pPlayer;
+	CSpiderCompanion *m_pSpiderCompanion = nullptr;
 
 	bool m_Alive;
 	bool m_Paused;
@@ -128,6 +150,9 @@ private:
 
 	int m_LastWeapon;
 	int m_QueuedWeapon;
+	bool m_QueuedHammerMode = false;
+	bool m_QueuedVacuumMode = false;
+	bool m_QueuedNinjaMode = false;
 
 	int m_ReloadTimer;
 	int m_AttackTick;
@@ -199,6 +224,8 @@ public:
 	bool Freeze(int Seconds);
 	bool Freeze();
 	bool Unfreeze();
+	void ApplySlowEffect(int Seconds);
+	bool IsSlowed() const;
 	void GiveAllWeapons();
 	void ResetPickups();
 	void ResetJumps();
@@ -240,6 +267,81 @@ public:
 	int m_SpawnTick;
 	int m_WeaponChangeTick;
 
+	bool m_VacuumWeaponOwned = false;
+	bool m_GrenadeWeaponOwned = false;
+	bool m_LaserWeaponOwned = false;
+	bool m_GorgoneWeaponOwned = false;
+	bool m_SwapHammerWeaponOwned = false;
+	bool m_aBaseAutoWeapons[NUM_WEAPONS] = {};
+	bool m_SwapHammerWeaponMode = false;
+	bool m_VacuumWeaponMode = false;
+	bool m_GorgoneWeaponMode = false;
+	bool m_VacuumLaunched = false;
+	int m_VacuumLauncherId = -1;
+	int m_VacuumLaunchStartTick = -1;
+	int m_VacuumLaunchGraceUntilTick = -1;
+	int m_VacuumHolderId = -1;
+	int m_VacuumPulledById = -1;
+	bool m_VacuumCollisionDisabledByHold = false;
+	bool m_VacuumChangedCollision = false;
+	int m_VacuumVictimId = -1;
+	int m_VacuumCaptureStartTick = -1;
+	int m_VacuumCooldownUntilTick = -1;
+	int m_VacuumLastParticleTick = 0;
+	int m_VacuumParticleCount = 0;
+	vec2 m_VacuumAimDirection = vec2(1.0f, 0.0f);
+	int m_GorgoneCooldownUntilTick = -1;
+	int m_GorgoneCooldownNoticeTick = -1;
+	int m_SwapHammerCooldownUntilTick = -1;
+	int m_SwapHammerCooldownNoticeTick = -1;
+	int m_SlowEffectUntilTick = -1;
+	int m_CustomWeaponBroadcastState = 0;
+
+	struct SVacuumParticle
+	{
+		vec2 m_Pos;
+		int m_SpawnTick = 0;
+	};
+	SVacuumParticle m_aVacuumParticles[VacuumWeapon::MAX_PARTICLES];
+	std::array<std::optional<int>, VacuumWeapon::MAX_PARTICLES> m_aVacuumParticleSnapIds{};
+	std::array<std::optional<int>, SWAP_HAMMER_MARKER_POINTS> m_aSwapHammerMarkerSnapIds{};
+
+	void ProcessVacuumSuction(vec2 Direction);
+	CCharacter *FindSwapHammerTarget(vec2 Direction, bool RequireCastRange);
+	void SnapSwapHammerMarker(int SnappingClient);
+	void ResetVacuumHeldState(CCharacter *pHolder, bool NudgeAway);
+	void ResetVacuumLaunchState();
+	void EnableVacuumPassThrough();
+	void ClearVacuumPassThrough();
+	void ReleaseVacuumPullEffects();
+	void StopVacuumPull();
+	bool IsVacuumPosFree(vec2 Pos);
+	bool IsVacuumPathClear(vec2 From, vec2 To);
+	bool VacuumMoveTowards(vec2 Target, float MaxStep);
+	void FixVacuumTileStuck();
+	bool TryVacuumPlace(vec2 NewPos);
+	bool VacuumPassThroughHidden() const;
+	bool IsVacuumCaptureExpired();
+	bool IsVacuumOnCooldown();
+	void StartVacuumCooldown();
+	void SyncVacuumHoldPosition();
+	bool PlaceVacuumHoldVictim(CCharacter *pVictim, vec2 Direction);
+	void HoldVacuumVictim(vec2 Direction);
+	void LaunchVacuumVictim(vec2 Direction);
+	void ReleaseVacuumVictim(bool Launch);
+	void HandleVacuumLaunchCollision();
+	void UpdateVacuumParticles(vec2 Direction, vec2 Mouth);
+	void SpawnVacuumParticle(vec2 Direction);
+	void ClearVacuumParticles();
+	void SnapVacuumParticle(int SnappingClient, int SnapId, const vec2 &Pos);
+	vec2 GetVacuumDirection(bool UsePreviousInput);
+	void SyncGrenadeWeaponGot();
+	void SyncNinjaWeaponGot();
+	bool IsGorgoneOnCooldown() const;
+	void StartGorgoneCooldown();
+	bool IsSwapHammerOnCooldown() const;
+	void StartSwapHammerCooldown();
+
 	// Setters/Getters because i don't want to modify vanilla vars access modifiers
 	int GetLastWeapon() const { return m_LastWeapon; }
 	void SetLastWeapon(int LastWeap) { m_LastWeapon = LastWeap; }
@@ -255,6 +357,8 @@ public:
 	void SetWeaponGot(int Type, bool Value) { m_Core.m_aWeapons[Type].m_Got = Value; }
 	int GetWeaponAmmo(int Type) { return m_Core.m_aWeapons[Type].m_Ammo; }
 	void SetWeaponAmmo(int Type, int Value) { m_Core.m_aWeapons[Type].m_Ammo = Value; }
+	bool HasBaseAutoWeapon(int Type) const { return Type >= 0 && Type < NUM_WEAPONS ? m_aBaseAutoWeapons[Type] : false; }
+	void SetBaseAutoWeapon(int Type, bool Value) { if(Type >= 0 && Type < NUM_WEAPONS) m_aBaseAutoWeapons[Type] = Value; }
 	void SetNinjaActivationDir(vec2 ActivationDir) { m_Core.m_Ninja.m_ActivationDir = ActivationDir; }
 	void SetNinjaActivationTick(int ActivationTick) { m_Core.m_Ninja.m_ActivationTick = ActivationTick; }
 	void SetNinjaCurrentMoveTime(int CurrentMoveTime) { m_Core.m_Ninja.m_CurrentMoveTime = CurrentMoveTime; }

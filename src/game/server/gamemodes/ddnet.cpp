@@ -8,6 +8,7 @@
 #include <engine/shared/config.h>
 #include <engine/shared/protocol.h>
 #include <engine/shared/protocol7.h>
+#include <engine/shared/protocolglue.h>
 
 #include <game/mapitems.h>
 #include <game/server/entities/character.h>
@@ -124,11 +125,82 @@ void CGameControllerDDNet::SetArmorProgress(CCharacter *pCharacter, int Progress
 	pCharacter->SetArmor(std::clamp(10 - (Progress / 15), 0, 10));
 }
 
+void CGameControllerDDNet::Snap(int SnappingClient)
+{
+	if(!GameServer()->BrainTeeManager()->Registry().IsLoaded())
+	{
+		IGameController::Snap(SnappingClient);
+		return;
+	}
+
+	CNetObj_GameInfo GameInfo = {};
+
+	GameInfo.m_GameFlags = GameFlags_ClampToSix(0);
+	GameInfo.m_GameStateFlags = 0;
+	if(m_GameOverTick != -1)
+		GameInfo.m_GameStateFlags |= GAMESTATEFLAG_GAMEOVER;
+	if(m_SuddenDeath)
+		GameInfo.m_GameStateFlags |= GAMESTATEFLAG_SUDDENDEATH;
+	if(IsGamePaused())
+		GameInfo.m_GameStateFlags |= GAMESTATEFLAG_PAUSED;
+	GameInfo.m_RoundStartTick = m_RoundStartTick;
+	GameInfo.m_WarmupTimer = m_Warmup;
+
+	GameInfo.m_RoundNum = 0;
+	GameInfo.m_RoundCurrent = m_RoundCount + 1;
+	Server()->SnapNewItem(0, GameInfo);
+
+	CNetObj_GameInfoEx GameInfoEx = {};
+	GameInfoEx.m_Flags =
+		GAMEINFOFLAG_GAMETYPE_RACE |
+		GAMEINFOFLAG_GAMETYPE_DDRACE |
+		GAMEINFOFLAG_GAMETYPE_DDNET |
+		GAMEINFOFLAG_UNLIMITED_AMMO |
+		GAMEINFOFLAG_RACE_RECORD_MESSAGE |
+		GAMEINFOFLAG_ALLOW_EYE_WHEEL |
+		GAMEINFOFLAG_ALLOW_HOOK_COLL |
+		GAMEINFOFLAG_ALLOW_ZOOM |
+		GAMEINFOFLAG_BUG_DDRACE_GHOST |
+		GAMEINFOFLAG_BUG_DDRACE_INPUT |
+		GAMEINFOFLAG_PREDICT_DDRACE |
+		GAMEINFOFLAG_PREDICT_DDRACE_TILES |
+		GAMEINFOFLAG_ENTITIES_DDNET |
+		GAMEINFOFLAG_ENTITIES_DDRACE |
+		GAMEINFOFLAG_ENTITIES_RACE;
+	GameInfoEx.m_Flags2 = GAMEINFOFLAG2_HUD_DDRACE | GAMEINFOFLAG2_DDRACE_TEAM | GAMEINFOFLAG2_PREDICT_EVENTS;
+	if(g_Config.m_SvNoWeakHook)
+		GameInfoEx.m_Flags2 |= GAMEINFOFLAG2_NO_WEAK_HOOK;
+	GameInfoEx.m_Version = GAMEINFO_CURVERSION;
+	Server()->SnapNewItem(0, GameInfoEx);
+
+	if(Server()->IsSixup(SnappingClient))
+	{
+		protocol7::CNetObj_GameData GameData = {};
+		GameData.m_GameStartTick = m_RoundStartTick;
+		GameData.m_GameStateFlags = 0;
+		if(m_GameOverTick != -1)
+			GameData.m_GameStateFlags |= protocol7::GAMESTATEFLAG_GAMEOVER;
+		if(m_SuddenDeath)
+			GameData.m_GameStateFlags |= protocol7::GAMESTATEFLAG_SUDDENDEATH;
+		if(IsGamePaused())
+			GameData.m_GameStateFlags |= protocol7::GAMESTATEFLAG_PAUSED;
+		GameData.m_GameStateEndTick = 0;
+		Server()->SnapNewItem(0, GameData);
+	}
+
+	GameServer()->SnapSwitchers(SnappingClient);
+}
+
 int CGameControllerDDNet::SnapPlayerScore(int SnappingClient, CPlayer *pPlayer)
 {
-	const SBrainTeeAccount *pAcc = GameServer()->BrainTeeManager()->Accounts()->GetByClient(pPlayer->GetCid());
-	if(pAcc && GameServer()->BrainTeeManager()->Registry().IsLoaded())
-		return pAcc->m_Balance;
+	if(GameServer()->BrainTeeManager()->Registry().IsLoaded())
+	{
+		const SBrainTeeAccount *pAcc = GameServer()->BrainTeeManager()->Accounts()->GetByClient(pPlayer->GetCid());
+		return pAcc ? pAcc->m_Balance : -1;
+	}
+
+	if(!GameServer()->Score())
+		return 0;
 
 	bool HideScore = g_Config.m_SvHideScore && SnappingClient != pPlayer->GetCid();
 	std::optional<float> Score = GameServer()->Score()->PlayerData(pPlayer->GetCid())->m_BestTime;
@@ -161,29 +233,15 @@ int CGameControllerDDNet::SnapPlayerScore(int SnappingClient, CPlayer *pPlayer)
 
 IGameController::CFinishTime CGameControllerDDNet::SnapPlayerTime(int SnappingClient, CPlayer *pPlayer)
 {
-	std::optional<float> BestTime = GameServer()->Score()->PlayerData(pPlayer->GetCid())->m_BestTime;
-	if(BestTime.has_value() && (!g_Config.m_SvHideScore || SnappingClient == pPlayer->GetCid()))
-	{
-		// same as in str_time_float
-		int64_t TimeMilliseconds = time_milliseconds_from_seconds(BestTime.value());
-		int Seconds = static_cast<int>(TimeMilliseconds / 1000);
-		int Millis = static_cast<int>(TimeMilliseconds % 1000);
-		return CFinishTime(Seconds, Millis);
-	}
-	return CFinishTime::NotFinished();
+	(void)SnappingClient;
+	(void)pPlayer;
+	return CFinishTime::Unset();
 }
 
 IGameController::CFinishTime CGameControllerDDNet::SnapMapBestTime(int SnappingClient)
 {
-	if(m_CurrentRecord.has_value() && !g_Config.m_SvHideScore)
-	{
-		// same as in str_time_float
-		int64_t TimeMilliseconds = time_milliseconds_from_seconds(m_CurrentRecord.value());
-		int Seconds = static_cast<int>(TimeMilliseconds / 1000);
-		int Millis = static_cast<int>(TimeMilliseconds % 1000);
-		return CFinishTime(Seconds, Millis);
-	}
-	return CFinishTime::NotFinished();
+	(void)SnappingClient;
+	return CFinishTime::Unset();
 }
 
 void CGameControllerDDNet::OnPlayerConnect(CPlayer *pPlayer)
@@ -193,14 +251,14 @@ void CGameControllerDDNet::OnPlayerConnect(CPlayer *pPlayer)
 	IGameController::OnPlayerConnect(pPlayer);
 	BrainTeeDbg("DDNet OnPlayerConnect: client %d after base connect", ClientId);
 
-	// init the player
-	Score()->PlayerData(ClientId)->Reset();
-	BrainTeeDbg("DDNet OnPlayerConnect: client %d after score reset", ClientId);
-
-	// Can't set score here as LoadScore() is threaded, run it in
-	// LoadScoreThreaded() instead
-	Score()->LoadPlayerData(ClientId);
-	BrainTeeDbg("DDNet OnPlayerConnect: client %d after LoadPlayerData", ClientId);
+	CScore *pScore = Score();
+	BrainTeeDbg("DDNet OnPlayerConnect: client %d score_ptr=%p", ClientId, (void *)pScore);
+	if(pScore)
+	{
+		// Temporary stabilization: skip threaded player score initialization for BrainTee join path.
+		// The current crash happens during connect, and this keeps the server joinable while we isolate SQL/score interactions.
+		BrainTeeDbg("DDNet OnPlayerConnect: client %d skipping score init for stability", ClientId);
+	}
 
 	if(!Server()->ClientPrevIngame(ClientId))
 	{

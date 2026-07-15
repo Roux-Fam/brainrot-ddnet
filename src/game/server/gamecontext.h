@@ -10,6 +10,7 @@
 #include <base/types.h>
 
 #include "braintee/braintee_manager.h"
+#include "braintee/braintee_votemenu.h"
 
 #include <engine/console.h>
 #include <engine/server.h>
@@ -236,6 +237,7 @@ public:
 	IGameController *m_pController;
 	CBrainTeeManager m_BrainTeeManager;
 	CGameWorld m_World;
+	CBrainTeeVoteMenu m_BrainTeeVoteMenu;
 
 	// helper functions
 	CCharacter *GetPlayerChar(int ClientId);
@@ -288,9 +290,12 @@ public:
 	CVoteOptionServer *m_pVoteOptionFirst;
 	CVoteOptionServer *m_pVoteOptionLast;
 
+	friend class CBrainTeeVoteMenu;
+
 	// helper functions
 	void CreateDamageInd(vec2 Pos, float AngleMod, int Amount, CClientMask Mask = CClientMask().set());
 	void CreateExplosion(vec2 Pos, int Owner, int Weapon, bool NoDamage, int ActivatedTeam, CClientMask Mask = CClientMask().set());
+	void CreateExplosionVisual(vec2 Pos, CClientMask Mask = CClientMask().set());
 	void CreateHammerHit(vec2 Pos, CClientMask Mask = CClientMask().set());
 	void CreatePlayerSpawn(vec2 Pos, CClientMask Mask = CClientMask().set());
 	void CreateDeath(vec2 Pos, int ClientId, CClientMask Mask = CClientMask().set());
@@ -457,6 +462,12 @@ private:
 	static void ConToggleInvincible(IConsole::IResult *pResult, void *pUserData);
 	static void ConShotgun(IConsole::IResult *pResult, void *pUserData);
 	static void ConGrenade(IConsole::IResult *pResult, void *pUserData);
+	static void ConVacuum(IConsole::IResult *pResult, void *pUserData);
+	static void ConUnVacuum(IConsole::IResult *pResult, void *pUserData);
+	static void ConFrostNinja(IConsole::IResult *pResult, void *pUserData);
+	static void ConUnFrostNinja(IConsole::IResult *pResult, void *pUserData);
+	static void ConSwapHammer(IConsole::IResult *pResult, void *pUserData);
+	static void ConUnSwapHammer(IConsole::IResult *pResult, void *pUserData);
 	static void ConLaser(IConsole::IResult *pResult, void *pUserData);
 	static void ConJetpack(IConsole::IResult *pResult, void *pUserData);
 	static void ConEndlessJump(IConsole::IResult *pResult, void *pUserData);
@@ -507,6 +518,7 @@ private:
 	static void ConWhispers(IConsole::IResult *pResult, void *pUserData);
 	static void ConMapInfo(IConsole::IResult *pResult, void *pUserData);
 	static void ConTimeout(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeTimeout(IConsole::IResult *pResult, void *pUserData);
 	static void ConPractice(IConsole::IResult *pResult, void *pUserData);
 	static void ConUnPractice(IConsole::IResult *pResult, void *pUserData);
 	static void ConPracticeCmdList(IConsole::IResult *pResult, void *pUserData);
@@ -554,6 +566,14 @@ private:
 	static void ConPracticeLiveFreeze(IConsole::IResult *pResult, void *pUserData);
 	static void ConPracticeShotgun(IConsole::IResult *pResult, void *pUserData);
 	static void ConPracticeGrenade(IConsole::IResult *pResult, void *pUserData);
+	static void ConPracticeVacuum(IConsole::IResult *pResult, void *pUserData);
+	static void ConPracticeUnVacuum(IConsole::IResult *pResult, void *pUserData);
+	static void ConPracticeFrostNinja(IConsole::IResult *pResult, void *pUserData);
+	static void ConPracticeUnFrostNinja(IConsole::IResult *pResult, void *pUserData);
+	static void ConPracticeSwapHammer(IConsole::IResult *pResult, void *pUserData);
+	static void ConPracticeUnSwapHammer(IConsole::IResult *pResult, void *pUserData);
+	static void ConHeliCompanion(IConsole::IResult *pResult, void *pUserData);
+	static void ConUnHeliCompanion(IConsole::IResult *pResult, void *pUserData);
 	static void ConPracticeLaser(IConsole::IResult *pResult, void *pUserData);
 	static void ConPracticeJetpack(IConsole::IResult *pResult, void *pUserData);
 	static void ConPracticeEndlessJump(IConsole::IResult *pResult, void *pUserData);
@@ -658,6 +678,7 @@ public:
 	CLayers *Layers() { return &m_Layers; }
 	CScore *Score() { return m_pScore; }
 	CBrainTeeManager *BrainTeeManager() { return &m_BrainTeeManager; }
+	void ClearVotes(int ClientId);
 
 	enum
 	{

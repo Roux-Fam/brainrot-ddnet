@@ -61,7 +61,20 @@ void CPickup::Tick()
 					continue;
 				for(int j = WEAPON_SHOTGUN; j < NUM_WEAPONS; j++)
 				{
-					if(pChr->GetWeaponGot(j))
+					if(j == WEAPON_LASER)
+					{
+						if(pChr->HasLaserWeapon())
+						{
+							pChr->GiveWeapon(WEAPON_LASER, true);
+							Sound = true;
+						}
+						if(pChr->HasVacuumWeapon())
+						{
+							pChr->GiveVacuumWeapon(true);
+							Sound = true;
+						}
+					}
+					else if(pChr->GetWeaponGot(j))
 					{
 						pChr->SetWeaponGot(j, false);
 						pChr->SetWeaponAmmo(j, 0);
@@ -119,20 +132,20 @@ void CPickup::Tick()
 			case POWERUP_ARMOR_LASER:
 				if(pChr->Team() == TEAM_SUPER)
 					continue;
-				if(pChr->GetWeaponGot(WEAPON_LASER))
+				if(pChr->HasLaserWeapon())
 				{
-					pChr->SetWeaponGot(WEAPON_LASER, false);
-					pChr->SetWeaponAmmo(WEAPON_LASER, 0);
+					pChr->GiveWeapon(WEAPON_LASER, true);
 					pChr->SetLastWeapon(WEAPON_GUN);
 					GameServer()->CreateSound(m_Pos, SOUND_PICKUP_ARMOR, pChr->TeamMask());
 				}
-				if(pChr->GetActiveWeapon() == WEAPON_LASER)
+				if(pChr->GetActiveWeapon() == WEAPON_LASER && !pChr->HasVacuumWeapon())
 					pChr->SetActiveWeapon(WEAPON_HAMMER);
 				break;
 
 			case POWERUP_WEAPON:
 
-				if(m_Subtype >= 0 && m_Subtype < NUM_WEAPONS && (!pChr->GetWeaponGot(m_Subtype) || pChr->GetWeaponAmmo(m_Subtype) != -1))
+				if(m_Subtype >= 0 && m_Subtype < NUM_WEAPONS &&
+					((m_Subtype == WEAPON_LASER ? !pChr->HasLaserWeapon() : !pChr->GetWeaponGot(m_Subtype)) || pChr->GetWeaponAmmo(m_Subtype) != -1))
 				{
 					pChr->GiveWeapon(m_Subtype);
 

@@ -273,6 +273,98 @@ void CGameContext::ConGrenade(IConsole::IResult *pResult, void *pUserData)
 	pSelf->ModifyWeapons(pResult, pUserData, WEAPON_GRENADE, false);
 }
 
+void CGameContext::ConVacuum(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = (CGameContext *)pUserData;
+	CCharacter *pChr = pSelf->GetPlayerChar(pResult->m_ClientId);
+	if(!pChr)
+		return;
+	pChr->GiveVacuumWeapon(false);
+	pChr->m_DDRaceState = ERaceState::CHEATED;
+}
+
+void CGameContext::ConUnVacuum(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = (CGameContext *)pUserData;
+	CCharacter *pChr = pSelf->GetPlayerChar(pResult->m_ClientId);
+	if(!pChr)
+		return;
+	pChr->GiveVacuumWeapon(true);
+	pChr->m_DDRaceState = ERaceState::CHEATED;
+}
+
+void CGameContext::ConFrostNinja(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = (CGameContext *)pUserData;
+	CCharacter *pChr = pSelf->GetPlayerChar(pResult->m_ClientId);
+	if(!pChr)
+		return;
+	pChr->GiveGorgoneWeapon(false);
+	pChr->m_DDRaceState = ERaceState::CHEATED;
+}
+
+void CGameContext::ConUnFrostNinja(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = (CGameContext *)pUserData;
+	CCharacter *pChr = pSelf->GetPlayerChar(pResult->m_ClientId);
+	if(!pChr)
+		return;
+	pChr->GiveGorgoneWeapon(true);
+	pChr->m_DDRaceState = ERaceState::CHEATED;
+}
+
+void CGameContext::ConSwapHammer(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = (CGameContext *)pUserData;
+	CCharacter *pChr = pSelf->GetPlayerChar(pResult->m_ClientId);
+	if(!pChr)
+		return;
+	pChr->GiveSwapHammerWeapon(false);
+	pChr->m_DDRaceState = ERaceState::CHEATED;
+}
+
+void CGameContext::ConUnSwapHammer(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = (CGameContext *)pUserData;
+	CCharacter *pChr = pSelf->GetPlayerChar(pResult->m_ClientId);
+	if(!pChr)
+		return;
+	pChr->GiveSwapHammerWeapon(true);
+	pChr->m_DDRaceState = ERaceState::CHEATED;
+}
+
+void CGameContext::ConHeliCompanion(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = (CGameContext *)pUserData;
+	const int ClientId = pResult->GetInteger(0);
+	if(!CheckClientId(ClientId) || !pSelf->m_apPlayers[ClientId])
+		return;
+
+	CPlayer *pPlayer = pSelf->m_apPlayers[ClientId];
+	pPlayer->m_HasHeliCompanion = true;
+	if(CCharacter *pChr = pPlayer->GetCharacter())
+	{
+		pChr->EnsureHeliCompanion();
+		pChr->m_DDRaceState = ERaceState::CHEATED;
+	}
+}
+
+void CGameContext::ConUnHeliCompanion(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = (CGameContext *)pUserData;
+	const int ClientId = pResult->GetInteger(0);
+	if(!CheckClientId(ClientId) || !pSelf->m_apPlayers[ClientId])
+		return;
+
+	CPlayer *pPlayer = pSelf->m_apPlayers[ClientId];
+	pPlayer->m_HasHeliCompanion = false;
+	if(CCharacter *pChr = pPlayer->GetCharacter())
+	{
+		pChr->RemoveHeliCompanion();
+		pChr->m_DDRaceState = ERaceState::CHEATED;
+	}
+}
+
 void CGameContext::ConLaser(IConsole::IResult *pResult, void *pUserData)
 {
 	CGameContext *pSelf = (CGameContext *)pUserData;

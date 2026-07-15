@@ -14,8 +14,8 @@ class CBrainTeeSpawner
 public:
 	void Init(const CBrainTeeRegistry *pRegistry, CPrng *pPrng);
 
-	bool PickDefinition(SBrainTeeDefinition &DefOut, bool &RainbowOut) const;
-	bool PickHardDefinition(SBrainTeeDefinition &DefOut, bool &RainbowOut) const;
+	bool PickDefinition(SBrainTeeDefinition &DefOut, EBrainTeeMutation &MutationOut) const;
+	bool PickHardDefinition(SBrainTeeDefinition &DefOut, EBrainTeeMutation &MutationOut) const;
 	bool PickById(const char *pId, SBrainTeeDefinition &DefOut) const;
 };
 

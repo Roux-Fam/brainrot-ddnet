@@ -2950,6 +2950,7 @@ if(SERVER)
     braintee/braintee_base.cpp
     braintee/braintee_base.h
     braintee/braintee_definition.h
+    braintee/braintee_debug.h
     braintee/braintee_entity.cpp
     braintee/braintee_entity.h
     braintee/braintee_manager.cpp
@@ -2964,6 +2965,8 @@ if(SERVER)
     braintee/braintee_spawner.h
     braintee/braintee_tiles.cpp
     braintee/braintee_tiles.h
+    braintee/braintee_votemenu.cpp
+    braintee/braintee_votemenu.h
     braintee/braintee_weights.cpp
     braintee/braintee_weights.h
     ddracechat.cpp
@@ -2988,6 +2991,10 @@ if(SERVER)
     entities/plasma.h
     entities/projectile.cpp
     entities/projectile.h
+    entities/heli_rocket.cpp
+    entities/heli_rocket.h
+    entities/spider_companion.cpp
+    entities/spider_companion.h
     entity.cpp
     entity.h
     eventhandler.cpp
@@ -3234,6 +3241,18 @@ add_custom_command(OUTPUT ${PROJECT_BINARY_DIR}/src/generated/checksum.cpp
     ${PROJECT_BINARY_DIR}/checksummed_files.txt
     ${PROJECT_BINARY_DIR}/checksummed_extra.txt
     scripts/checksum.py
+)
+
+file(MAKE_DIRECTORY ${PROJECT_BINARY_DIR}/data/braintee)
+add_custom_command(
+  OUTPUT ${PROJECT_BINARY_DIR}/data/braintee/braintee.cfg.example
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    ${PROJECT_SOURCE_DIR}/data/braintee/braintee.cfg.example
+    ${PROJECT_BINARY_DIR}/data/braintee/braintee.cfg.example
+  DEPENDS ${PROJECT_SOURCE_DIR}/data/braintee/braintee.cfg.example
+)
+add_custom_target(braintee_data_sync ALL
+  DEPENDS ${PROJECT_BINARY_DIR}/data/braintee/braintee.cfg.example
 )
 
 ########################################################################

@@ -6,6 +6,8 @@
 #include <engine/shared/json.h>
 #include <engine/storage.h>
 
+#include <engine/server.h>
+
 #include <base/hash.h>
 #include <base/io.h>
 #include <base/log.h>
@@ -14,6 +16,91 @@
 #include <algorithm>
 
 static const char *ACCOUNT_FILE = "braintee_accounts.json";
+
+static void FormatClientIp(const NETADDR *pAddr, char *pOut, int OutSize)
+{
+	if(!pAddr || OutSize <= 0)
+	{
+		if(OutSize > 0)
+			pOut[0] = '\0';
+		return;
+	}
+
+	NETADDR Addr = *pAddr;
+	Addr.port = 0;
+	net_addr_str(&Addr, pOut, OutSize, false);
+}
+
+static bool IpMatchesStored(const NETADDR *pAddr, const char *pStoredIp)
+{
+	if(!pAddr || !pStoredIp || !pStoredIp[0])
+		return false;
+
+	char aCurrentIp[48];
+	FormatClientIp(pAddr, aCurrentIp, sizeof(aCurrentIp));
+	return str_comp(aCurrentIp, pStoredIp) == 0;
+}
+
+static bool IsActiveSession(const CBrainTeeAccountManager &Accounts, const SBrainTeeAccount &Acc)
+{
+	if(Acc.m_SessionClientId < 0)
+		return false;
+	return Accounts.GetByClient(Acc.m_SessionClientId) != nullptr;
+}
+
+static bool JsonBool(const json_value *pValue, bool Default = false)
+{
+	if(!pValue)
+		return Default;
+	if(pValue->type == json_boolean)
+		return json_boolean_get(pValue) != 0;
+	if(pValue->type == json_integer)
+		return json_int_get(pValue) != 0;
+	return Default;
+}
+
+static void EscapeAccountJson(char *pOut, int OutSize, const char *pString)
+{
+	if(OutSize <= 0)
+		return;
+
+	pOut[0] = '\0';
+	if(!pString)
+		return;
+
+	char *pDst = pOut;
+	char *pEnd = pOut + OutSize - 1;
+	while(*pString && pDst < pEnd)
+	{
+		const unsigned char c = (unsigned char)*pString++;
+		if(c == '"' || c == '\\')
+		{
+			if(pEnd - pDst < 2)
+				break;
+			*pDst++ = '\\';
+			*pDst++ = (char)c;
+		}
+		else if(c == '\b' || c == '\n' || c == '\r' || c == '\t')
+		{
+			if(pEnd - pDst < 2)
+				break;
+			*pDst++ = '\\';
+			*pDst++ = c == '\b' ? 'b' : c == '\n' ? 'n' : c == '\r' ? 'r' : 't';
+		}
+		else if(c < 0x20)
+		{
+			if(pEnd - pDst < 6)
+				break;
+			str_format(pDst, pEnd - pDst + 1, "\\u%04x", c);
+			pDst += 6;
+		}
+		else
+		{
+			*pDst++ = (char)c;
+		}
+	}
+	*pDst = '\0';
+}
 
 void CBrainTeeAccountManager::Init(IStorage *pStorage)
 {
@@ -58,8 +145,8 @@ bool CBrainTeeAccountManager::LoadFromDisk()
 	{
 		if(pRoot)
 			json_value_free(pRoot);
-		log_error("braintee", "failed to parse '%s': %s", ACCOUNT_FILE, aError[0] ? aError : "invalid json");
-		return false;
+		log_error("braintee", "failed to parse '%s': %s; starting with empty accounts", ACCOUNT_FILE, aError[0] ? aError : "invalid json");
+		return true;
 	}
 
 	const json_value *pAccounts = json_object_get(pRoot, "accounts");
@@ -77,6 +164,8 @@ bool CBrainTeeAccountManager::LoadFromDisk()
 			if(!pLogin || pLogin->type != json_string)
 				continue;
 			str_copy(Acc.m_aLogin, json_string_get(pLogin));
+			if(!Acc.m_aLogin[0])
+				continue;
 			if(pHash && pHash->type == json_string)
 				str_copy(Acc.m_aPasswordHash, json_string_get(pHash));
 
@@ -90,13 +179,109 @@ bool CBrainTeeAccountManager::LoadFromDisk()
 
 			const json_value *pOwnsBase = json_object_get(pObj, "owns_base");
 			if(pOwnsBase && (pOwnsBase->type == json_boolean || pOwnsBase->type == json_integer))
-				Acc.m_OwnsBase = json_boolean_get(pOwnsBase);
+				Acc.m_OwnsBase = JsonBool(pOwnsBase);
 			else if(Acc.m_BaseId >= 0)
 				Acc.m_OwnsBase = true;
+
+			const json_value *pBaseTimerUpgrade = json_object_get(pObj, "base_timer_upgrade");
+			if(pBaseTimerUpgrade && pBaseTimerUpgrade->type == json_integer)
+				Acc.m_BaseTimerUpgradeLevel = std::max(0, (int)json_int_get(pBaseTimerUpgrade));
+
+			const json_value *pHammerStrengthUpgrade = json_object_get(pObj, "hammer_strength_upgrade");
+			if(pHammerStrengthUpgrade && pHammerStrengthUpgrade->type == json_integer)
+				Acc.m_HammerStrengthUpgradeLevel = std::max(0, (int)json_int_get(pHammerStrengthUpgrade));
+
+			const json_value *pHammerCritChanceUpgrade = json_object_get(pObj, "hammer_crit_chance_upgrade");
+			if(pHammerCritChanceUpgrade && pHammerCritChanceUpgrade->type == json_integer)
+				Acc.m_HammerCritChanceUpgradeLevel = std::max(0, (int)json_int_get(pHammerCritChanceUpgrade));
+
+			const json_value *pHammerCritPowerUpgrade = json_object_get(pObj, "hammer_crit_power_upgrade");
+			if(pHammerCritPowerUpgrade && pHammerCritPowerUpgrade->type == json_integer)
+				Acc.m_HammerCritPowerUpgradeLevel = std::max(0, (int)json_int_get(pHammerCritPowerUpgrade));
+
+			const json_value *pHammerStrengthUntil = json_object_get(pObj, "hammer_strength_until");
+			if(pHammerStrengthUntil && pHammerStrengthUntil->type == json_integer)
+				Acc.m_HammerStrengthUntil = (int64_t)json_int_get(pHammerStrengthUntil);
+
+			const json_value *pHammerCritChanceUntil = json_object_get(pObj, "hammer_crit_chance_until");
+			if(pHammerCritChanceUntil && pHammerCritChanceUntil->type == json_integer)
+				Acc.m_HammerCritChanceUntil = (int64_t)json_int_get(pHammerCritChanceUntil);
+
+			const json_value *pHammerCritPowerUntil = json_object_get(pObj, "hammer_crit_power_until");
+			if(pHammerCritPowerUntil && pHammerCritPowerUntil->type == json_integer)
+				Acc.m_HammerCritPowerUntil = (int64_t)json_int_get(pHammerCritPowerUntil);
+
+			const json_value *pBaseShotgunPurchased = json_object_get(pObj, "base_shotgun_purchased");
+			if(pBaseShotgunPurchased && (pBaseShotgunPurchased->type == json_boolean || pBaseShotgunPurchased->type == json_integer))
+				Acc.m_BaseShotgunPurchased = JsonBool(pBaseShotgunPurchased);
+
+			const json_value *pBaseGrenadePurchased = json_object_get(pObj, "base_grenade_purchased");
+			if(pBaseGrenadePurchased && (pBaseGrenadePurchased->type == json_boolean || pBaseGrenadePurchased->type == json_integer))
+				Acc.m_BaseGrenadePurchased = JsonBool(pBaseGrenadePurchased);
+
+			const json_value *pBaseLaserPurchased = json_object_get(pObj, "base_laser_purchased");
+			if(pBaseLaserPurchased && (pBaseLaserPurchased->type == json_boolean || pBaseLaserPurchased->type == json_integer))
+				Acc.m_BaseLaserPurchased = JsonBool(pBaseLaserPurchased);
+
+			const json_value *pBaseShotgunEnabled = json_object_get(pObj, "base_shotgun_enabled");
+			if(pBaseShotgunEnabled && (pBaseShotgunEnabled->type == json_boolean || pBaseShotgunEnabled->type == json_integer))
+				Acc.m_BaseShotgunEnabled = JsonBool(pBaseShotgunEnabled, true);
+
+			const json_value *pBaseGrenadeEnabled = json_object_get(pObj, "base_grenade_enabled");
+			if(pBaseGrenadeEnabled && (pBaseGrenadeEnabled->type == json_boolean || pBaseGrenadeEnabled->type == json_integer))
+				Acc.m_BaseGrenadeEnabled = JsonBool(pBaseGrenadeEnabled, true);
+
+			const json_value *pBaseLaserEnabled = json_object_get(pObj, "base_laser_enabled");
+			if(pBaseLaserEnabled && (pBaseLaserEnabled->type == json_boolean || pBaseLaserEnabled->type == json_integer))
+				Acc.m_BaseLaserEnabled = JsonBool(pBaseLaserEnabled, true);
+
+			const json_value *pWeaponVacuumUntil = json_object_get(pObj, "weapon_vacuum_until");
+			if(pWeaponVacuumUntil && pWeaponVacuumUntil->type == json_integer)
+				Acc.m_WeaponVacuumUntil = (int64_t)json_int_get(pWeaponVacuumUntil);
+
+			const json_value *pWeaponSwapperUntil = json_object_get(pObj, "weapon_swapper_until");
+			if(pWeaponSwapperUntil && pWeaponSwapperUntil->type == json_integer)
+				Acc.m_WeaponSwapperUntil = (int64_t)json_int_get(pWeaponSwapperUntil);
+
+			const json_value *pWeaponHeliUntil = json_object_get(pObj, "weapon_heli_until");
+			if(pWeaponHeliUntil && pWeaponHeliUntil->type == json_integer)
+				Acc.m_WeaponHeliUntil = (int64_t)json_int_get(pWeaponHeliUntil);
+
+			const json_value *pWeaponGorgoneUntil = json_object_get(pObj, "weapon_gorgone_until");
+			if(pWeaponGorgoneUntil && pWeaponGorgoneUntil->type == json_integer)
+				Acc.m_WeaponGorgoneUntil = (int64_t)json_int_get(pWeaponGorgoneUntil);
+
+			const json_value *pWeaponVacuumEnabled = json_object_get(pObj, "weapon_vacuum_enabled");
+			if(pWeaponVacuumEnabled && (pWeaponVacuumEnabled->type == json_boolean || pWeaponVacuumEnabled->type == json_integer))
+				Acc.m_WeaponVacuumEnabled = JsonBool(pWeaponVacuumEnabled, true);
+
+			const json_value *pWeaponSwapperEnabled = json_object_get(pObj, "weapon_swapper_enabled");
+			if(pWeaponSwapperEnabled && (pWeaponSwapperEnabled->type == json_boolean || pWeaponSwapperEnabled->type == json_integer))
+				Acc.m_WeaponSwapperEnabled = JsonBool(pWeaponSwapperEnabled, true);
+
+			const json_value *pWeaponHeliEnabled = json_object_get(pObj, "weapon_heli_enabled");
+			if(pWeaponHeliEnabled && (pWeaponHeliEnabled->type == json_boolean || pWeaponHeliEnabled->type == json_integer))
+				Acc.m_WeaponHeliEnabled = JsonBool(pWeaponHeliEnabled, true);
+
+			const json_value *pWeaponGorgoneEnabled = json_object_get(pObj, "weapon_gorgone_enabled");
+			if(pWeaponGorgoneEnabled && (pWeaponGorgoneEnabled->type == json_boolean || pWeaponGorgoneEnabled->type == json_integer))
+				Acc.m_WeaponGorgoneEnabled = JsonBool(pWeaponGorgoneEnabled, true);
 
 			const json_value *pRespawn = json_object_get(pObj, "respawn_mode");
 			if(pRespawn && pRespawn->type == json_integer)
 				Acc.m_RespawnMode = (int)json_int_get(pRespawn);
+
+			const json_value *pAutoLogin = json_object_get(pObj, "auto_login");
+			if(pAutoLogin && (pAutoLogin->type == json_boolean || pAutoLogin->type == json_integer))
+				Acc.m_AutoLogin = JsonBool(pAutoLogin, true);
+
+			const json_value *pAuthIp = json_object_get(pObj, "auth_ip");
+			if(pAuthIp && pAuthIp->type == json_string)
+				str_copy(Acc.m_aAuthIp, json_string_get(pAuthIp));
+
+			const json_value *pTimeoutCode = json_object_get(pObj, "timeout_code");
+			if(pTimeoutCode && pTimeoutCode->type == json_string)
+				str_copy(Acc.m_aTimeoutCode, json_string_get(pTimeoutCode));
 
 			const json_value *pTeamLeader = json_object_get(pObj, "team_leader");
 			if(pTeamLeader && pTeamLeader->type == json_string)
@@ -133,17 +318,31 @@ bool CBrainTeeAccountManager::LoadFromDisk()
 
 					const json_value *pPurchased = json_object_get(pSlot, "purchased");
 					if(pPurchased && (pPurchased->type == json_boolean || pPurchased->type == json_integer))
-						Saved.m_Purchased = json_boolean_get(pPurchased);
+						Saved.m_Purchased = JsonBool(pPurchased);
 
 					const json_value *pRainbow = json_object_get(pSlot, "rainbow");
 					if(pRainbow && (pRainbow->type == json_boolean || pRainbow->type == json_integer))
-						Saved.m_IsRainbow = json_boolean_get(pRainbow);
+						Saved.m_Mutation = JsonBool(pRainbow) ? EBrainTeeMutation::RAINBOW : EBrainTeeMutation::NONE;
+
+					const json_value *pMutation = json_object_get(pSlot, "mutation");
+					if(pMutation && pMutation->type == json_string)
+					{
+						const char *pMutationName = json_string_get(pMutation);
+						if(str_comp_nocase(pMutationName, "rainbow") == 0)
+							Saved.m_Mutation = EBrainTeeMutation::RAINBOW;
+						else if(str_comp_nocase(pMutationName, "radiation") == 0)
+							Saved.m_Mutation = EBrainTeeMutation::RADIATION;
+						else if(str_comp_nocase(pMutationName, "fire") == 0)
+							Saved.m_Mutation = EBrainTeeMutation::FIRE;
+						else
+							Saved.m_Mutation = EBrainTeeMutation::NONE;
+					}
 
 					const json_value *pStored = json_object_get(pSlot, "stored");
 					if(pStored && pStored->type == json_integer)
 						Saved.m_StoredBalance = (int)json_int_get(pStored);
 
-					if(Saved.m_aDefinitionId[0] && Saved.m_SlotIndex >= 0)
+					if(Saved.m_aDefinitionId[0] && Saved.m_SlotIndex >= 0 && Acc.m_SavedBaseBrainTees.size() < 256)
 						Acc.m_SavedBaseBrainTees.push_back(Saved);
 				}
 			}
@@ -206,17 +405,37 @@ bool CBrainTeeAccountManager::SaveToDisk() const
 	for(const auto &Entry : m_Accounts)
 	{
 		const SBrainTeeAccount &Acc = Entry.second;
-		char aBuf[1024];
+		char aLogin[256];
+		char aPasswordHash[256];
+		char aAuthIp[128];
+		char aTimeoutCode[256];
+		char aTeamLeader[256];
+		EscapeAccountJson(aLogin, sizeof(aLogin), Acc.m_aLogin);
+		EscapeAccountJson(aPasswordHash, sizeof(aPasswordHash), Acc.m_aPasswordHash);
+		EscapeAccountJson(aAuthIp, sizeof(aAuthIp), Acc.m_aAuthIp);
+		EscapeAccountJson(aTimeoutCode, sizeof(aTimeoutCode), Acc.m_aTimeoutCode);
+		EscapeAccountJson(aTeamLeader, sizeof(aTeamLeader), Acc.m_aTeamLeaderLogin);
+		char aBuf[4096];
 		str_format(aBuf, sizeof(aBuf),
-			"%s    {\"login\":\"%s\",\"password_hash\":\"%s\",\"balance\":%d,\"base_id\":%d,\"owns_base\":%s,\"respawn_mode\":%d,\"team_leader\":\"%s\",\"members\":[",
-			First ? "" : ",\n", Acc.m_aLogin, Acc.m_aPasswordHash, Acc.m_Balance, Acc.m_BaseId, Acc.m_OwnsBase ? "true" : "false", Acc.m_RespawnMode, Acc.m_aTeamLeaderLogin);
+			"%s    {\"login\":\"%s\",\"password_hash\":\"%s\",\"balance\":%d,\"base_id\":%d,\"owns_base\":%s,\"base_timer_upgrade\":%d,\"hammer_strength_upgrade\":%d,\"hammer_crit_chance_upgrade\":%d,\"hammer_crit_power_upgrade\":%d,\"hammer_strength_until\":%lld,\"hammer_crit_chance_until\":%lld,\"hammer_crit_power_until\":%lld,\"base_shotgun_purchased\":%s,\"base_grenade_purchased\":%s,\"base_laser_purchased\":%s,\"base_shotgun_enabled\":%s,\"base_grenade_enabled\":%s,\"base_laser_enabled\":%s,\"weapon_vacuum_until\":%lld,\"weapon_swapper_until\":%lld,\"weapon_heli_until\":%lld,\"weapon_gorgone_until\":%lld,\"weapon_vacuum_enabled\":%s,\"weapon_swapper_enabled\":%s,\"weapon_heli_enabled\":%s,\"weapon_gorgone_enabled\":%s,\"respawn_mode\":%d,\"auto_login\":%s,\"auth_ip\":\"%s\",\"timeout_code\":\"%s\",\"team_leader\":\"%s\",\"members\":[",
+			First ? "" : ",\n", aLogin, aPasswordHash, Acc.m_Balance, Acc.m_BaseId, Acc.m_OwnsBase ? "true" : "false",
+			Acc.m_BaseTimerUpgradeLevel, Acc.m_HammerStrengthUpgradeLevel, Acc.m_HammerCritChanceUpgradeLevel, Acc.m_HammerCritPowerUpgradeLevel,
+			(long long)Acc.m_HammerStrengthUntil, (long long)Acc.m_HammerCritChanceUntil, (long long)Acc.m_HammerCritPowerUntil,
+			Acc.m_BaseShotgunPurchased ? "true" : "false", Acc.m_BaseGrenadePurchased ? "true" : "false", Acc.m_BaseLaserPurchased ? "true" : "false",
+			Acc.m_BaseShotgunEnabled ? "true" : "false", Acc.m_BaseGrenadeEnabled ? "true" : "false", Acc.m_BaseLaserEnabled ? "true" : "false",
+			(long long)Acc.m_WeaponVacuumUntil, (long long)Acc.m_WeaponSwapperUntil, (long long)Acc.m_WeaponHeliUntil, (long long)Acc.m_WeaponGorgoneUntil,
+			Acc.m_WeaponVacuumEnabled ? "true" : "false", Acc.m_WeaponSwapperEnabled ? "true" : "false", Acc.m_WeaponHeliEnabled ? "true" : "false", Acc.m_WeaponGorgoneEnabled ? "true" : "false",
+			Acc.m_RespawnMode, Acc.m_AutoLogin ? "true" : "false",
+			aAuthIp, aTimeoutCode, aTeamLeader);
 		io_write(File, aBuf, str_length(aBuf));
 		First = false;
 
 		for(size_t m = 0; m < Acc.m_Members.size(); m++)
 		{
-			char aMember[128];
-			str_format(aMember, sizeof(aMember), "%s\"%s\"", m == 0 ? "" : ",", Acc.m_Members[m].c_str());
+			char aEscapedMember[256];
+			EscapeAccountJson(aEscapedMember, sizeof(aEscapedMember), Acc.m_Members[m].c_str());
+			char aMember[320];
+			str_format(aMember, sizeof(aMember), "%s\"%s\"", m == 0 ? "" : ",", aEscapedMember);
 			io_write(File, aMember, str_length(aMember));
 		}
 
@@ -226,11 +445,20 @@ bool CBrainTeeAccountManager::SaveToDisk() const
 		for(size_t b = 0; b < Acc.m_SavedBaseBrainTees.size(); b++)
 		{
 			const SBrainTeeSavedSlot &Slot = Acc.m_SavedBaseBrainTees[b];
+			char aEscapedId[256];
+			EscapeAccountJson(aEscapedId, sizeof(aEscapedId), Slot.m_aDefinitionId);
 			char aSlot[256];
+			const char *pMutation = "none";
+			if(Slot.m_Mutation == EBrainTeeMutation::RAINBOW)
+				pMutation = "rainbow";
+			else if(Slot.m_Mutation == EBrainTeeMutation::RADIATION)
+				pMutation = "radiation";
+			else if(Slot.m_Mutation == EBrainTeeMutation::FIRE)
+				pMutation = "fire";
 			str_format(aSlot, sizeof(aSlot),
-				"%s{\"id\":\"%s\",\"slot\":%d,\"purchased\":%s,\"rainbow\":%s,\"stored\":%d}",
-				b == 0 ? "" : ",", Slot.m_aDefinitionId, Slot.m_SlotIndex, Slot.m_Purchased ? "true" : "false",
-				Slot.m_IsRainbow ? "true" : "false", Slot.m_StoredBalance);
+				"%s{\"id\":\"%s\",\"slot\":%d,\"purchased\":%s,\"rainbow\":%s,\"mutation\":\"%s\",\"stored\":%d}",
+				b == 0 ? "" : ",", aEscapedId, Slot.m_SlotIndex, Slot.m_Purchased ? "true" : "false",
+				Slot.m_Mutation == EBrainTeeMutation::RAINBOW ? "true" : "false", pMutation, Slot.m_StoredBalance);
 			io_write(File, aSlot, str_length(aSlot));
 		}
 
@@ -292,6 +520,12 @@ bool CBrainTeeAccountManager::Login(int ClientId, const char *pLogin, const char
 		return false;
 	}
 
+	if(It->second.m_SessionClientId >= 0 && It->second.m_SessionClientId != ClientId && IsActiveSession(*this, It->second))
+	{
+		ErrorOut = "This account is already logged in on the server";
+		return false;
+	}
+
 	if(It->second.m_SessionClientId >= 0 && It->second.m_SessionClientId != ClientId)
 		It->second.m_SessionClientId = -1;
 
@@ -299,6 +533,73 @@ bool CBrainTeeAccountManager::Login(int ClientId, const char *pLogin, const char
 	m_ClientLogins[ClientId] = pLogin;
 	SaveToDisk();
 	return true;
+}
+
+bool CBrainTeeAccountManager::TryAutoLogin(int ClientId, const NETADDR *pAddr, const char *pTimeoutCode)
+{
+	if(IsLoggedIn(ClientId) || !pAddr || !pTimeoutCode || !pTimeoutCode[0])
+		return false;
+
+	for(auto &Entry : m_Accounts)
+	{
+		SBrainTeeAccount &Acc = Entry.second;
+		if(!Acc.m_aTimeoutCode[0] || !Acc.m_aAuthIp[0])
+			continue;
+		if(str_comp(Acc.m_aTimeoutCode, pTimeoutCode) != 0)
+			continue;
+		if(!IpMatchesStored(pAddr, Acc.m_aAuthIp))
+			continue;
+		if(Acc.m_SessionClientId >= 0 && Acc.m_SessionClientId != ClientId && IsActiveSession(*this, Acc))
+			return false;
+
+		if(Acc.m_SessionClientId >= 0 && Acc.m_SessionClientId != ClientId)
+			Acc.m_SessionClientId = -1;
+
+		Acc.m_SessionClientId = ClientId;
+		m_ClientLogins[ClientId] = Acc.m_aLogin;
+		return true;
+	}
+
+	return false;
+}
+
+void CBrainTeeAccountManager::UpdateSessionCredentials(int ClientId, const NETADDR *pAddr, const char *pTimeoutCode)
+{
+	SBrainTeeAccount *pAcc = GetByClient(ClientId);
+	if(!pAcc || !pAddr)
+		return;
+
+	FormatClientIp(pAddr, pAcc->m_aAuthIp, sizeof(pAcc->m_aAuthIp));
+	if(pTimeoutCode && pTimeoutCode[0])
+		str_copy(pAcc->m_aTimeoutCode, pTimeoutCode);
+	SaveToDisk();
+}
+
+void CBrainTeeAccountManager::ProcessDuplicateSessions(IServer *pServer)
+{
+	if(!pServer)
+		return;
+
+	std::unordered_map<std::string, int> ActiveLogins;
+	for(const auto &Entry : m_ClientLogins)
+	{
+		const int ClientId = Entry.first;
+		const std::string &Login = Entry.second;
+		if(!pServer->ClientIngame(ClientId))
+			continue;
+
+		auto It = ActiveLogins.find(Login);
+		if(It == ActiveLogins.end())
+		{
+			ActiveLogins[Login] = ClientId;
+			continue;
+		}
+
+		const int KickId = std::max(It->second, ClientId);
+		pServer->Kick(KickId, "Nice Try :D");
+		if(It->second == KickId)
+			ActiveLogins[Login] = std::min(It->second, ClientId);
+	}
 }
 
 void CBrainTeeAccountManager::Logout(int ClientId)
@@ -373,6 +674,20 @@ bool CBrainTeeAccountManager::AddBalance(const char *pLogin, int Amount)
 	return true;
 }
 
+bool CBrainTeeAccountManager::SpendBalance(const char *pLogin, int Amount)
+{
+	if(Amount < 0)
+		return false;
+
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
+	if(!pAcc || pAcc->m_Balance < Amount)
+		return false;
+
+	pAcc->m_Balance -= Amount;
+	SaveToDisk();
+	return true;
+}
+
 bool CBrainTeeAccountManager::Transfer(const char *pFromLogin, const char *pToLogin, int Amount, std::string &ErrorOut)
 {
 	if(Amount <= 0)
@@ -438,12 +753,237 @@ const std::vector<SBrainTeeSavedSlot> *CBrainTeeAccountManager::GetSavedBaseBrai
 	return &pAcc->m_SavedBaseBrainTees;
 }
 
+bool CBrainTeeAccountManager::SetBaseTimerUpgradeLevel(const char *pLogin, int Level)
+{
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
+	if(!pAcc)
+		return false;
+	pAcc->m_BaseTimerUpgradeLevel = std::max(0, Level);
+	SaveToDisk();
+	return true;
+}
+
+bool CBrainTeeAccountManager::SetHammerStrengthUpgradeLevel(const char *pLogin, int Level)
+{
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
+	if(!pAcc)
+		return false;
+	pAcc->m_HammerStrengthUpgradeLevel = std::max(0, Level);
+	SaveToDisk();
+	return true;
+}
+
+bool CBrainTeeAccountManager::SetHammerCritChanceUpgradeLevel(const char *pLogin, int Level)
+{
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
+	if(!pAcc)
+		return false;
+	pAcc->m_HammerCritChanceUpgradeLevel = std::max(0, Level);
+	SaveToDisk();
+	return true;
+}
+
+bool CBrainTeeAccountManager::SetHammerCritPowerUpgradeLevel(const char *pLogin, int Level)
+{
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
+	if(!pAcc)
+		return false;
+	pAcc->m_HammerCritPowerUpgradeLevel = std::max(0, Level);
+	SaveToDisk();
+	return true;
+}
+
+bool CBrainTeeAccountManager::SetHammerStrengthUntil(const char *pLogin, int64_t Until)
+{
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
+	if(!pAcc)
+		return false;
+	pAcc->m_HammerStrengthUntil = std::max<int64_t>(0, Until);
+	SaveToDisk();
+	return true;
+}
+
+bool CBrainTeeAccountManager::SetHammerCritChanceUntil(const char *pLogin, int64_t Until)
+{
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
+	if(!pAcc)
+		return false;
+	pAcc->m_HammerCritChanceUntil = std::max<int64_t>(0, Until);
+	SaveToDisk();
+	return true;
+}
+
+bool CBrainTeeAccountManager::SetHammerCritPowerUntil(const char *pLogin, int64_t Until)
+{
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
+	if(!pAcc)
+		return false;
+	pAcc->m_HammerCritPowerUntil = std::max<int64_t>(0, Until);
+	SaveToDisk();
+	return true;
+}
+
+bool CBrainTeeAccountManager::SetBaseShotgunPurchased(const char *pLogin, bool Purchased)
+{
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
+	if(!pAcc)
+		return false;
+	pAcc->m_BaseShotgunPurchased = Purchased;
+	SaveToDisk();
+	return true;
+}
+
+bool CBrainTeeAccountManager::SetBaseGrenadePurchased(const char *pLogin, bool Purchased)
+{
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
+	if(!pAcc)
+		return false;
+	pAcc->m_BaseGrenadePurchased = Purchased;
+	SaveToDisk();
+	return true;
+}
+
+bool CBrainTeeAccountManager::SetBaseLaserPurchased(const char *pLogin, bool Purchased)
+{
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
+	if(!pAcc)
+		return false;
+	pAcc->m_BaseLaserPurchased = Purchased;
+	SaveToDisk();
+	return true;
+}
+
+bool CBrainTeeAccountManager::SetBaseShotgunEnabled(const char *pLogin, bool Enabled)
+{
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
+	if(!pAcc)
+		return false;
+	pAcc->m_BaseShotgunEnabled = Enabled;
+	SaveToDisk();
+	return true;
+}
+
+bool CBrainTeeAccountManager::SetBaseGrenadeEnabled(const char *pLogin, bool Enabled)
+{
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
+	if(!pAcc)
+		return false;
+	pAcc->m_BaseGrenadeEnabled = Enabled;
+	SaveToDisk();
+	return true;
+}
+
+bool CBrainTeeAccountManager::SetBaseLaserEnabled(const char *pLogin, bool Enabled)
+{
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
+	if(!pAcc)
+		return false;
+	pAcc->m_BaseLaserEnabled = Enabled;
+	SaveToDisk();
+	return true;
+}
+
+bool CBrainTeeAccountManager::SetWeaponVacuumUntil(const char *pLogin, int64_t Until)
+{
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
+	if(!pAcc)
+		return false;
+	pAcc->m_WeaponVacuumUntil = std::max<int64_t>(0, Until);
+	SaveToDisk();
+	return true;
+}
+
+bool CBrainTeeAccountManager::SetWeaponSwapperUntil(const char *pLogin, int64_t Until)
+{
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
+	if(!pAcc)
+		return false;
+	pAcc->m_WeaponSwapperUntil = std::max<int64_t>(0, Until);
+	SaveToDisk();
+	return true;
+}
+
+bool CBrainTeeAccountManager::SetWeaponHeliUntil(const char *pLogin, int64_t Until)
+{
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
+	if(!pAcc)
+		return false;
+	pAcc->m_WeaponHeliUntil = std::max<int64_t>(0, Until);
+	SaveToDisk();
+	return true;
+}
+
+bool CBrainTeeAccountManager::SetWeaponGorgoneUntil(const char *pLogin, int64_t Until)
+{
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
+	if(!pAcc)
+		return false;
+	pAcc->m_WeaponGorgoneUntil = std::max<int64_t>(0, Until);
+	SaveToDisk();
+	return true;
+}
+
+bool CBrainTeeAccountManager::SetWeaponVacuumEnabled(const char *pLogin, bool Enabled)
+{
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
+	if(!pAcc)
+		return false;
+	pAcc->m_WeaponVacuumEnabled = Enabled;
+	SaveToDisk();
+	return true;
+}
+
+bool CBrainTeeAccountManager::SetWeaponSwapperEnabled(const char *pLogin, bool Enabled)
+{
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
+	if(!pAcc)
+		return false;
+	pAcc->m_WeaponSwapperEnabled = Enabled;
+	SaveToDisk();
+	return true;
+}
+
+bool CBrainTeeAccountManager::SetWeaponHeliEnabled(const char *pLogin, bool Enabled)
+{
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
+	if(!pAcc)
+		return false;
+	pAcc->m_WeaponHeliEnabled = Enabled;
+	SaveToDisk();
+	return true;
+}
+
+bool CBrainTeeAccountManager::SetWeaponGorgoneEnabled(const char *pLogin, bool Enabled)
+{
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
+	if(!pAcc)
+		return false;
+	pAcc->m_WeaponGorgoneEnabled = Enabled;
+	SaveToDisk();
+	return true;
+}
+
 bool CBrainTeeAccountManager::SetRespawnMode(const char *pLogin, int Mode)
 {
 	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
 	if(!pAcc)
 		return false;
 	pAcc->m_RespawnMode = Mode;
+	SaveToDisk();
+	return true;
+}
+
+bool CBrainTeeAccountManager::SetAutoLogin(const char *pLogin, bool Enabled)
+{
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
+	if(!pAcc)
+		return false;
+	pAcc->m_AutoLogin = Enabled;
+	if(!Enabled)
+	{
+		pAcc->m_aAuthIp[0] = '\0';
+		pAcc->m_aTimeoutCode[0] = '\0';
+	}
 	SaveToDisk();
 	return true;
 }

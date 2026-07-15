@@ -14,18 +14,71 @@
 
 #include <base/vmath.h>
 
+#include <algorithm>
+
 #include <cmath>
 #include <vector>
 
 #include <generated/protocol.h>
 
-CBrainTeeEntity::CBrainTeeEntity(CGameWorld *pGameWorld, vec2 Pos, const SBrainTeeDefinition &Definition, int DefinitionIndex, int VirtualClientId, bool IsRainbow) :
+template<size_t N>
+static void SnapSafeStrToInts(int *pInts, size_t NumInts, const char (&aSrc)[N])
+{
+	char aBuf[256];
+	dbg_assert(NumInts * sizeof(int) <= sizeof(aBuf), "SnapSafeStrToInts buffer too small");
+	str_copy(aBuf, aSrc, (int)(NumInts * sizeof(int)));
+	StrToInts(pInts, NumInts, aBuf);
+}
+
+static void SnapSafeStrToInts(int *pInts, size_t NumInts, const char *pSrc)
+{
+	char aBuf[256];
+	dbg_assert(NumInts * sizeof(int) <= sizeof(aBuf), "SnapSafeStrToInts buffer too small");
+	str_copy(aBuf, pSrc, (int)(NumInts * sizeof(int)));
+	StrToInts(pInts, NumInts, aBuf);
+}
+
+static void SnapBrainTeeParticle(CGameContext *pGameServer, int SnappingClient, int SnapId, const vec2 &Pos)
+{
+	if(!pGameServer)
+		return;
+
+	const int Version = pGameServer->GetClientVersion(SnappingClient);
+	if(Version >= VERSION_DDNET_ENTITY_NETOBJS)
+	{
+		CNetObj_DDNetProjectile Projectile = {};
+		Projectile.m_X = round_to_int(Pos.x * 100.0f);
+		Projectile.m_Y = round_to_int(Pos.y * 100.0f);
+		Projectile.m_VelX = 0;
+		Projectile.m_VelY = 0;
+		Projectile.m_Type = WEAPON_HAMMER;
+		Projectile.m_StartTick = pGameServer->Server()->Tick();
+		Projectile.m_Owner = -1;
+		Projectile.m_SwitchNumber = 0;
+		Projectile.m_TuneZone = 0;
+		Projectile.m_Flags = 0;
+		pGameServer->Server()->SnapNewItem(SnapId, Projectile);
+	}
+	else
+	{
+		CNetObj_Projectile Projectile = {};
+		Projectile.m_X = round_to_int(Pos.x);
+		Projectile.m_Y = round_to_int(Pos.y);
+		Projectile.m_VelX = 0;
+		Projectile.m_VelY = 0;
+		Projectile.m_StartTick = pGameServer->Server()->Tick();
+		Projectile.m_Type = WEAPON_HAMMER;
+		pGameServer->Server()->SnapNewItem(SnapId, Projectile);
+	}
+}
+
+CBrainTeeEntity::CBrainTeeEntity(CGameWorld *pGameWorld, vec2 Pos, const SBrainTeeDefinition &Definition, int DefinitionIndex, int VirtualClientId, EBrainTeeMutation Mutation) :
 	CEntity(pGameWorld, CGameWorld::ENTTYPE_BRAINTEE, false, Pos, CCharacterCore::PhysicalSize(), VirtualClientId)
 {
 	m_Definition = Definition;
 	m_DefinitionIndex = DefinitionIndex;
 	m_VirtualClientId = VirtualClientId;
-	m_IsRainbow = IsRainbow;
+	m_Mutation = Mutation;
 	m_Purchased = false;
 	m_State = EState::FREE;
 	m_BaseId = -1;
@@ -42,6 +95,11 @@ CBrainTeeEntity::CBrainTeeEntity(CGameWorld *pGameWorld, vec2 Pos, const SBrainT
 	m_UnpinReadyTick = -1;
 	m_ClaimFreezeStartTick = -1;
 	m_StoredBalance = 0;
+	if(m_Mutation == EBrainTeeMutation::RADIATION || m_Mutation == EBrainTeeMutation::FIRE)
+	{
+		for(auto &SnapId : m_aMutationSnapIds)
+			SnapId = Server()->SnapNewId();
+	}
 
 	m_Core.Reset();
 	m_Core.m_Pos = Pos;
@@ -55,6 +113,11 @@ CBrainTeeEntity::CBrainTeeEntity(CGameWorld *pGameWorld, vec2 Pos, const SBrainT
 
 CBrainTeeEntity::~CBrainTeeEntity()
 {
+	for(const auto &SnapId : m_aMutationSnapIds)
+	{
+		if(SnapId.has_value())
+			Server()->SnapFreeId(SnapId.value());
+	}
 	UnregisterWorldCore();
 	CGameContext *pGameServer = GameServer();
 	if(pGameServer && pGameServer->BrainTeeManager())
@@ -136,7 +199,7 @@ void CBrainTeeEntity::UpdateFromMap()
 
 int CBrainTeeEntity::RainbowColor(int HueOffset) const
 {
-	if(!m_IsRainbow)
+	if(m_Mutation != EBrainTeeMutation::RAINBOW)
 		return 0;
 
 	CGameContext *pGameServer = const_cast<CBrainTeeEntity *>(this)->GameServer();
@@ -144,6 +207,78 @@ int CBrainTeeEntity::RainbowColor(int HueOffset) const
 		return 0;
 
 	return BrainTeeRainbowColor(pGameServer->Server()->Tick(), HueOffset);
+}
+
+int CBrainTeeEntity::MutationColor(int HueOffset, bool Feet) const
+{
+	CGameContext *pGameServer = const_cast<CBrainTeeEntity *>(this)->GameServer();
+	const int Tick = pGameServer ? pGameServer->Server()->Tick() : 0;
+
+	switch(m_Mutation)
+	{
+	case EBrainTeeMutation::RAINBOW:
+		return BrainTeeRainbowColor(Tick, HueOffset);
+	case EBrainTeeMutation::RADIATION:
+		return BrainTeeRadiationColor(Tick, Feet ? HueOffset + 12 : HueOffset);
+	case EBrainTeeMutation::FIRE:
+		return BrainTeeFireColor(Tick, Feet ? HueOffset + 35 : HueOffset);
+	case EBrainTeeMutation::NONE:
+	default:
+		return Feet ? m_Definition.m_ColorFeet : m_Definition.m_ColorBody;
+	}
+}
+
+void CBrainTeeEntity::SnapMutationEffect(int SnappingClient) const
+{
+	if(m_Mutation != EBrainTeeMutation::RADIATION && m_Mutation != EBrainTeeMutation::FIRE)
+		return;
+
+	CGameContext *pGameServer = const_cast<CBrainTeeEntity *>(this)->GameServer();
+	if(!pGameServer)
+		return;
+
+	const int Tick = pGameServer->Server()->Tick();
+	for(int i = 0; i < BRAINTEE_MUTATION_PARTICLE_POINTS; i++)
+	{
+		const float Phase = (float)((Tick * 13 + i * 37 + m_VirtualClientId * 11) % 360) * pi / 180.0f;
+		vec2 Pos = m_Pos;
+		if(m_Mutation == EBrainTeeMutation::RADIATION)
+		{
+			const int BurstTick = Tick + i * 17 + m_VirtualClientId * 3;
+			const int BurstPhase = BurstTick % 90;
+			if(BurstPhase > 18)
+				continue;
+
+			const float T = BurstPhase / 18.0f;
+			const float RayAngle = (float)(((BurstTick / 90) * 71 + i * 113) % 360) * pi / 180.0f;
+			const vec2 Dir = vec2(std::cos(RayAngle), std::sin(RayAngle));
+			const vec2 Side = vec2(-Dir.y, Dir.x);
+			const float Jitter = std::sin((Tick * 19 + i * 47) * pi / 180.0f) * 5.0f;
+			Pos += Dir * (12.0f + T * 70.0f) + Side * Jitter * T;
+		}
+		else
+		{
+			const int LocalTick = (Tick * 3 + i * 23) % 120;
+			const float T = LocalTick / 120.0f;
+			const float Side = i % 2 == 0 ? -1.0f : 1.0f;
+			const float NoiseA = std::sin((Tick * 17 + i * 61) * pi / 180.0f);
+			const float NoiseB = std::sin((Tick * 29 + i * 43) * pi / 180.0f);
+			if(i < 4)
+			{
+				const float JetWidth = 3.0f + T * 9.0f;
+				Pos += vec2(NoiseA * JetWidth, -18.0f - T * 58.0f);
+			}
+			else
+			{
+				const float Burst = std::max(0.0f, (T - 0.35f) / 0.65f);
+				const float Spread = 8.0f + Burst * (26.0f + (i % 3) * 12.0f);
+				const float Arc = -42.0f - Burst * 30.0f + Burst * Burst * 24.0f;
+				Pos += vec2(Side * Spread + NoiseA * 14.0f * Burst, Arc + NoiseB * 10.0f * Burst);
+			}
+		}
+		if(m_aMutationSnapIds[i].has_value() && !NetworkClipped(SnappingClient, Pos))
+			SnapBrainTeeParticle(pGameServer, SnappingClient, m_aMutationSnapIds[i].value(), Pos);
+	}
 }
 
 void CBrainTeeEntity::ApplySpeedupTile(int Index)
@@ -358,6 +493,38 @@ bool CBrainTeeEntity::CanBeHitBy(int ClientId) const
 	return true;
 }
 
+bool CBrainTeeEntity::CanReceiveWeaponImpulse() const
+{
+	return m_State == EState::FREE || m_State == EState::ABANDONED || m_State == EState::CLAIMED;
+}
+
+void CBrainTeeEntity::AddVelocity(vec2 Force)
+{
+	if(!CanReceiveWeaponImpulse())
+		return;
+
+	const int MoveRestrictions = Collision()->GetMoveRestrictions(m_Pos);
+	m_Core.m_Vel = ClampVel(MoveRestrictions, m_Core.m_Vel + Force);
+}
+
+void CBrainTeeEntity::SetRawVelocity(vec2 Vel)
+{
+	if(!CanReceiveWeaponImpulse())
+		return;
+
+	const int MoveRestrictions = Collision()->GetMoveRestrictions(m_Pos);
+	m_Core.m_Vel = ClampVel(MoveRestrictions, Vel);
+}
+
+void CBrainTeeEntity::ApplyShotgunImpulse(vec2 FromPos, float Strength)
+{
+	if(!CanReceiveWeaponImpulse())
+		return;
+
+	if(FromPos != m_Pos)
+		AddVelocity(normalize(FromPos - m_Pos) * Strength);
+}
+
 void CBrainTeeEntity::RegisterHammerHit(int CurrentTick)
 {
 	const int WindowTicks = HAMMER_HIT_WINDOW_SECONDS * (GameServer() ? GameServer()->Server()->TickSpeed() : 50);
@@ -375,7 +542,7 @@ void CBrainTeeEntity::ResetHammerHits()
 
 void CBrainTeeEntity::RegisterUnpinHit(int CurrentTick)
 {
-	const int WindowTicks = HAMMER_HIT_WINDOW_SECONDS * (GameServer() ? GameServer()->Server()->TickSpeed() : 50);
+	const int WindowTicks = UNPIN_HIT_WINDOW_SECONDS * (GameServer() ? GameServer()->Server()->TickSpeed() : 50);
 	if(m_LastUnpinHammerTick >= 0 && CurrentTick - m_LastUnpinHammerTick > WindowTicks)
 		m_UnpinHammerHits = 0;
 	m_UnpinHammerHits++;
@@ -502,6 +669,15 @@ int CBrainTeeEntity::TakeStoredBalance()
 	return Amount;
 }
 
+int CBrainTeeEntity::TakeStoredBalanceAmount(int MaxAmount)
+{
+	if(MaxAmount <= 0 || m_StoredBalance <= 0)
+		return 0;
+	const int Amount = std::min(m_StoredBalance, MaxAmount);
+	m_StoredBalance -= Amount;
+	return Amount;
+}
+
 void CBrainTeeEntity::SetUnpinReady(int CurrentTick)
 {
 	m_UnpinReadyTick = CurrentTick + UNPIN_PLACE_SECONDS * (GameServer() ? GameServer()->Server()->TickSpeed() : 50);
@@ -569,20 +745,21 @@ void CBrainTeeEntity::Snap(int SnappingClient)
 	if(SnapId < 0 || SnapId >= MAX_CLIENTS)
 		return;
 
-	if(Server()->ClientIngame(SnapId))
+	if(!Server()->ClientSlotEmpty(SnapId))
 		return;
 
 	CNetObj_ClientInfo ClientInfo = {};
 	char aClan[MAX_CLAN_LENGTH];
 	BrainTeeFormatClan(aClan, sizeof(aClan), m_Definition.m_Rarity, EffectiveCost(), EffectiveIncome());
-	StrToInts(ClientInfo.m_aName, std::size(ClientInfo.m_aName), m_Definition.m_aName);
-	StrToInts(ClientInfo.m_aClan, std::size(ClientInfo.m_aClan), aClan);
-	StrToInts(ClientInfo.m_aSkin, std::size(ClientInfo.m_aSkin), m_IsRainbow ? "rainbow" : m_Definition.m_aSkin);
+	SnapSafeStrToInts(ClientInfo.m_aName, std::size(ClientInfo.m_aName), m_Definition.m_aName);
+	SnapSafeStrToInts(ClientInfo.m_aClan, std::size(ClientInfo.m_aClan), aClan);
+	SnapSafeStrToInts(ClientInfo.m_aSkin, std::size(ClientInfo.m_aSkin), m_Definition.m_aSkin);
 	ClientInfo.m_Country = 0;
-	ClientInfo.m_UseCustomColor = m_IsRainbow ? 1 : m_Definition.m_UseCustomColor;
-	ClientInfo.m_ColorBody = m_IsRainbow ? RainbowColor(0) : m_Definition.m_ColorBody;
-	ClientInfo.m_ColorFeet = m_IsRainbow ? RainbowColor(120) : m_Definition.m_ColorFeet;
+	ClientInfo.m_UseCustomColor = m_Mutation != EBrainTeeMutation::NONE ? 1 : m_Definition.m_UseCustomColor;
+	ClientInfo.m_ColorBody = MutationColor(0, false);
+	ClientInfo.m_ColorFeet = MutationColor(0, true);
 	Server()->SnapNewItem(SnapId, ClientInfo);
+	SnapMutationEffect(SnappingClient);
 
 	CNetObj_PlayerInfo PlayerInfo = {};
 	PlayerInfo.m_ClientId = SnapId;

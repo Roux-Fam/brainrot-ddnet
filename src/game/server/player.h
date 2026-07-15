@@ -133,6 +133,8 @@ private:
 	//
 	bool m_Spawning;
 	bool m_WeakHookSpawn;
+	bool m_UseBaseRespawnDelay = false;
+	int m_BaseRespawnDelayUntilTick = -1;
 	int m_ClientId;
 	int m_Team;
 
@@ -187,6 +189,7 @@ public:
 	vec2 m_ShowDistance;
 	bool m_SpecTeam;
 	bool m_NinjaJetpack;
+	bool m_HasHeliCompanion = false;
 
 	// camera info is used sparingly for converting aim target to absolute world coordinates
 	class CCameraInfo

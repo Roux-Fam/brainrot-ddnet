@@ -39,11 +39,16 @@ bool IsRichHookTile(int TileIndex)
 	return TileIndex == TILE_BRAINTEE_RICH_HOOK;
 }
 
+bool IsBlockerTile(int TileIndex)
+{
+	return TileIndex == TILE_BRAINTEE_BLOCKER;
+}
+
 bool IsBrainTeeTile(int TileIndex)
 {
 	return IsBaseTile(TileIndex) || IsSlotTile(TileIndex) || IsDoorTopTile(TileIndex) ||
 	       IsDoorBottomTile(TileIndex) || IsButtonTile(TileIndex) || IsSellTile(TileIndex) ||
-	       IsRichHookTile(TileIndex) ||
+	       IsRichHookTile(TileIndex) || IsBlockerTile(TileIndex) ||
 	       TileIndex == TILE_BRAINTEE_SPAWNER || TileIndex == TILE_BRAINTEE_HARD_SPAWNER ||
 	       TileIndex == TILE_BRAINTEE_ADMIN_SPAWNER;
 }
@@ -51,7 +56,8 @@ bool IsBrainTeeTile(int TileIndex)
 bool IsBaseRelatedTile(int TileIndex)
 {
 	return IsBaseTile(TileIndex) || IsSlotTile(TileIndex) || IsDoorTopTile(TileIndex) ||
-	       IsDoorBottomTile(TileIndex) || IsButtonTile(TileIndex) || IsSellTile(TileIndex);
+	       IsDoorBottomTile(TileIndex) || IsButtonTile(TileIndex) || IsSellTile(TileIndex) ||
+	       IsBlockerTile(TileIndex);
 }
 
 bool IsSpawnEntity(int EntityIndex)
@@ -103,6 +109,8 @@ ETileRole TileRoleFromIndex(int TileIndex)
 		return TILE_ROLE_SELL;
 	if(IsRichHookTile(TileIndex))
 		return TILE_ROLE_RICH_HOOK;
+	if(IsBlockerTile(TileIndex))
+		return TILE_ROLE_BLOCKER;
 	if(TileIndex == TILE_BRAINTEE_SPAWNER)
 		return TILE_ROLE_SPAWNER;
 	if(TileIndex == TILE_BRAINTEE_HARD_SPAWNER)

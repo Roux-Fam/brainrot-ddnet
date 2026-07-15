@@ -5,6 +5,7 @@
 #include "laser.h"
 #include "pickup.h"
 #include "projectile.h"
+#include "spider_companion.h"
 
 #include <antibot/antibot_data.h>
 
@@ -18,6 +19,7 @@
 #include <generated/server_data.h>
 
 #include <game/mapitems.h>
+#include <game/server/braintee/braintee_debug.h>
 #include <game/server/braintee/braintee_manager.h>
 #include <game/server/braintee/braintee_entity.h>
 #include <game/server/braintee/braintee_tiles.h>
@@ -26,9 +28,143 @@
 #include <game/server/player.h>
 #include <game/server/score.h>
 #include <game/server/teams.h>
+#include <game/server/vacuum_weapon.h>
 #include <game/team_state.h>
 
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <optional>
+
 MACRO_ALLOC_POOL_ID_IMPL(CCharacter, MAX_CLIENTS)
+
+namespace GorgoneWeapon
+{
+static constexpr int FREEZE_SECONDS = 7;
+static constexpr int EXPAND_SECONDS = 3;
+static constexpr int COOLDOWN_SECONDS = 30;
+static constexpr float MAX_RADIUS = 260.0f;
+static constexpr float START_RADIUS = 24.0f;
+static constexpr float RING_THICKNESS = 28.0f;
+static constexpr int VISUAL_SEGMENTS = 16;
+}
+
+namespace SwapHammerWeapon
+{
+static constexpr float RANGE = 32.0f * 16.0f;
+static constexpr float MARKER_RADIUS = 42.0f;
+static constexpr int COOLDOWN_SECONDS = 20;
+}
+
+class CGorgoneWave : public CEntity
+{
+	std::array<std::optional<int>, GorgoneWeapon::VISUAL_SEGMENTS> m_aSnapIds{};
+	int m_Owner = -1;
+	int m_StartTick = 0;
+	vec2 m_Center;
+
+	float CurrentRadius() const
+	{
+		auto *pSelf = const_cast<CGorgoneWave *>(this);
+		const int TickSpeed = pSelf->Server()->TickSpeed();
+		const int Elapsed = std::max(0, pSelf->Server()->Tick() - m_StartTick);
+		const float DurationTicks = (float)(GorgoneWeapon::EXPAND_SECONDS * TickSpeed);
+		const float t = DurationTicks > 0.0f ? std::clamp(Elapsed / DurationTicks, 0.0f, 1.0f) : 1.0f;
+		return mix(GorgoneWeapon::START_RADIUS, GorgoneWeapon::MAX_RADIUS, t);
+	}
+
+	bool CanFreezeTarget(CCharacter *pOwnerChr, CCharacter *pTarget) const
+	{
+		if(!pTarget || !pTarget->IsAlive() || pTarget == pOwnerChr)
+			return false;
+
+		if(pTarget->m_FreezeTime > 0 || pTarget->Core()->m_DeepFrozen || pTarget->Core()->m_LiveFrozen || pTarget->Core()->m_IsInFreeze)
+			return false;
+		return true;
+	}
+
+public:
+	CGorgoneWave(CGameWorld *pWorld, vec2 Center, int Owner) :
+		CEntity(pWorld, CGameWorld::ENTTYPE_LASER, false, Center),
+		m_Owner(Owner),
+		m_StartTick(Server()->Tick()),
+		m_Center(Center)
+	{
+		for(auto &SnapId : m_aSnapIds)
+			SnapId = Server()->SnapNewId();
+		GameWorld()->InsertEntity(this);
+	}
+
+	~CGorgoneWave() override
+	{
+		for(const auto &SnapId : m_aSnapIds)
+		{
+			if(SnapId.has_value())
+				Server()->SnapFreeId(SnapId.value());
+		}
+	}
+
+	void Tick() override
+	{
+		const int MaxTicks = GorgoneWeapon::EXPAND_SECONDS * Server()->TickSpeed();
+		if(Server()->Tick() - m_StartTick > MaxTicks)
+		{
+			GameWorld()->RemoveEntity(this);
+			return;
+		}
+
+		CCharacter *pOwnerChr = GameServer()->GetPlayerChar(m_Owner);
+		CEntity *apEnts[MAX_CLIENTS];
+		const float Radius = CurrentRadius();
+		const float HalfThickness = GorgoneWeapon::RING_THICKNESS * 0.5f;
+		const int Num = GameWorld()->FindEntities(m_Center, Radius + HalfThickness + CCharacterCore::PhysicalSize(), apEnts, MAX_CLIENTS, CGameWorld::ENTTYPE_CHARACTER);
+		for(int i = 0; i < Num; i++)
+		{
+			CCharacter *pTarget = static_cast<CCharacter *>(apEnts[i]);
+			if(!CanFreezeTarget(pOwnerChr, pTarget))
+				continue;
+
+			const float Dist = distance(m_Center, pTarget->m_Pos);
+			if(Dist > Radius + HalfThickness + pTarget->GetProximityRadius())
+				continue;
+			if(Radius > GorgoneWeapon::START_RADIUS + HalfThickness &&
+				Dist < Radius - HalfThickness - pTarget->GetProximityRadius())
+				continue;
+
+			if(pTarget->Freeze(GorgoneWeapon::FREEZE_SECONDS))
+			{
+				GameServer()->CreateExplosionVisual(pTarget->m_Pos, pTarget->TeamMask());
+				GameServer()->CreateSound(pTarget->m_Pos, SOUND_GRENADE_EXPLODE, pTarget->TeamMask());
+			}
+		}
+	}
+
+	void Snap(int SnappingClient) override
+	{
+		if(NetworkClipped(SnappingClient, m_Center))
+			return;
+
+		const int SnappingClientVersion = GameServer()->GetClientVersion(SnappingClient);
+		const CSnapContext Context(SnappingClientVersion, Server()->IsSixup(SnappingClient), SnappingClient);
+		const float Radius = CurrentRadius();
+		const float AngleStep = pi * 2.0f / (float)GorgoneWeapon::VISUAL_SEGMENTS;
+
+		for(int i = 0; i < GorgoneWeapon::VISUAL_SEGMENTS; i++)
+		{
+			if(!m_aSnapIds[i].has_value())
+				continue;
+
+			const float AngleA = AngleStep * i;
+			const float AngleB = AngleStep * ((i + 1) % GorgoneWeapon::VISUAL_SEGMENTS);
+			const vec2 From = m_Center + vec2(std::cos(AngleA), std::sin(AngleA)) * Radius;
+			const vec2 To = m_Center + vec2(std::cos(AngleB), std::sin(AngleB)) * Radius;
+			if(NetworkClippedLine(SnappingClient, From, To))
+				continue;
+
+			GameServer()->SnapLaserObject(Context, m_aSnapIds[i].value(), To, From, Server()->Tick(), m_Owner, LASERTYPE_FREEZE, 0, -1);
+		}
+	}
+};
 
 // Character, "physical" player's part
 CCharacter::CCharacter(CGameWorld *pWorld, CNetObj_PlayerInput LastInput) :
@@ -52,6 +188,10 @@ CCharacter::CCharacter(CGameWorld *pWorld, CNetObj_PlayerInput LastInput) :
 	{
 		CurrentTimeCp = 0.0f;
 	}
+	for(auto &SnapId : m_aVacuumParticleSnapIds)
+		SnapId = Server()->SnapNewId();
+	for(auto &SnapId : m_aSwapHammerMarkerSnapIds)
+		SnapId = Server()->SnapNewId();
 }
 
 void CCharacter::Reset()
@@ -66,6 +206,38 @@ bool CCharacter::Spawn(CPlayer *pPlayer, vec2 Pos)
 	m_LastAction = -1;
 	m_LastWeapon = WEAPON_HAMMER;
 	m_QueuedWeapon = -1;
+	m_QueuedHammerMode = false;
+	m_QueuedVacuumMode = false;
+	m_QueuedNinjaMode = false;
+	mem_zero(m_aBaseAutoWeapons, sizeof(m_aBaseAutoWeapons));
+	m_VacuumVictimId = -1;
+	m_VacuumWeaponOwned = false;
+	m_GrenadeWeaponOwned = false;
+	m_LaserWeaponOwned = false;
+	m_GorgoneWeaponOwned = false;
+	m_SwapHammerWeaponOwned = false;
+	m_SwapHammerWeaponMode = false;
+	m_VacuumWeaponMode = false;
+	m_GorgoneWeaponMode = false;
+	m_VacuumLaunched = false;
+	m_VacuumLauncherId = -1;
+	m_VacuumLaunchStartTick = -1;
+	m_VacuumLaunchGraceUntilTick = -1;
+	m_VacuumHolderId = -1;
+	m_VacuumPulledById = -1;
+	m_VacuumCollisionDisabledByHold = false;
+	m_VacuumChangedCollision = false;
+	m_VacuumCaptureStartTick = -1;
+	m_VacuumCooldownUntilTick = -1;
+	m_VacuumLastParticleTick = 0;
+	m_VacuumParticleCount = 0;
+	m_VacuumAimDirection = vec2(1.0f, 0.0f);
+	m_GorgoneCooldownUntilTick = -1;
+	m_GorgoneCooldownNoticeTick = -1;
+	m_SwapHammerCooldownUntilTick = -1;
+	m_SwapHammerCooldownNoticeTick = -1;
+	m_SlowEffectUntilTick = -1;
+	m_CustomWeaponBroadcastState = 0;
 	m_LastRefillJumps = false;
 	m_LastPenalty = false;
 	m_LastBonus = false;
@@ -98,10 +270,16 @@ bool CCharacter::Spawn(CPlayer *pPlayer, vec2 Pos)
 
 	GameServer()->m_World.InsertEntity(this);
 	m_Alive = true;
+	if(m_pPlayer->m_HasHeliCompanion)
+		EnsureHeliCompanion();
 
+	BrainTeeDbg("Spawn: client %d before OnCharacterSpawn", m_pPlayer->GetCid());
 	GameServer()->m_pController->OnCharacterSpawn(this);
 
+	BrainTeeDbg("Spawn: client %d before DDRaceInit", m_pPlayer->GetCid());
 	DDRaceInit();
+
+	BrainTeeDbg("Spawn: client %d before SendZoneMsgs", m_pPlayer->GetCid());
 
 	m_TuneZone = TuneZone;
 	m_TuneZoneOld = -1; // no zone leave msg on spawn
@@ -139,20 +317,183 @@ bool CCharacter::Spawn(CPlayer *pPlayer, vec2 Pos)
 
 void CCharacter::Destroy()
 {
+	for(auto &SnapId : m_aVacuumParticleSnapIds)
+	{
+		if(SnapId.has_value())
+		{
+			Server()->SnapFreeId(SnapId.value());
+			SnapId.reset();
+		}
+	}
+	for(auto &SnapId : m_aSwapHammerMarkerSnapIds)
+	{
+		if(SnapId.has_value())
+		{
+			Server()->SnapFreeId(SnapId.value());
+			SnapId.reset();
+		}
+	}
+	if(m_pSpiderCompanion)
+	{
+		m_pSpiderCompanion->Reset();
+		m_pSpiderCompanion = nullptr;
+	}
+	ReleaseVacuumVictim(false);
+	ReleaseVacuumPullEffects();
+	m_VacuumLaunched = false;
+	m_VacuumLauncherId = -1;
+	m_VacuumLaunchStartTick = -1;
+	m_VacuumLaunchGraceUntilTick = -1;
+	m_VacuumHolderId = -1;
+	m_VacuumPulledById = -1;
+	m_VacuumCollisionDisabledByHold = false;
+	m_VacuumChangedCollision = false;
 	GameServer()->m_World.m_Core.m_apCharacters[m_pPlayer->GetCid()] = nullptr;
 	m_Alive = false;
 	SetSolo(false);
 }
 
-void CCharacter::SetWeapon(int W)
+void CCharacter::EnsureHeliCompanion()
 {
-	if(W == m_Core.m_ActiveWeapon)
+	if(!m_pSpiderCompanion)
+		m_pSpiderCompanion = new CSpiderCompanion(&GameServer()->m_World, m_pPlayer->GetCid(), m_Pos + vec2(0.0f, -24.0f));
+}
+
+void CCharacter::RemoveHeliCompanion()
+{
+	if(m_pSpiderCompanion)
+	{
+		m_pSpiderCompanion->Reset();
+		m_pSpiderCompanion = nullptr;
+	}
+}
+
+void CCharacter::SyncLaserWeaponGot()
+{
+	m_Core.m_aWeapons[WEAPON_LASER].m_Got = m_LaserWeaponOwned;
+}
+
+void CCharacter::SyncGrenadeWeaponGot()
+{
+	m_Core.m_aWeapons[WEAPON_GRENADE].m_Got = m_VacuumWeaponOwned || m_GrenadeWeaponOwned;
+}
+
+void CCharacter::SyncNinjaWeaponGot()
+{
+	const bool RealNinjaActive = m_Core.m_Ninja.m_ActivationTick != 0;
+	const bool HasNinja = m_GorgoneWeaponOwned || RealNinjaActive;
+	m_Core.m_aWeapons[WEAPON_NINJA].m_Got = HasNinja;
+	m_Core.m_aWeapons[WEAPON_NINJA].m_Ammo = HasNinja ? -1 : 0;
+}
+
+bool CCharacter::IsGorgoneOnCooldown() const
+{
+	return m_GorgoneCooldownUntilTick >= 0 && const_cast<CCharacter *>(this)->Server()->Tick() < m_GorgoneCooldownUntilTick;
+}
+
+void CCharacter::StartGorgoneCooldown()
+{
+	m_GorgoneCooldownUntilTick = Server()->Tick() + GorgoneWeapon::COOLDOWN_SECONDS * Server()->TickSpeed();
+}
+
+bool CCharacter::IsSwapHammerOnCooldown() const
+{
+	return m_SwapHammerCooldownUntilTick >= 0 && const_cast<CCharacter *>(this)->Server()->Tick() < m_SwapHammerCooldownUntilTick;
+}
+
+void CCharacter::StartSwapHammerCooldown()
+{
+	m_SwapHammerCooldownUntilTick = Server()->Tick() + SwapHammerWeapon::COOLDOWN_SECONDS * Server()->TickSpeed();
+}
+
+void CCharacter::SetWeapon(int W, int LaserMode, int NinjaMode, int HammerMode)
+{
+	bool ModeChanged = false;
+
+	if(HammerMode >= 0 && W == WEAPON_HAMMER)
+	{
+		const bool NewSwapHammerMode = HammerMode != 0;
+		ModeChanged = m_SwapHammerWeaponMode != NewSwapHammerMode;
+		m_SwapHammerWeaponMode = NewSwapHammerMode;
+	}
+	if(LaserMode >= 0 && W == WEAPON_GRENADE)
+	{
+		const bool NewVacuumMode = LaserMode != 0;
+		ModeChanged = m_VacuumWeaponMode != NewVacuumMode;
+		m_VacuumWeaponMode = NewVacuumMode;
+	}
+	if(NinjaMode >= 0 && W == WEAPON_NINJA)
+	{
+		const bool NewGorgoneMode = NinjaMode != 0;
+		ModeChanged = ModeChanged || m_GorgoneWeaponMode != NewGorgoneMode;
+		m_GorgoneWeaponMode = NewGorgoneMode;
+	}
+
+	if(W == m_Core.m_ActiveWeapon && !ModeChanged)
 		return;
+
+	if(W == WEAPON_HAMMER && HammerMode < 0)
+	{
+		m_SwapHammerWeaponMode = m_SwapHammerWeaponOwned;
+	}
+	else if(W == WEAPON_GRENADE && LaserMode < 0)
+	{
+		if(m_VacuumWeaponOwned && !m_GrenadeWeaponOwned)
+			m_VacuumWeaponMode = true;
+		else if(!m_VacuumWeaponOwned && m_GrenadeWeaponOwned)
+			m_VacuumWeaponMode = false;
+	}
+	else if(W == WEAPON_NINJA && NinjaMode < 0)
+	{
+		if(m_GorgoneWeaponOwned && m_Core.m_Ninja.m_ActivationTick == 0)
+			m_GorgoneWeaponMode = true;
+		else if(!m_GorgoneWeaponOwned)
+			m_GorgoneWeaponMode = false;
+	}
 
 	m_LastWeapon = m_Core.m_ActiveWeapon;
 	m_QueuedWeapon = -1;
+
+	if(W != WEAPON_GRENADE || !m_VacuumWeaponMode)
+	{
+		ReleaseVacuumVictim(false);
+		ReleaseVacuumPullEffects();
+		m_VacuumCaptureStartTick = -1;
+		m_VacuumParticleCount = 0;
+		ClearVacuumParticles();
+	}
+	else
+	{
+		m_VacuumVictimId = -1;
+		m_VacuumCaptureStartTick = -1;
+		m_VacuumParticleCount = 0;
+	}
+
 	m_Core.m_ActiveWeapon = W;
 	GameServer()->CreateSound(m_Pos, SOUND_WEAPON_SWITCH, TeamMask());
+
+	if(W == WEAPON_GRENADE && m_VacuumWeaponMode)
+		GameServer()->SendBroadcast("пылесос                                                                                                                                                                        ", m_pPlayer->GetCid());
+	else if(W == WEAPON_NINJA && m_GorgoneWeaponMode)
+		GameServer()->SendBroadcast("Горгона медуза                                                                                                                                                                 ", m_pPlayer->GetCid());
+
+	else if(W == WEAPON_HAMMER && m_SwapHammerWeaponMode)
+		GameServer()->SendBroadcast("swap hammer                                                                                                                                                                    ", m_pPlayer->GetCid());
+
+	int NewCustomBroadcastState = 0;
+	if(W == WEAPON_GRENADE && m_VacuumWeaponMode)
+		NewCustomBroadcastState = 1;
+	else if(W == WEAPON_NINJA && m_GorgoneWeaponMode)
+		NewCustomBroadcastState = 2;
+	else if(W == WEAPON_HAMMER && m_SwapHammerWeaponMode)
+		NewCustomBroadcastState = 3;
+	if(NewCustomBroadcastState != 0)
+		m_CustomWeaponBroadcastState = NewCustomBroadcastState;
+	else if(m_CustomWeaponBroadcastState != 0)
+	{
+		GameServer()->SendBroadcast(" ", m_pPlayer->GetCid());
+		m_CustomWeaponBroadcastState = 0;
+	}
 
 	if(m_Core.m_ActiveWeapon < 0 || m_Core.m_ActiveWeapon >= NUM_WEAPONS)
 		m_Core.m_ActiveWeapon = 0;
@@ -251,7 +592,7 @@ void CCharacter::HandleJetpack()
 	vec2 Direction = normalize(vec2(m_LatestInput.m_TargetX, m_LatestInput.m_TargetY));
 
 	bool FullAuto = false;
-	if(m_Core.m_ActiveWeapon == WEAPON_GRENADE || m_Core.m_ActiveWeapon == WEAPON_SHOTGUN || m_Core.m_ActiveWeapon == WEAPON_LASER)
+	if((m_Core.m_ActiveWeapon == WEAPON_GRENADE && !IsVacuumActive()) || m_Core.m_ActiveWeapon == WEAPON_SHOTGUN || m_Core.m_ActiveWeapon == WEAPON_LASER)
 		FullAuto = true;
 	if(m_Core.m_Jetpack && m_Core.m_ActiveWeapon == WEAPON_GUN)
 		FullAuto = true;
@@ -291,6 +632,18 @@ void CCharacter::HandleNinja()
 	if(m_Core.m_ActiveWeapon != WEAPON_NINJA)
 		return;
 
+	const bool RealNinjaActive = m_Core.m_aWeapons[WEAPON_NINJA].m_Got && m_Core.m_Ninja.m_ActivationTick != 0;
+	if(!RealNinjaActive)
+	{
+		if(m_GorgoneWeaponOwned && m_GorgoneWeaponMode)
+		{
+			const int CooldownTicks = std::max(0, m_GorgoneCooldownUntilTick - Server()->Tick());
+			GameServer()->m_pController->SetArmorProgress(this, CooldownTicks);
+			SetWeapon(WEAPON_NINJA, -1, 1);
+		}
+		return;
+	}
+
 	if((Server()->Tick() - m_Core.m_Ninja.m_ActivationTick) > (g_pData->m_Weapons.m_Ninja.m_Duration * Server()->TickSpeed() / 1000))
 	{
 		// time's up, return
@@ -308,7 +661,7 @@ void CCharacter::HandleNinja()
 	GameServer()->m_pController->SetArmorProgress(this, NinjaTime);
 
 	// force ninja Weapon
-	SetWeapon(WEAPON_NINJA);
+	SetWeapon(WEAPON_NINJA, -1, 0);
 
 	m_Core.m_Ninja.m_CurrentMoveTime--;
 
@@ -391,58 +744,252 @@ void CCharacter::DoWeaponSwitch()
 	// make sure we can switch
 	if(m_ReloadTimer != 0 || m_QueuedWeapon == -1)
 		return;
-	if(m_Core.m_aWeapons[WEAPON_NINJA].m_Got || !m_Core.m_aWeapons[m_QueuedWeapon].m_Got)
+	const bool RealNinjaActive = m_Core.m_aWeapons[WEAPON_NINJA].m_Got && m_Core.m_Ninja.m_ActivationTick != 0;
+	if(RealNinjaActive)
 		return;
 
-	// switch Weapon
-	SetWeapon(m_QueuedWeapon);
+	if(m_QueuedWeapon == WEAPON_GRENADE)
+	{
+		if(m_QueuedVacuumMode && !m_VacuumWeaponOwned)
+			return;
+		if(!m_QueuedVacuumMode && !m_GrenadeWeaponOwned)
+			return;
+	}
+	else if(m_QueuedWeapon == WEAPON_HAMMER)
+	{
+		if(m_QueuedHammerMode && !m_SwapHammerWeaponOwned)
+			return;
+	}
+	else if(m_QueuedWeapon == WEAPON_NINJA)
+	{
+		if(m_QueuedNinjaMode && !m_GorgoneWeaponOwned)
+			return;
+	}
+	else if(!m_Core.m_aWeapons[m_QueuedWeapon].m_Got)
+		return;
+
+	const int HammerMode = m_QueuedWeapon == WEAPON_HAMMER ? (m_QueuedHammerMode ? 1 : 0) : -1;
+	const int LaserMode = m_QueuedWeapon == WEAPON_GRENADE ? (m_QueuedVacuumMode ? 1 : 0) : -1;
+	const int NinjaMode = m_QueuedWeapon == WEAPON_NINJA ? (m_QueuedNinjaMode ? 1 : 0) : -1;
+	SetWeapon(m_QueuedWeapon, LaserMode, NinjaMode, HammerMode);
 }
 
 void CCharacter::HandleWeaponSwitch()
 {
-	int WantedWeapon = m_Core.m_ActiveWeapon;
-	if(m_QueuedWeapon != -1)
-		WantedWeapon = m_QueuedWeapon;
+	static constexpr int MAX_OWNED_WEAPON_SLOTS = NUM_WEAPONS + 3;
+	int aOwnedWeapons[MAX_OWNED_WEAPON_SLOTS];
+	bool aOwnedHammerMode[MAX_OWNED_WEAPON_SLOTS];
+	bool aOwnedVacuumMode[MAX_OWNED_WEAPON_SLOTS];
+	bool aOwnedNinjaMode[MAX_OWNED_WEAPON_SLOTS];
+	int NumOwned = 0;
 
-	bool Anything = false;
-	for(int i = 0; i < NUM_WEAPONS - 1; ++i)
-		if(m_Core.m_aWeapons[i].m_Got)
-			Anything = true;
-	if(!Anything)
+	for(int i = 0; i < NUM_WEAPONS; i++)
+	{
+		if(i == WEAPON_HAMMER)
+		{
+			if(m_Core.m_aWeapons[i].m_Got)
+			{
+				if(NumOwned >= MAX_OWNED_WEAPON_SLOTS)
+					break;
+				aOwnedWeapons[NumOwned] = i;
+				aOwnedHammerMode[NumOwned] = false;
+				aOwnedVacuumMode[NumOwned] = false;
+				aOwnedNinjaMode[NumOwned++] = false;
+			}
+			if(m_SwapHammerWeaponOwned)
+			{
+				if(NumOwned >= MAX_OWNED_WEAPON_SLOTS)
+					break;
+				aOwnedWeapons[NumOwned] = WEAPON_HAMMER;
+				aOwnedHammerMode[NumOwned] = true;
+				aOwnedVacuumMode[NumOwned] = false;
+				aOwnedNinjaMode[NumOwned++] = false;
+			}
+		}
+		else if(i == WEAPON_GRENADE)
+		{
+			if(m_GrenadeWeaponOwned)
+			{
+				if(NumOwned >= MAX_OWNED_WEAPON_SLOTS)
+					break;
+				aOwnedWeapons[NumOwned] = WEAPON_GRENADE;
+				aOwnedHammerMode[NumOwned] = false;
+				aOwnedVacuumMode[NumOwned++] = false;
+				aOwnedNinjaMode[NumOwned - 1] = false;
+			}
+			if(m_VacuumWeaponOwned)
+			{
+				if(NumOwned >= MAX_OWNED_WEAPON_SLOTS)
+					break;
+				aOwnedWeapons[NumOwned] = WEAPON_GRENADE;
+				aOwnedHammerMode[NumOwned] = false;
+				aOwnedVacuumMode[NumOwned++] = true;
+				aOwnedNinjaMode[NumOwned - 1] = false;
+			}
+		}
+		else if(i == WEAPON_NINJA)
+		{
+			if(m_GorgoneWeaponOwned)
+			{
+				if(NumOwned >= MAX_OWNED_WEAPON_SLOTS)
+					break;
+				aOwnedWeapons[NumOwned] = WEAPON_NINJA;
+				aOwnedHammerMode[NumOwned] = false;
+				aOwnedVacuumMode[NumOwned] = false;
+				aOwnedNinjaMode[NumOwned++] = true;
+			}
+		}
+		else if(m_Core.m_aWeapons[i].m_Got)
+		{
+			if(NumOwned >= MAX_OWNED_WEAPON_SLOTS)
+				break;
+			aOwnedWeapons[NumOwned] = i;
+			aOwnedHammerMode[NumOwned] = false;
+			aOwnedVacuumMode[NumOwned] = false;
+			aOwnedNinjaMode[NumOwned++] = false;
+		}
+	}
+
+	if(NumOwned == 0)
 		return;
-	// select Weapon
-	int Next = CountInput(m_LatestPrevInput.m_NextWeapon, m_LatestInput.m_NextWeapon).m_Presses;
-	int Prev = CountInput(m_LatestPrevInput.m_PrevWeapon, m_LatestInput.m_PrevWeapon).m_Presses;
 
-	if(Next < 128) // make sure we only try sane stuff
+	int WantedWeapon = m_QueuedWeapon != -1 ? m_QueuedWeapon : m_Core.m_ActiveWeapon;
+	bool WantedHammerMode = m_QueuedWeapon != -1 ? m_QueuedHammerMode : m_SwapHammerWeaponMode;
+	bool WantedVacuumMode = m_QueuedWeapon != -1 ? m_QueuedVacuumMode : m_VacuumWeaponMode;
+	bool WantedNinjaMode = m_QueuedWeapon != -1 ? m_QueuedNinjaMode : m_GorgoneWeaponMode;
+
+	int CurrentIdx = 0;
+	for(int i = 0; i < NumOwned; i++)
 	{
-		while(Next) // Next Weapon selection
+		if(aOwnedWeapons[i] == WantedWeapon &&
+			(aOwnedWeapons[i] != WEAPON_HAMMER || aOwnedHammerMode[i] == WantedHammerMode) &&
+			(aOwnedWeapons[i] != WEAPON_GRENADE || aOwnedVacuumMode[i] == WantedVacuumMode) &&
+			(aOwnedWeapons[i] != WEAPON_NINJA || aOwnedNinjaMode[i] == WantedNinjaMode))
 		{
-			WantedWeapon = (WantedWeapon + 1) % NUM_WEAPONS;
-			if(m_Core.m_aWeapons[WantedWeapon].m_Got)
-				Next--;
+			CurrentIdx = i;
+			break;
 		}
 	}
 
-	if(Prev < 128) // make sure we only try sane stuff
+	const int NextPresses = CountInput(m_LatestPrevInput.m_NextWeapon, m_LatestInput.m_NextWeapon).m_Presses;
+	const int PrevPresses = CountInput(m_LatestPrevInput.m_PrevWeapon, m_LatestInput.m_PrevWeapon).m_Presses;
+
+	if(NextPresses < 128)
 	{
-		while(Prev) // Prev Weapon selection
-		{
-			WantedWeapon = (WantedWeapon - 1) < 0 ? NUM_WEAPONS - 1 : WantedWeapon - 1;
-			if(m_Core.m_aWeapons[WantedWeapon].m_Got)
-				Prev--;
-		}
+		for(int i = 0; i < NextPresses; i++)
+			CurrentIdx = (CurrentIdx + 1) % NumOwned;
 	}
 
-	// Direct Weapon selection
+	if(PrevPresses < 128)
+	{
+		for(int i = 0; i < PrevPresses; i++)
+			CurrentIdx = (CurrentIdx - 1 + NumOwned) % NumOwned;
+	}
+
 	if(m_LatestInput.m_WantedWeapon)
+	{
 		WantedWeapon = m_Input.m_WantedWeapon - 1;
+		if(WantedWeapon == WEAPON_HAMMER)
+			WantedHammerMode = false;
+		if(WantedWeapon == WEAPON_GRENADE)
+		{
+			if(m_GrenadeWeaponOwned)
+				WantedVacuumMode = false;
+			else if(m_VacuumWeaponOwned)
+				WantedVacuumMode = true;
+		}
+		if(WantedWeapon == WEAPON_NINJA && m_GorgoneWeaponOwned)
+			WantedNinjaMode = true;
+	}
+	else if((NextPresses > 0 && NextPresses < 128) || (PrevPresses > 0 && PrevPresses < 128))
+	{
+		WantedWeapon = aOwnedWeapons[CurrentIdx];
+		WantedHammerMode = aOwnedHammerMode[CurrentIdx];
+		WantedVacuumMode = aOwnedVacuumMode[CurrentIdx];
+		WantedNinjaMode = aOwnedNinjaMode[CurrentIdx];
+	}
 
-	// check for insane values
-	if(WantedWeapon >= 0 && WantedWeapon < NUM_WEAPONS && WantedWeapon != m_Core.m_ActiveWeapon && m_Core.m_aWeapons[WantedWeapon].m_Got)
+	const bool SameHammerMode = WantedWeapon != WEAPON_HAMMER || WantedHammerMode == m_SwapHammerWeaponMode;
+	const bool SameLaserMode = WantedWeapon != WEAPON_GRENADE || WantedVacuumMode == m_VacuumWeaponMode;
+	const bool SameNinjaMode = WantedWeapon != WEAPON_NINJA || WantedNinjaMode == m_GorgoneWeaponMode;
+	const bool CanSelect = WantedWeapon >= 0 && WantedWeapon < NUM_WEAPONS &&
+		(WantedWeapon == WEAPON_HAMMER ? (!WantedHammerMode || m_SwapHammerWeaponOwned) :
+			WantedWeapon == WEAPON_GRENADE ? (WantedVacuumMode ? m_VacuumWeaponOwned : m_GrenadeWeaponOwned) :
+			WantedWeapon == WEAPON_NINJA ? WantedNinjaMode && m_GorgoneWeaponOwned :
+			m_Core.m_aWeapons[WantedWeapon].m_Got);
+	if(CanSelect && (WantedWeapon != m_Core.m_ActiveWeapon || !SameHammerMode || !SameLaserMode || !SameNinjaMode))
+	{
 		m_QueuedWeapon = WantedWeapon;
+		m_QueuedHammerMode = WantedHammerMode;
+		m_QueuedVacuumMode = WantedVacuumMode;
+		m_QueuedNinjaMode = WantedNinjaMode;
+	}
 
 	DoWeaponSwitch();
+}
+
+CCharacter *CCharacter::FindSwapHammerTarget(vec2 Direction, bool RequireCastRange)
+{
+	(void)RequireCastRange;
+	if(!IsSwapHammerActive())
+		return nullptr;
+
+	CEntity *apEnts[MAX_CLIENTS];
+	const int Num = GameServer()->m_World.FindEntities(m_Pos, SwapHammerWeapon::RANGE, apEnts, MAX_CLIENTS, CGameWorld::ENTTYPE_CHARACTER);
+
+	CCharacter *pBestTarget = nullptr;
+	float BestAimScore = -2.0f;
+	float BestDistance = 0.0f;
+
+	for(int i = 0; i < Num; ++i)
+	{
+		auto *pTarget = static_cast<CCharacter *>(apEnts[i]);
+		if(!pTarget || pTarget == this || !pTarget->IsAlive())
+			continue;
+		if(!CanCollide(pTarget->GetPlayer()->GetCid()))
+			continue;
+
+		const vec2 ToTarget = pTarget->m_Pos - m_Pos;
+		const float Dist = length(ToTarget);
+		if(Dist < 0.001f || Dist > SwapHammerWeapon::RANGE)
+			continue;
+
+		const float AimScore = dot(normalize(ToTarget), Direction);
+		if(AimScore < 0.15f)
+			continue;
+
+		if(!pBestTarget || AimScore > BestAimScore + 0.0001f ||
+			(std::abs(AimScore - BestAimScore) <= 0.0001f && Dist < BestDistance))
+		{
+			pBestTarget = pTarget;
+			BestAimScore = AimScore;
+			BestDistance = Dist;
+		}
+	}
+
+	return pBestTarget;
+}
+
+void CCharacter::SnapSwapHammerMarker(int SnappingClient)
+{
+	if(!IsSwapHammerActive())
+		return;
+
+	const vec2 Direction = normalize(vec2(m_LatestInput.m_TargetX, m_LatestInput.m_TargetY));
+	CCharacter *pTarget = FindSwapHammerTarget(Direction, false);
+	if(!pTarget)
+		return;
+
+	const float AngleStep = pi * 2.0f / (float)SWAP_HAMMER_MARKER_POINTS;
+	for(int i = 0; i < SWAP_HAMMER_MARKER_POINTS; i++)
+	{
+		if(!m_aSwapHammerMarkerSnapIds[i].has_value())
+			continue;
+
+		const float Angle = AngleStep * i;
+		const vec2 Pos = pTarget->m_Pos + vec2(std::cos(Angle), std::sin(Angle)) * SwapHammerWeapon::MARKER_RADIUS;
+		SnapVacuumParticle(SnappingClient, m_aSwapHammerMarkerSnapIds[i].value(), Pos);
+	}
 }
 
 void CCharacter::FireWeapon()
@@ -461,7 +1008,7 @@ void CCharacter::FireWeapon()
 	vec2 Direction = normalize(MouseTarget);
 
 	bool FullAuto = false;
-	if(m_Core.m_ActiveWeapon == WEAPON_GRENADE || m_Core.m_ActiveWeapon == WEAPON_SHOTGUN || m_Core.m_ActiveWeapon == WEAPON_LASER)
+	if((m_Core.m_ActiveWeapon == WEAPON_GRENADE && !IsVacuumActive()) || m_Core.m_ActiveWeapon == WEAPON_SHOTGUN || m_Core.m_ActiveWeapon == WEAPON_LASER)
 		FullAuto = true;
 	if(m_Core.m_Jetpack && m_Core.m_ActiveWeapon == WEAPON_GUN)
 		FullAuto = true;
@@ -500,6 +1047,9 @@ void CCharacter::FireWeapon()
 	if(m_Core.m_ActiveWeapon < 0 || !m_Core.m_aWeapons[m_Core.m_ActiveWeapon].m_Ammo)
 		return;
 
+	if(IsVacuumActive())
+		return;
+
 	vec2 ProjStartPos = m_Pos + Direction * GetProximityRadius() * 0.75f;
 
 	switch(m_Core.m_ActiveWeapon)
@@ -513,6 +1063,57 @@ void CCharacter::FireWeapon()
 		if(m_Core.m_HammerHitDisabled)
 			break;
 
+		if(IsSwapHammerActive())
+		{
+			if(IsSwapHammerOnCooldown())
+			{
+				const int TickSpeed = Server()->TickSpeed();
+				if(m_SwapHammerCooldownNoticeTick < 0 || Server()->Tick() - m_SwapHammerCooldownNoticeTick >= TickSpeed)
+				{
+					const int SecondsLeft = std::max(1, (m_SwapHammerCooldownUntilTick - Server()->Tick() + TickSpeed - 1) / TickSpeed);
+					char aBuf[96];
+					str_format(aBuf, sizeof(aBuf), "Swap hammer cooldown: %d sec", SecondsLeft);
+					GameServer()->SendBroadcast(aBuf, m_pPlayer->GetCid());
+					m_SwapHammerCooldownNoticeTick = Server()->Tick();
+				}
+				m_ReloadTimer = std::max(1, TickSpeed / 5);
+				break;
+			}
+
+			CCharacter *pBestTarget = FindSwapHammerTarget(Direction, true);
+			if(pBestTarget)
+			{
+				const vec2 SelfPos = m_Pos;
+				const vec2 SelfPrevPos = m_PrevPos;
+				const vec2 SelfCorePos = m_Core.m_Pos;
+				const vec2 SelfSendCorePos = m_SendCore.m_Pos;
+				const vec2 SelfReckoningCorePos = m_ReckoningCore.m_Pos;
+
+				ReleaseHook();
+				pBestTarget->ReleaseHook();
+
+				SetPosition(pBestTarget->m_Pos);
+				m_PrevPos = pBestTarget->m_PrevPos;
+				m_Core.m_Pos = pBestTarget->m_Core.m_Pos;
+				m_SendCore.m_Pos = pBestTarget->m_SendCore.m_Pos;
+				m_ReckoningCore.m_Pos = pBestTarget->m_ReckoningCore.m_Pos;
+
+				pBestTarget->SetPosition(SelfPos);
+				pBestTarget->m_PrevPos = SelfPrevPos;
+				pBestTarget->m_Core.m_Pos = SelfCorePos;
+				pBestTarget->m_SendCore.m_Pos = SelfSendCorePos;
+				pBestTarget->m_ReckoningCore.m_Pos = SelfReckoningCorePos;
+
+				GameServer()->CreateFinishEffect(m_Pos, TeamMask());
+				GameServer()->CreateFinishEffect(pBestTarget->m_Pos, pBestTarget->TeamMask());
+				StartSwapHammerCooldown();
+				m_SwapHammerCooldownNoticeTick = -1;
+				m_ReloadTimer = GetTuning(m_TuneZone)->m_HammerHitFireDelay * Server()->TickSpeed() / 1000;
+			}
+
+			break;
+		}
+
 		CEntity *apEnts[MAX_CLIENTS];
 		int Hits = 0;
 		int Num = GameServer()->m_World.FindEntities(ProjStartPos, GetProximityRadius() * 0.5f, apEnts,
@@ -525,19 +1126,26 @@ void CCharacter::FireWeapon()
 			if((pTarget == this || (pTarget->IsAlive() && !CanCollide(pTarget->GetPlayer()->GetCid()))))
 				continue;
 
-			// set their velocity to fast upward (for now)
-			if(length(pTarget->m_Pos - ProjStartPos) > 0.0f)
-				GameServer()->CreateHammerHit(pTarget->m_Pos - normalize(pTarget->m_Pos - ProjStartPos) * GetProximityRadius() * 0.5f, TeamMask());
-			else
-				GameServer()->CreateHammerHit(ProjStartPos, TeamMask());
-
 			vec2 Dir;
 			if(length(pTarget->m_Pos - m_Pos) > 0.0f)
 				Dir = normalize(pTarget->m_Pos - m_Pos);
 			else
 				Dir = vec2(0.f, -1.f);
 
-			float Strength = GetTuning(m_TuneZone)->m_HammerStrength;
+			bool Critical = false;
+			float Strength = GetTuning(m_TuneZone)->m_HammerStrength *
+				GameServer()->BrainTeeManager()->HammerHitMultiplier(m_pPlayer->GetCid(), &Critical);
+
+			vec2 HitPos = ProjStartPos;
+			if(length(pTarget->m_Pos - ProjStartPos) > 0.0f)
+				HitPos = pTarget->m_Pos - normalize(pTarget->m_Pos - ProjStartPos) * GetProximityRadius() * 0.5f;
+			if(Critical)
+			{
+				GameServer()->CreateExplosionVisual(HitPos, TeamMask());
+				GameServer()->CreateSound(HitPos, SOUND_GRENADE_EXPLODE, TeamMask());
+			}
+			else
+				GameServer()->CreateHammerHit(HitPos, TeamMask());
 
 			vec2 Temp = pTarget->m_Core.m_Vel + normalize(Dir + vec2(0.f, -1.1f)) * 10.0f;
 			Temp = ClampVel(pTarget->m_MoveRestrictions, Temp);
@@ -585,18 +1193,26 @@ void CCharacter::FireWeapon()
 			if(distance(pBrainTee->m_Pos, m_Pos) > MaxReach && distance(pBrainTee->m_Pos, ProjStartPos) > MaxReach)
 				continue;
 
-			if(length(pBrainTee->m_Pos - ProjStartPos) > 0.0f)
-				GameServer()->CreateHammerHit(pBrainTee->m_Pos - normalize(pBrainTee->m_Pos - ProjStartPos) * GetProximityRadius() * 0.5f, TeamMask());
-			else
-				GameServer()->CreateHammerHit(ProjStartPos, TeamMask());
-
 			vec2 Dir;
 			if(length(pBrainTee->m_Pos - m_Pos) > 0.0f)
 				Dir = normalize(pBrainTee->m_Pos - m_Pos);
 			else
 				Dir = vec2(0.f, -1.f);
 
-			const float Strength = GetTuning(m_TuneZone)->m_HammerStrength;
+			bool Critical = false;
+			const float Strength = GetTuning(m_TuneZone)->m_HammerStrength *
+				GameServer()->BrainTeeManager()->HammerHitMultiplier(m_pPlayer->GetCid(), &Critical);
+			vec2 HitPos = ProjStartPos;
+			if(length(pBrainTee->m_Pos - ProjStartPos) > 0.0f)
+				HitPos = pBrainTee->m_Pos - normalize(pBrainTee->m_Pos - ProjStartPos) * GetProximityRadius() * 0.5f;
+			if(Critical)
+			{
+				GameServer()->CreateExplosionVisual(HitPos, TeamMask());
+				GameServer()->CreateSound(HitPos, SOUND_GRENADE_EXPLODE, TeamMask());
+			}
+			else
+				GameServer()->CreateHammerHit(HitPos, TeamMask());
+
 			const bool CanHammerMove = pBrainTee->State() == CBrainTeeEntity::EState::FREE ||
 				pBrainTee->State() == CBrainTeeEntity::EState::ABANDONED ||
 				(pBrainTee->State() == CBrainTeeEntity::EState::CLAIMED &&
@@ -667,18 +1283,17 @@ void CCharacter::FireWeapon()
 
 		new CProjectile(
 			GameWorld(),
-			WEAPON_GRENADE, //Type
-			m_pPlayer->GetCid(), //Owner
-			ProjStartPos, //Pos
-			Direction, //Dir
-			Lifetime, //Span
-			false, //Freeze
-			true, //Explosive
-			SOUND_GRENADE_EXPLODE, //SoundImpact
-			MouseTarget // MouseTarget
-		);
+			WEAPON_GRENADE,
+			m_pPlayer->GetCid(),
+			ProjStartPos,
+			Direction,
+			Lifetime,
+			false,
+			true,
+			SOUND_GRENADE_EXPLODE,
+			MouseTarget);
 
-		GameServer()->CreateSound(m_Pos, SOUND_GRENADE_FIRE, TeamMask()); // NOLINT(clang-analyzer-unix.Malloc)
+		GameServer()->CreateSound(m_Pos, SOUND_GRENADE_FIRE, TeamMask());
 	}
 	break;
 
@@ -693,6 +1308,32 @@ void CCharacter::FireWeapon()
 
 	case WEAPON_NINJA:
 	{
+		if(IsGorgoneActive())
+		{
+			if(IsGorgoneOnCooldown())
+			{
+				const int TickSpeed = Server()->TickSpeed();
+				if(m_GorgoneCooldownNoticeTick < 0 || Server()->Tick() - m_GorgoneCooldownNoticeTick >= TickSpeed)
+				{
+					const int SecondsLeft = std::max(1, (m_GorgoneCooldownUntilTick - Server()->Tick() + TickSpeed - 1) / TickSpeed);
+					char aBuf[96];
+					str_format(aBuf, sizeof(aBuf), "Gorgone cooldown: %d sec", SecondsLeft);
+					GameServer()->SendBroadcast(aBuf, m_pPlayer->GetCid());
+					m_GorgoneCooldownNoticeTick = Server()->Tick();
+				}
+				m_ReloadTimer = std::max(1, TickSpeed / 5);
+				break;
+			}
+
+			new CGorgoneWave(&GameServer()->m_World, m_Pos, m_pPlayer->GetCid());
+			GameServer()->CreateSound(m_Pos, SOUND_NINJA_FIRE, TeamMask());
+			GameServer()->CreateExplosionVisual(m_Pos, TeamMask());
+			StartGorgoneCooldown();
+			m_GorgoneCooldownNoticeTick = -1;
+			m_ReloadTimer = std::max(1, Server()->TickSpeed() / 2);
+			break;
+		}
+
 		// reset Hit objects
 		m_NumObjectsHit = 0;
 
@@ -721,6 +1362,9 @@ void CCharacter::HandleWeapons()
 	//ninja
 	HandleNinja();
 	HandleJetpack();
+	HandleVacuumWeapon();
+	if(IsVacuumActive())
+		return;
 
 	if(m_PainSoundTimer > 0)
 		m_PainSoundTimer--;
@@ -739,10 +1383,10 @@ void CCharacter::HandleWeapons()
 void CCharacter::GiveNinja()
 {
 	m_Core.m_Ninja.m_ActivationTick = Server()->Tick();
-	m_Core.m_aWeapons[WEAPON_NINJA].m_Got = true;
-	m_Core.m_aWeapons[WEAPON_NINJA].m_Ammo = -1;
+	SyncNinjaWeaponGot();
 	if(m_Core.m_ActiveWeapon != WEAPON_NINJA)
 		m_LastWeapon = m_Core.m_ActiveWeapon;
+	m_GorgoneWeaponMode = false;
 	m_Core.m_ActiveWeapon = WEAPON_NINJA;
 
 	// not used on ddrace
@@ -755,11 +1399,51 @@ void CCharacter::RemoveNinja()
 	m_Core.m_Ninja.m_ActivationTick = 0;
 	m_Core.m_Ninja.m_CurrentMoveTime = 0;
 	m_Core.m_Ninja.m_OldVelAmount = 0;
-	m_Core.m_aWeapons[WEAPON_NINJA].m_Got = false;
-	m_Core.m_aWeapons[WEAPON_NINJA].m_Ammo = 0;
-	m_Core.m_ActiveWeapon = m_LastWeapon;
+	SyncNinjaWeaponGot();
+	m_Core.m_ActiveWeapon = m_GorgoneWeaponOwned ? WEAPON_NINJA : m_LastWeapon;
 
-	SetWeapon(m_Core.m_ActiveWeapon);
+	SetWeapon(m_Core.m_ActiveWeapon, -1, m_GorgoneWeaponOwned ? 1 : -1);
+}
+
+void CCharacter::GiveGorgoneWeapon(bool Remove)
+{
+	if(Remove)
+	{
+		m_GorgoneWeaponOwned = false;
+		m_GorgoneWeaponMode = false;
+		m_GorgoneCooldownUntilTick = -1;
+		m_GorgoneCooldownNoticeTick = -1;
+		SyncNinjaWeaponGot();
+		if(GetActiveWeapon() == WEAPON_NINJA && m_Core.m_Ninja.m_ActivationTick == 0)
+			SetWeapon(WEAPON_GUN);
+		return;
+	}
+
+	m_GorgoneWeaponOwned = true;
+	m_GorgoneWeaponMode = true;
+	SyncNinjaWeaponGot();
+	if(m_Core.m_ActiveWeapon != WEAPON_NINJA || !m_GorgoneWeaponMode || m_Core.m_Ninja.m_ActivationTick != 0)
+		SetWeapon(WEAPON_NINJA, -1, 1);
+}
+
+void CCharacter::GiveSwapHammerWeapon(bool Remove)
+{
+	if(Remove)
+	{
+		m_SwapHammerWeaponOwned = false;
+		m_SwapHammerWeaponMode = false;
+		m_SwapHammerCooldownUntilTick = -1;
+		m_SwapHammerCooldownNoticeTick = -1;
+		if(GetActiveWeapon() == WEAPON_HAMMER)
+			SetWeapon(WEAPON_HAMMER, -1, -1, 0);
+		return;
+	}
+
+	m_SwapHammerWeaponOwned = true;
+	m_SwapHammerWeaponMode = true;
+	m_SwapHammerCooldownNoticeTick = -1;
+	if(m_Core.m_ActiveWeapon != WEAPON_HAMMER || !m_SwapHammerWeaponMode)
+		SetWeapon(WEAPON_HAMMER, -1, -1, 1);
 }
 
 void CCharacter::SetEmote(int Emote, int Tick)
@@ -941,11 +1625,25 @@ void CCharacter::TickDeferred()
 	bool StuckBefore = Collision()->TestBox(m_Core.m_Pos, CCharacterCore::PhysicalSizeVec2());
 
 	m_Core.m_Id = m_pPlayer->GetCid();
-	m_Core.Move();
+	if(m_VacuumHolderId >= 0)
+	{
+		CCharacter *pHolder = GameServer()->GetPlayerChar(m_VacuumHolderId);
+		if(pHolder && pHolder->m_VacuumVictimId == m_pPlayer->GetCid())
+			pHolder->HoldVacuumVictim(pHolder->GetVacuumDirection(false));
+	}
+	const bool VacuumControlled = m_VacuumHolderId >= 0 || (m_VacuumPulledById >= 0 && !m_VacuumLaunched);
+	if(VacuumControlled)
+		m_Core.m_Vel = vec2(0.0f, 0.0f);
+	else
+		m_Core.Move();
 	bool StuckAfterMove = Collision()->TestBox(m_Core.m_Pos, CCharacterCore::PhysicalSizeVec2());
 	m_Core.Quantize();
 	bool StuckAfterQuant = Collision()->TestBox(m_Core.m_Pos, CCharacterCore::PhysicalSizeVec2());
 	m_Pos = m_Core.m_Pos;
+	HandleVacuumLaunchCollision();
+
+	if(m_VacuumVictimId >= 0 && IsVacuumActive())
+		SyncVacuumHoldPosition();
 
 	if(!StuckBefore && (StuckAfterMove || StuckAfterQuant))
 	{
@@ -1355,7 +2053,10 @@ void CCharacter::Snap(int SnappingClient)
 	if(m_Core.m_EndlessHook)
 		DDNetCharacter.m_Flags |= CHARACTERFLAG_ENDLESS_HOOK;
 	if(m_Core.m_CollisionDisabled || !GetTuning(m_TuneZone)->m_PlayerCollision)
-		DDNetCharacter.m_Flags |= CHARACTERFLAG_COLLISION_DISABLED;
+	{
+		if(!VacuumPassThroughHidden())
+			DDNetCharacter.m_Flags |= CHARACTERFLAG_COLLISION_DISABLED;
+	}
 	if(m_Core.m_HookHitDisabled || !GetTuning(m_TuneZone)->m_PlayerHooking)
 		DDNetCharacter.m_Flags |= CHARACTERFLAG_HOOK_HIT_DISABLED;
 	if(m_Core.m_EndlessJump)
@@ -1391,6 +2092,9 @@ void CCharacter::Snap(int SnappingClient)
 	if(m_Core.m_LiveFrozen)
 		DDNetCharacter.m_Flags |= CHARACTERFLAG_MOVEMENTS_DISABLED;
 
+	if(SnappingClient == m_pPlayer->GetCid())
+		SnapSwapHammerMarker(SnappingClient);
+
 	DDNetCharacter.m_FreezeEnd = m_Core.m_DeepFrozen ? -1 : (m_FreezeTime == 0 ? 0 : Server()->Tick() + m_FreezeTime);
 	DDNetCharacter.m_Jumps = m_Core.m_Jumps;
 	DDNetCharacter.m_TeleCheckpoint = m_TeleCheckpoint;
@@ -1423,6 +2127,16 @@ void CCharacter::Snap(int SnappingClient)
 	DDNetCharacter.m_TuneZoneOverride = TuneZone::OVERRIDE_NONE;
 
 	Server()->SnapNewItem(Id, DDNetCharacter);
+
+	for(int i = 0; i < m_VacuumParticleCount; i++)
+	{
+		if(!m_aVacuumParticleSnapIds[i].has_value())
+			continue;
+		const vec2 Pos = m_aVacuumParticles[i].m_Pos;
+		if(NetworkClipped(SnappingClient, Pos))
+			continue;
+		SnapVacuumParticle(SnappingClient, m_aVacuumParticleSnapIds[i].value(), Pos);
+	}
 }
 
 void CCharacter::PostGlobalSnap()
@@ -2293,6 +3007,12 @@ void CCharacter::DDRaceTick()
 		m_Input.m_Jump = 0;
 		// Hook is possible in live freeze
 	}
+	if(m_VacuumHolderId >= 0 && !m_Core.m_Super && !m_Core.m_Invincible)
+	{
+		m_Input.m_Direction = 0;
+		m_Input.m_Jump = 0;
+		m_Input.m_Hook = 0;
+	}
 	if(m_FreezeTime > 0)
 	{
 		if(m_FreezeTime % Server()->TickSpeed() == Server()->TickSpeed() - 1)
@@ -2305,6 +3025,12 @@ void CCharacter::DDRaceTick()
 		m_Input.m_Hook = 0;
 		if(m_FreezeTime == 1)
 			Unfreeze();
+	}
+	if(IsSlowed() && !m_Core.m_Super && !m_Core.m_Invincible)
+	{
+		m_Core.m_Vel *= 0.78f;
+		if(m_Input.m_Direction != 0 && Server()->Tick() % 16 == 0)
+			GameServer()->CreateDamageInd(m_Pos, 0, 1, TeamMask() & GameServer()->ClientsMaskExcludeClientVersionAndHigher(VERSION_DDNET_NEW_HUD));
 	}
 
 	HandleTuneLayer(); // need this before coretick
@@ -2453,6 +3179,18 @@ bool CCharacter::Unfreeze()
 	return false;
 }
 
+void CCharacter::ApplySlowEffect(int Seconds)
+{
+	if(Seconds <= 0 || m_Core.m_Super || m_Core.m_Invincible)
+		return;
+	m_SlowEffectUntilTick = std::max(m_SlowEffectUntilTick, Server()->Tick() + Seconds * Server()->TickSpeed());
+}
+
+bool CCharacter::IsSlowed() const
+{
+	return m_SlowEffectUntilTick >= 0 && const_cast<CCharacter *>(this)->Server()->Tick() < m_SlowEffectUntilTick;
+}
+
 void CCharacter::ResetJumps()
 {
 	m_Core.m_JumpedTotal = 0;
@@ -2467,6 +3205,51 @@ void CCharacter::GiveWeapon(int Weapon, bool Remove)
 			RemoveNinja();
 		else
 			GiveNinja();
+		return;
+	}
+
+	if(Weapon == WEAPON_LASER)
+	{
+		if(Remove)
+		{
+			m_LaserWeaponOwned = false;
+			SyncLaserWeaponGot();
+			if(GetActiveWeapon() == WEAPON_LASER && !m_VacuumWeaponMode)
+				SetActiveWeapon(WEAPON_GUN);
+			else if(GetActiveWeapon() == WEAPON_LASER && !m_VacuumWeaponOwned)
+				SetActiveWeapon(WEAPON_GUN);
+			if(!m_VacuumWeaponOwned)
+			{
+				m_Core.m_aWeapons[WEAPON_LASER].m_Ammo = 0;
+			}
+		}
+		else
+		{
+			m_LaserWeaponOwned = true;
+			m_Core.m_aWeapons[WEAPON_LASER].m_Ammo = -1;
+			SyncLaserWeaponGot();
+		}
+		return;
+	}
+	if(Weapon == WEAPON_GRENADE)
+	{
+		if(Remove)
+		{
+			m_GrenadeWeaponOwned = false;
+			SyncGrenadeWeaponGot();
+			if(GetActiveWeapon() == WEAPON_GRENADE && !m_VacuumWeaponMode)
+				SetActiveWeapon(WEAPON_GUN);
+			else if(GetActiveWeapon() == WEAPON_GRENADE && !m_VacuumWeaponOwned)
+				SetActiveWeapon(WEAPON_GUN);
+			if(!m_VacuumWeaponOwned)
+				m_Core.m_aWeapons[WEAPON_GRENADE].m_Ammo = 0;
+		}
+		else
+		{
+			m_GrenadeWeaponOwned = true;
+			m_Core.m_aWeapons[WEAPON_GRENADE].m_Ammo = -1;
+			SyncGrenadeWeaponGot();
+		}
 		return;
 	}
 
@@ -2493,12 +3276,26 @@ void CCharacter::GiveAllWeapons()
 
 void CCharacter::ResetPickups()
 {
+	m_SwapHammerWeaponOwned = false;
+	m_SwapHammerWeaponMode = false;
+	m_VacuumWeaponOwned = false;
+	m_GrenadeWeaponOwned = false;
+	m_LaserWeaponOwned = false;
+	m_GorgoneWeaponOwned = false;
+	m_GorgoneWeaponMode = false;
+	m_GorgoneCooldownUntilTick = -1;
+	m_GorgoneCooldownNoticeTick = -1;
+	m_SwapHammerCooldownUntilTick = -1;
+	m_SwapHammerCooldownNoticeTick = -1;
+	mem_zero(m_aBaseAutoWeapons, sizeof(m_aBaseAutoWeapons));
+	m_VacuumWeaponMode = false;
 	for(int i = WEAPON_SHOTGUN; i < NUM_WEAPONS - 1; i++)
 	{
 		m_Core.m_aWeapons[i].m_Got = false;
 		if(m_Core.m_ActiveWeapon == i)
 			m_Core.m_ActiveWeapon = WEAPON_GUN;
 	}
+	SyncNinjaWeaponGot();
 }
 
 void CCharacter::SetEndlessHook(bool Enable)
@@ -2640,6 +3437,599 @@ void CCharacter::Move(vec2 RelPos)
 void CCharacter::ResetVelocity()
 {
 	m_Core.m_Vel = vec2(0, 0);
+}
+
+void CCharacter::ClearVacuumParticles()
+{
+	m_VacuumParticleCount = 0;
+}
+
+vec2 CCharacter::GetVacuumDirection(bool UsePreviousInput)
+{
+	const CNetObj_PlayerInput &Primary = UsePreviousInput ? m_LatestPrevInput : m_LatestInput;
+	const CNetObj_PlayerInput &Fallback = UsePreviousInput ? m_LatestInput : m_LatestPrevInput;
+
+	auto NormalizedAim = [](const CNetObj_PlayerInput &Input) {
+		return normalize(vec2(Input.m_TargetX, Input.m_TargetY));
+	};
+
+	vec2 Direction = NormalizedAim(Primary);
+	if(length(Direction) < 0.001f)
+		Direction = NormalizedAim(Fallback);
+	if(length(Direction) < 0.001f)
+		Direction = m_VacuumAimDirection;
+	if(length(Direction) < 0.001f)
+		Direction = vec2(1.0f, 0.0f);
+
+	m_VacuumAimDirection = Direction;
+	return Direction;
+}
+
+void CCharacter::SpawnVacuumParticle(vec2 Direction)
+{
+	int ParticleIndex = m_VacuumParticleCount;
+	if(m_VacuumParticleCount >= VacuumWeapon::MAX_PARTICLES)
+	{
+		ParticleIndex = -1;
+		int ReplaceAgeTicks = round_to_int(Server()->TickSpeed() * VacuumWeapon::PARTICLE_REPLACE_SECONDS);
+		if(ReplaceAgeTicks < 1)
+			ReplaceAgeTicks = 1;
+		for(int i = 0; i < m_VacuumParticleCount; i++)
+		{
+			if(Server()->Tick() - m_aVacuumParticles[i].m_SpawnTick >= ReplaceAgeTicks)
+			{
+				ParticleIndex = i;
+				break;
+			}
+		}
+		if(ParticleIndex < 0)
+			return;
+	}
+	else
+		m_VacuumParticleCount++;
+
+	const int Seed = Server()->Tick() + ParticleIndex * 31;
+	SVacuumParticle &Particle = m_aVacuumParticles[ParticleIndex];
+	Particle.m_Pos = VacuumWeapon::RandomFovEdgePos(m_Pos, Direction, Seed);
+	Particle.m_SpawnTick = Server()->Tick();
+}
+
+void CCharacter::SnapVacuumParticle(int SnappingClient, int SnapId, const vec2 &Pos)
+{
+	const int Version = GameServer()->GetClientVersion(SnappingClient);
+	if(Version >= VERSION_DDNET_ENTITY_NETOBJS)
+	{
+		CNetObj_DDNetProjectile Projectile = {};
+		Projectile.m_X = round_to_int(Pos.x * 100.0f);
+		Projectile.m_Y = round_to_int(Pos.y * 100.0f);
+		Projectile.m_VelX = 0;
+		Projectile.m_VelY = 0;
+		Projectile.m_Type = WEAPON_HAMMER;
+		Projectile.m_StartTick = Server()->Tick();
+		Projectile.m_Owner = -1;
+		Projectile.m_SwitchNumber = 0;
+		Projectile.m_TuneZone = 0;
+		Projectile.m_Flags = 0;
+		Server()->SnapNewItem(SnapId, Projectile);
+	}
+	else if(Version >= VERSION_DDNET_ANTIPING_PROJECTILE)
+	{
+		CNetObj_DDRaceProjectile Projectile = {};
+		Projectile.m_X = round_to_int(Pos.x * 100.0f);
+		Projectile.m_Y = round_to_int(Pos.y * 100.0f);
+		Projectile.m_Angle = 0;
+		Projectile.m_Data = LEGACYPROJECTILEFLAG_IS_DDNET;
+		Projectile.m_StartTick = Server()->Tick();
+		Projectile.m_Type = WEAPON_HAMMER;
+		if(Version >= VERSION_DDNET_MSG_LEGACY)
+			Server()->SnapNewItem(SnapId, Projectile);
+		else
+		{
+			CNetObj_Projectile VanillaProjectile = {};
+			static_assert(sizeof(Projectile) == sizeof(VanillaProjectile));
+			mem_copy(&VanillaProjectile, &Projectile, sizeof(VanillaProjectile));
+			Server()->SnapNewItem(SnapId, VanillaProjectile);
+		}
+	}
+	else
+	{
+		CNetObj_Projectile Projectile = {};
+		Projectile.m_X = round_to_int(Pos.x);
+		Projectile.m_Y = round_to_int(Pos.y);
+		Projectile.m_VelX = 0;
+		Projectile.m_VelY = 0;
+		Projectile.m_StartTick = Server()->Tick();
+		Projectile.m_Type = WEAPON_HAMMER;
+		Server()->SnapNewItem(SnapId, Projectile);
+	}
+}
+
+void CCharacter::UpdateVacuumParticles(vec2 Direction, vec2 Mouth)
+{
+	for(int i = 0; i < VacuumWeapon::PARTICLES_PER_TICK; i++)
+		SpawnVacuumParticle(Direction);
+
+	for(int i = 0; i < m_VacuumParticleCount; i++)
+	{
+		SVacuumParticle &Particle = m_aVacuumParticles[i];
+		vec2 &Pos = Particle.m_Pos;
+		vec2 ToMouth = Mouth - Pos;
+		const float Dist = length(ToMouth);
+		const bool TooOld = Server()->Tick() - Particle.m_SpawnTick > Server()->TickSpeed() * VacuumWeapon::PARTICLE_MAX_LIFETIME_SECONDS;
+		if(Dist < 8.0f || TooOld)
+		{
+			m_aVacuumParticles[i] = m_aVacuumParticles[m_VacuumParticleCount - 1];
+			m_VacuumParticleCount--;
+			i--;
+			continue;
+		}
+
+		Pos += normalize(ToMouth) * std::min(VacuumWeapon::PARTICLE_SPEED, Dist);
+	}
+}
+
+void CCharacter::ProcessVacuumSuction(vec2 Direction)
+{
+	ReleaseVacuumPullEffects();
+
+	const vec2 Mouth = VacuumWeapon::MouthPos(m_Pos, Direction, GetProximityRadius());
+	UpdateVacuumParticles(Direction, Mouth);
+
+	const float CaptureDist = GetProximityRadius() * VacuumWeapon::CAPTURE_DIST_FACTOR;
+
+	CEntity *apEnts[MAX_CLIENTS];
+	const int Num = GameServer()->m_World.FindEntities(m_Pos, VacuumWeapon::RANGE, apEnts, MAX_CLIENTS, CGameWorld::ENTTYPE_CHARACTER);
+	for(int i = 0; i < Num; i++)
+	{
+		auto *pTarget = static_cast<CCharacter *>(apEnts[i]);
+		if(!pTarget || pTarget == this || !pTarget->IsAlive())
+			continue;
+		if(!CanCollide(pTarget->GetPlayer()->GetCid()))
+			continue;
+		if(pTarget->m_Core.m_Super || pTarget->m_Core.m_Invincible)
+			continue;
+		if(pTarget->m_VacuumLaunched)
+			continue;
+		if(pTarget->m_VacuumHolderId >= 0)
+			continue;
+		if(!VacuumWeapon::InFov(m_Pos, Direction, pTarget->m_Pos))
+			continue;
+		if(Collision()->IntersectLine(m_Pos, pTarget->m_Pos, nullptr, nullptr))
+			continue;
+
+		vec2 ToMouth = Mouth - pTarget->m_Pos;
+		const float Dist = length(ToMouth);
+		if(Dist <= CaptureDist)
+		{
+			if(!IsVacuumPathClear(m_Pos, Mouth) || !IsVacuumPosFree(Mouth) || !IsVacuumPathClear(pTarget->m_Pos, Mouth))
+				continue;
+
+			m_VacuumVictimId = pTarget->GetPlayer()->GetCid();
+			m_VacuumCaptureStartTick = Server()->Tick();
+			ClearVacuumParticles();
+			pTarget->ReleaseHook();
+			HoldVacuumVictim(Direction);
+			return;
+		}
+
+		if(Dist < 0.001f)
+			continue;
+
+		if(!pTarget->IsVacuumPathClear(pTarget->m_Pos, Mouth))
+			continue;
+
+		pTarget->EnableVacuumPassThrough();
+		if(!pTarget->VacuumMoveTowards(Mouth, VacuumWeapon::PULL_SPEED))
+			continue;
+
+		pTarget->m_VacuumPulledById = m_pPlayer->GetCid();
+		pTarget->SetVelocity(vec2(0.0f, 0.0f));
+	}
+}
+
+void CCharacter::ResetVacuumHeldState(CCharacter *pHolder, bool NudgeAway)
+{
+	Unfreeze();
+	ReleaseHook();
+	m_VacuumHolderId = -1;
+	m_VacuumPulledById = -1;
+	ClearVacuumPassThrough();
+	FixVacuumTileStuck();
+
+	if(NudgeAway && pHolder)
+	{
+		SetVelocity(vec2(0.0f, 0.0f));
+		vec2 Away = normalize(m_Pos - pHolder->m_Pos);
+		if(length(Away) < 0.001f)
+			Away = vec2(0.0f, -1.0f);
+		const vec2 NudgePos = m_Pos + Away * (pHolder->GetProximityRadius() * 0.75f);
+		if(!TryVacuumPlace(NudgePos))
+		{
+			m_Pos = m_Core.m_Pos;
+		}
+	}
+}
+
+void CCharacter::EnableVacuumPassThrough()
+{
+	if(m_VacuumCollisionDisabledByHold)
+		return;
+	m_VacuumCollisionDisabledByHold = true;
+	if(!m_Core.m_CollisionDisabled)
+	{
+		SetCollisionDisabled(true);
+		m_VacuumChangedCollision = true;
+	}
+}
+
+void CCharacter::ClearVacuumPassThrough()
+{
+	if(!m_VacuumCollisionDisabledByHold)
+		return;
+	m_VacuumCollisionDisabledByHold = false;
+	if(m_VacuumChangedCollision)
+		SetCollisionDisabled(false);
+	m_VacuumChangedCollision = false;
+}
+
+void CCharacter::StopVacuumPull()
+{
+	m_VacuumPulledById = -1;
+	ClearVacuumPassThrough();
+	FixVacuumTileStuck();
+}
+
+bool CCharacter::IsVacuumPosFree(vec2 Pos)
+{
+	return !Collision()->TestBox(Pos, CCharacterCore::PhysicalSizeVec2());
+}
+
+bool CCharacter::IsVacuumPathClear(vec2 From, vec2 To)
+{
+	return !Collision()->IntersectLine(From, To, nullptr, nullptr);
+}
+
+bool CCharacter::VacuumMoveTowards(vec2 Target, float MaxStep)
+{
+	vec2 ToTarget = Target - m_Pos;
+	const float Dist = length(ToTarget);
+	if(Dist < 0.001f)
+		return IsVacuumPosFree(m_Pos);
+
+	vec2 Vel = normalize(ToTarget) * std::min(MaxStep, Dist);
+	vec2 NewPos = m_Pos;
+	bool Grounded = false;
+	const CTuningParams *pTuning = GetTuning(m_TuneZone);
+	Collision()->MoveBox(&NewPos, &Vel, CCharacterCore::PhysicalSizeVec2(),
+		vec2(pTuning->m_GroundElasticityX, pTuning->m_GroundElasticityY), &Grounded);
+
+	if(!IsVacuumPosFree(NewPos))
+		return false;
+
+	m_Pos = NewPos;
+	m_Core.m_Pos = NewPos;
+	return true;
+}
+
+void CCharacter::FixVacuumTileStuck()
+{
+	const vec2 Size = CCharacterCore::PhysicalSizeVec2();
+	if(!Collision()->TestBox(m_Pos, Size))
+		return;
+
+	const CTuningParams *pTuning = GetTuning(m_TuneZone);
+	const vec2 aAttempts[] = {
+		vec2(0.0f, -VacuumWeapon::PULL_SPEED),
+		vec2(0.0f, VacuumWeapon::PULL_SPEED),
+		vec2(-VacuumWeapon::PULL_SPEED, 0.0f),
+		vec2(VacuumWeapon::PULL_SPEED, 0.0f),
+	};
+
+	for(vec2 AttemptVel : aAttempts)
+	{
+		vec2 NewPos = m_Pos;
+		vec2 Vel = AttemptVel;
+		bool Grounded = false;
+		Collision()->MoveBox(&NewPos, &Vel, Size,
+			vec2(pTuning->m_GroundElasticityX, pTuning->m_GroundElasticityY), &Grounded);
+		if(!Collision()->TestBox(NewPos, Size))
+		{
+			m_Pos = NewPos;
+			m_Core.m_Pos = NewPos;
+			return;
+		}
+	}
+}
+
+bool CCharacter::TryVacuumPlace(vec2 NewPos)
+{
+	if(!IsVacuumPosFree(NewPos) || !IsVacuumPathClear(m_Pos, NewPos))
+		return false;
+	m_Pos = NewPos;
+	m_Core.m_Pos = NewPos;
+	return true;
+}
+
+void CCharacter::ReleaseVacuumPullEffects()
+{
+	for(int i = 0; i < MAX_CLIENTS; i++)
+	{
+		CCharacter *pChr = GameServer()->GetPlayerChar(i);
+		if(!pChr || pChr->m_VacuumPulledById != m_pPlayer->GetCid())
+			continue;
+		if(pChr->m_VacuumHolderId >= 0)
+			continue;
+		pChr->StopVacuumPull();
+	}
+}
+
+bool CCharacter::VacuumPassThroughHidden() const
+{
+	return m_VacuumCollisionDisabledByHold;
+}
+
+bool CCharacter::IsVacuumCaptureExpired()
+{
+	if(m_VacuumCaptureStartTick < 0)
+		return false;
+	return Server()->Tick() - m_VacuumCaptureStartTick >= Server()->TickSpeed() * VacuumWeapon::CAPTURE_SECONDS;
+}
+
+bool CCharacter::IsVacuumOnCooldown()
+{
+	return m_VacuumCooldownUntilTick >= 0 && Server()->Tick() < m_VacuumCooldownUntilTick;
+}
+
+void CCharacter::StartVacuumCooldown()
+{
+	m_VacuumCooldownUntilTick = Server()->Tick() + Server()->TickSpeed() * VacuumWeapon::COOLDOWN_SECONDS;
+}
+
+void CCharacter::ResetVacuumLaunchState()
+{
+	m_VacuumLaunched = false;
+	m_VacuumLauncherId = -1;
+	m_VacuumLaunchStartTick = -1;
+	m_VacuumLaunchGraceUntilTick = -1;
+	ClearVacuumPassThrough();
+}
+
+void CCharacter::HoldVacuumVictim(vec2 Direction)
+{
+	CCharacter *pVictim = GameServer()->GetPlayerChar(m_VacuumVictimId);
+	if(!pVictim || !pVictim->IsAlive())
+	{
+		m_VacuumVictimId = -1;
+		m_VacuumCaptureStartTick = -1;
+		return;
+	}
+
+	if(IsVacuumCaptureExpired())
+	{
+		ReleaseVacuumVictim(false);
+		return;
+	}
+
+	if(!PlaceVacuumHoldVictim(pVictim, Direction))
+		ReleaseVacuumVictim(false);
+}
+
+void CCharacter::SyncVacuumHoldPosition()
+{
+	if(m_VacuumVictimId < 0)
+		return;
+	if(IsVacuumCaptureExpired())
+	{
+		ReleaseVacuumVictim(false);
+		return;
+	}
+	HoldVacuumVictim(GetVacuumDirection(false));
+}
+
+bool CCharacter::PlaceVacuumHoldVictim(CCharacter *pVictim, vec2 Direction)
+{
+	if(!pVictim || !pVictim->IsAlive())
+		return false;
+
+	const vec2 HoldPos = VacuumWeapon::MouthPos(m_Pos, Direction, GetProximityRadius());
+	if(!IsVacuumPathClear(m_Pos, HoldPos) || !IsVacuumPosFree(HoldPos) || !IsVacuumPathClear(pVictim->m_Pos, HoldPos))
+		return false;
+
+	pVictim->ReleaseHook();
+	pVictim->m_VacuumPulledById = -1;
+	pVictim->EnableVacuumPassThrough();
+	pVictim->SetVelocity(vec2(0.0f, 0.0f));
+	if(!pVictim->TryVacuumPlace(HoldPos))
+		return false;
+	if(!IsVacuumPathClear(m_Pos, pVictim->m_Pos))
+		return false;
+
+	pVictim->m_VacuumHolderId = m_pPlayer->GetCid();
+	m_AttackTick = Server()->Tick();
+	return true;
+}
+
+void CCharacter::LaunchVacuumVictim(vec2 Direction)
+{
+	CCharacter *pVictim = GameServer()->GetPlayerChar(m_VacuumVictimId);
+	const int VictimId = m_VacuumVictimId;
+	m_VacuumVictimId = -1;
+	m_VacuumCaptureStartTick = -1;
+
+	if(!pVictim || !pVictim->IsAlive())
+		return;
+
+	pVictim->ResetVacuumHeldState(this, false);
+
+	const vec2 SpawnPos = VacuumWeapon::LaunchPos(m_Pos, Direction, GetProximityRadius());
+	pVictim->m_Pos = SpawnPos;
+	pVictim->m_Core.m_Pos = SpawnPos;
+	pVictim->m_PrevPos = SpawnPos;
+
+	pVictim->m_VacuumLaunched = true;
+	pVictim->m_VacuumLauncherId = m_pPlayer->GetCid();
+	pVictim->m_VacuumLaunchStartTick = Server()->Tick();
+	pVictim->m_VacuumLaunchGraceUntilTick = Server()->Tick() + VacuumWeapon::LaunchGraceTicks(Server()->TickSpeed());
+	pVictim->EnableVacuumPassThrough();
+	pVictim->SetVelocity(Direction * GetTuning(m_TuneZone)->m_GrenadeSpeed * VacuumWeapon::LAUNCH_SPEED_FACTOR);
+	m_AttackTick = Server()->Tick();
+
+	Antibot()->OnHammerHit(m_pPlayer->GetCid(), VictimId);
+	StartVacuumCooldown();
+}
+
+void CCharacter::HandleVacuumLaunchCollision()
+{
+	if(!m_VacuumLaunched)
+		return;
+
+	if(m_VacuumCollisionDisabledByHold && Server()->Tick() >= m_VacuumLaunchGraceUntilTick)
+		ClearVacuumPassThrough();
+
+	const int FlightTicks = m_VacuumLaunchStartTick >= 0 ? Server()->Tick() - m_VacuumLaunchStartTick : 0;
+	const float Speed = length(m_Core.m_Vel);
+	if(FlightTicks > Server()->TickSpeed() * 4 || Speed < 80.0f)
+	{
+		ResetVacuumLaunchState();
+		return;
+	}
+
+	vec2 ColPos = vec2(0.0f, 0.0f);
+	vec2 Before = vec2(0.0f, 0.0f);
+	bool Hit = false;
+
+	if(Collision()->IntersectLine(m_PrevPos, m_Pos, &ColPos, &Before))
+		Hit = true;
+
+	if(Server()->Tick() >= m_VacuumLaunchGraceUntilTick)
+	{
+		vec2 CharHitPos = vec2(0.0f, 0.0f);
+		CCharacter *pHitChar = GameServer()->m_World.IntersectCharacter(m_PrevPos, m_Pos, CCharacterCore::PhysicalSize() * 0.5f, CharHitPos, this, m_pPlayer->GetCid());
+		if(pHitChar && pHitChar->GetPlayer()->GetCid() != m_VacuumLauncherId)
+		{
+			Hit = true;
+			ColPos = CharHitPos;
+		}
+	}
+
+	if(!Hit)
+		return;
+
+	const int LauncherId = m_VacuumLauncherId;
+	ResetVacuumLaunchState();
+	SetVelocity(vec2(0.0f, 0.0f));
+
+	CClientMask Mask = CClientMask().set();
+	if(LauncherId >= 0)
+	{
+		CCharacter *pLauncher = GameServer()->GetPlayerChar(LauncherId);
+		if(pLauncher)
+			Mask = pLauncher->TeamMask();
+	}
+
+	GameServer()->CreateExplosion(ColPos, LauncherId, WEAPON_GRENADE, false, -1, Mask);
+}
+
+void CCharacter::ReleaseVacuumVictim(bool Launch)
+{
+	if(m_VacuumVictimId < 0)
+		return;
+
+	CCharacter *pVictim = GameServer()->GetPlayerChar(m_VacuumVictimId);
+	if(pVictim)
+		pVictim->ResetVacuumHeldState(this, !Launch);
+
+	if(Launch)
+	{
+		LaunchVacuumVictim(GetVacuumDirection(true));
+		return;
+	}
+
+	m_VacuumVictimId = -1;
+	m_VacuumCaptureStartTick = -1;
+	StartVacuumCooldown();
+}
+
+void CCharacter::HandleVacuumWeapon()
+{
+	if(!IsVacuumActive())
+	{
+		if(m_VacuumVictimId >= 0)
+			ReleaseVacuumVictim(false);
+		ReleaseVacuumPullEffects();
+		ClearVacuumParticles();
+		return;
+	}
+
+	const bool FireHeld = (m_LatestInput.m_Fire & 1) != 0;
+	const bool LaunchingVictim = m_VacuumVictimId >= 0 && !FireHeld;
+	vec2 Direction = GetVacuumDirection(LaunchingVictim);
+
+	if(IsVacuumOnCooldown())
+	{
+		if(m_VacuumVictimId >= 0)
+			ReleaseVacuumVictim(false);
+		ReleaseVacuumPullEffects();
+		ClearVacuumParticles();
+		return;
+	}
+
+	if(m_VacuumVictimId >= 0)
+	{
+		if(IsVacuumCaptureExpired())
+		{
+			ReleaseVacuumVictim(false);
+			return;
+		}
+		if(FireHeld)
+			HoldVacuumVictim(Direction);
+		else
+			LaunchVacuumVictim(Direction);
+		return;
+	}
+
+	if(!FireHeld || m_FreezeTime)
+	{
+		ReleaseVacuumPullEffects();
+		ClearVacuumParticles();
+		return;
+	}
+
+	ProcessVacuumSuction(Direction);
+	m_AttackTick = Server()->Tick();
+}
+
+void CCharacter::GiveVacuumWeapon(bool Remove)
+{
+	if(Remove)
+	{
+		m_VacuumWeaponOwned = false;
+		ReleaseVacuumVictim(false);
+		ReleaseVacuumPullEffects();
+		ClearVacuumParticles();
+		if(GetActiveWeapon() == WEAPON_GRENADE && m_VacuumWeaponMode)
+		{
+			if(m_GrenadeWeaponOwned)
+				SetWeapon(WEAPON_GRENADE, 0);
+			else
+				SetActiveWeapon(WEAPON_GUN);
+		}
+		SyncGrenadeWeaponGot();
+		if(!m_GrenadeWeaponOwned)
+		{
+			m_Core.m_aWeapons[WEAPON_GRENADE].m_Ammo = 0;
+		}
+		return;
+	}
+
+	m_VacuumWeaponOwned = true;
+	m_VacuumWeaponMode = true;
+	SyncGrenadeWeaponGot();
+	m_Core.m_aWeapons[WEAPON_GRENADE].m_Ammo = -1;
+	if(m_Core.m_ActiveWeapon != WEAPON_GRENADE || !m_VacuumWeaponMode)
+		SetWeapon(WEAPON_GRENADE, 1);
+	else
+		GameServer()->SendBroadcast("пылесос                                                                                                                                                                        ", m_pPlayer->GetCid());
 }
 
 void CCharacter::SetVelocity(vec2 NewVelocity)

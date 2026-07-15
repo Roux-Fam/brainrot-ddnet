@@ -821,12 +821,13 @@ void CGameTeams::OnFinish(CPlayer *pPlayer, int TimeTicks, const char *pTimestam
 		GameServer()->SendRecord(ClientId);
 	}
 
-	int TTime = (int)Time;
-	std::optional<float> Score = GameServer()->Score()->PlayerData(ClientId)->m_BestTime;
-	if(!Score.has_value() || TTime < Score.value())
+	std::optional<int> DisplayScore = -1;
+	if(GameServer()->BrainTeeManager() && GameServer()->BrainTeeManager()->Registry().IsLoaded())
 	{
-		Server()->SetClientScore(ClientId, TTime);
+		const SBrainTeeAccount *pAcc = GameServer()->BrainTeeManager()->Accounts()->GetByClient(ClientId);
+		DisplayScore = pAcc ? pAcc->m_Balance : -1;
 	}
+	Server()->SetClientScore(ClientId, DisplayScore);
 
 	// Confetti
 	CCharacter *pChar = pPlayer->GetCharacter();

@@ -2,6 +2,8 @@
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
 #include "player.h"
 
+#include "braintee/braintee_account.h"
+#include "braintee/braintee_base.h"
 #include "entities/character.h"
 #include "braintee/braintee_debug.h"
 #include "gamecontext.h"
@@ -25,13 +27,46 @@ MACRO_ALLOC_POOL_ID_IMPL(CPlayer, MAX_CLIENTS)
 IServer *CPlayer::Server() const { return m_pGameServer->Server(); }
 
 CPlayer::CPlayer(CGameContext *pGameServer, uint32_t UniqueClientId, int ClientId, int Team) :
-	m_UniqueClientId(UniqueClientId)
+	m_UniqueClientId(UniqueClientId),
+	m_pCharacter(nullptr),
+	m_NumInputs(0),
+	m_pGameServer(nullptr),
+	m_Spawning(false),
+	m_WeakHookSpawn(false),
+	m_ClientId(ClientId),
+	m_Team(Team),
+	m_SpectatorId(SPEC_FREEVIEW),
+	m_Paused(PAUSE_NONE),
+	m_ForcePauseTime(0),
+	m_LastPause(0),
+	m_Afk(false),
+	m_DefEmote(EMOTE_NORMAL),
+	m_OverrideEmote(EMOTE_NORMAL),
+	m_OverrideEmoteReset(-1),
+	m_Halloween(false),
+	m_ChatScore(0),
+	m_Moderating(false),
+	m_LastPlaytime(0),
+	m_LastEyeEmote(0),
+	m_LastBroadcast(0),
+	m_LastBroadcastImportance(false),
+	m_pLastTarget(nullptr),
+	m_LastTargetInit(false),
+	m_EyeEmoteEnabled(true),
+	m_TimerType(TIMERTYPE_DEFAULT),
+	m_FirstPacket(true),
+	m_LastSqlQuery(0),
+	m_ScoreQueryResult(nullptr),
+	m_ScoreFinishResult(nullptr),
+	m_NotEligibleForFinish(false),
+	m_EligibleForFinishCheck(0),
+	m_VotedForPractice(false),
+	m_SwapTargetsClientId(-1),
+	m_BirthdayAnnounced(false),
+	m_RescueMode(RESCUEMODE_AUTO)
 {
 	m_pGameServer = pGameServer;
-	m_ClientId = ClientId;
 	dbg_assert(GameServer()->m_pController->IsValidTeam(Team), "Invalid Team: %d", Team);
-	m_Team = Team;
-	m_NumInputs = 0;
 	Reset();
 	GameServer()->Antibot()->OnPlayerInit(m_ClientId);
 }
@@ -111,7 +146,14 @@ void CPlayer::Reset()
 	}
 	m_OverrideEmoteReset = -1;
 
-	GameServer()->Score()->PlayerData(m_ClientId)->Reset();
+	if(GameServer()->Score())
+	{
+		GameServer()->Score()->PlayerData(m_ClientId)->Reset();
+	}
+	else
+	{
+		BrainTeeDbg("CPlayer Reset: cid=%d Score() is null, skipping PlayerData reset", m_ClientId);
+	}
 
 	m_LastKickVote = 0;
 	m_LastDDRaceTeamChange.reset();
@@ -164,6 +206,14 @@ static int PlayerFlags_SixToSeven(int Flags)
 		Seven |= protocol7::PLAYERFLAG_SCOREBOARD;
 
 	return Seven;
+}
+
+static void SnapSafeStrToInts(int *pInts, size_t NumInts, const char *pSrc)
+{
+	char aBuf[256];
+	dbg_assert(NumInts * sizeof(int) <= sizeof(aBuf), "SnapSafeStrToInts buffer too small");
+	str_copy(aBuf, pSrc ? pSrc : "", (int)(NumInts * sizeof(int)));
+	StrToInts(pInts, NumInts, aBuf);
 }
 
 void CPlayer::Tick()
@@ -320,10 +370,10 @@ void CPlayer::Snap(int SnappingClient)
 		return;
 
 	CNetObj_ClientInfo ClientInfo = {};
-	StrToInts(ClientInfo.m_aName, std::size(ClientInfo.m_aName), Server()->ClientName(m_ClientId));
-	StrToInts(ClientInfo.m_aClan, std::size(ClientInfo.m_aClan), Server()->ClientClan(m_ClientId));
+	SnapSafeStrToInts(ClientInfo.m_aName, std::size(ClientInfo.m_aName), Server()->ClientName(m_ClientId));
+	SnapSafeStrToInts(ClientInfo.m_aClan, std::size(ClientInfo.m_aClan), Server()->ClientClan(m_ClientId));
 	ClientInfo.m_Country = Server()->ClientCountry(m_ClientId);
-	StrToInts(ClientInfo.m_aSkin, std::size(ClientInfo.m_aSkin), m_TeeInfos.m_aSkinName);
+	SnapSafeStrToInts(ClientInfo.m_aSkin, std::size(ClientInfo.m_aSkin), m_TeeInfos.m_aSkinName);
 	ClientInfo.m_UseCustomColor = m_TeeInfos.m_UseCustomColor;
 	ClientInfo.m_ColorBody = m_TeeInfos.m_ColorBody;
 	ClientInfo.m_ColorFeet = m_TeeInfos.m_ColorFeet;
@@ -598,6 +648,21 @@ const CCharacter *CPlayer::GetCharacter() const
 
 void CPlayer::KillCharacter(int Weapon, bool SendKillMsg)
 {
+	m_UseBaseRespawnDelay = false;
+	m_BaseRespawnDelayUntilTick = -1;
+	if(m_pCharacter && GameServer()->BrainTeeManager())
+	{
+		CBrainTeeAccountManager *pAccounts = GameServer()->BrainTeeManager()->Accounts();
+		CBrainTeeBaseManager *pBases = GameServer()->BrainTeeManager()->Bases();
+		const SBrainTeeAccount *pAcc = pAccounts ? pAccounts->GetByClient(m_ClientId) : nullptr;
+		if(pAcc && pAcc->m_RespawnMode == 1 && pAcc->m_OwnsBase && pAcc->m_BaseId >= 0 && pBases)
+		{
+			const int BaseIdAtDeath = pBases->BaseIdAt(m_pCharacter->m_Pos);
+			if(BaseIdAtDeath == pAcc->m_BaseId && pBases->CanUseBase(BaseIdAtDeath, pAcc->m_aLogin))
+				m_UseBaseRespawnDelay = true;
+		}
+	}
+
 	if(m_pCharacter)
 	{
 		m_pCharacter->Die(m_ClientId, Weapon, SendKillMsg);
@@ -613,6 +678,8 @@ void CPlayer::Respawn(bool WeakHook)
 	{
 		m_WeakHookSpawn = WeakHook;
 		m_Spawning = true;
+		if(!m_UseBaseRespawnDelay)
+			m_BaseRespawnDelayUntilTick = -1;
 	}
 }
 
@@ -710,11 +777,25 @@ void CPlayer::TryRespawn()
 		BrainTeeDbg("TryRespawn: client %d CanSpawn failed", m_ClientId);
 		return;
 	}
+	BrainTeeDbg("TryRespawn: client %d CanSpawn ok (%.0f, %.0f)", m_ClientId, SpawnPos.x, SpawnPos.y);
+
+	if(m_UseBaseRespawnDelay)
+	{
+		if(m_BaseRespawnDelayUntilTick < 0)
+			m_BaseRespawnDelayUntilTick = Server()->Tick() + Server()->TickSpeed() * 3;
+
+		if(Server()->Tick() < m_BaseRespawnDelayUntilTick)
+			return;
+	}
 
 	m_WeakHookSpawn = false;
 	m_Spawning = false;
+	m_UseBaseRespawnDelay = false;
+	m_BaseRespawnDelayUntilTick = -1;
+	BrainTeeDbg("TryRespawn: client %d allocating character", m_ClientId);
 	m_pCharacter = new(m_ClientId) CCharacter(&GameServer()->m_World, GameServer()->GetLastPlayerInput(m_ClientId));
 	m_ViewPos = SpawnPos;
+	BrainTeeDbg("TryRespawn: client %d calling Spawn", m_ClientId);
 	m_pCharacter->Spawn(this, SpawnPos);
 	BrainTeeDbg("TryRespawn: client %d spawned at (%.0f, %.0f)", m_ClientId, SpawnPos.x, SpawnPos.y);
 	GameServer()->CreatePlayerSpawn(SpawnPos, GameServer()->m_pController->GetMaskForPlayerWorldEvent(m_ClientId));
@@ -946,7 +1027,13 @@ void CPlayer::ProcessScoreResult(CScorePlayerResult &Result)
 			if(Result.m_Data.m_Info.m_Time.has_value())
 			{
 				GameServer()->Score()->PlayerData(m_ClientId)->Set(Result.m_Data.m_Info.m_Time.value(), Result.m_Data.m_Info.m_aTimeCp);
-				Server()->SetClientScore(m_ClientId, Result.m_Data.m_Info.m_Time.value());
+				std::optional<int> DisplayScore = -1;
+				if(GameServer()->BrainTeeManager() && GameServer()->BrainTeeManager()->Registry().IsLoaded())
+				{
+					const SBrainTeeAccount *pAcc = GameServer()->BrainTeeManager()->Accounts()->GetByClient(m_ClientId);
+					DisplayScore = pAcc ? pAcc->m_Balance : -1;
+				}
+				Server()->SetClientScore(m_ClientId, DisplayScore);
 				// update map best time if player's time is better
 				if(!GameServer()->m_pController->m_CurrentRecord.has_value() ||
 					Result.m_Data.m_Info.m_Time.value() < GameServer()->m_pController->m_CurrentRecord.value())

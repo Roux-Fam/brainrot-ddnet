@@ -15,7 +15,7 @@ struct SBrainTeeMountState
 	int m_DefinitionIndex = -1;
 	int m_VirtualClientId = -1;
 	SBrainTeeDefinition m_Definition;
-	bool m_IsRainbow = false;
+	EBrainTeeMutation m_Mutation = EBrainTeeMutation::NONE;
 	bool m_Purchased = false;
 	bool m_Active = false;
 	bool m_IsStolen = false;

@@ -3,6 +3,7 @@
 #include "projectile.h"
 
 #include "character.h"
+#include <game/server/braintee/braintee_entity.h>
 
 #include <engine/shared/config.h>
 
@@ -99,9 +100,25 @@ void CProjectile::Tick()
 		pOwnerChar = GameServer()->GetPlayerChar(m_Owner);
 
 	CCharacter *pTargetChr = nullptr;
+	CBrainTeeEntity *pTargetBrainTee = nullptr;
+	vec2 BrainTeeAt;
+	const vec2 IntersectTo = Collide ? ColPos : CurPos;
+	vec2 CharacterAt = IntersectTo;
 
 	if(pOwnerChar ? !pOwnerChar->GrenadeHitDisabled() : g_Config.m_SvHit)
-		pTargetChr = GameServer()->m_World.IntersectCharacter(PrevPos, ColPos, m_Freeze ? 1.0f : 6.0f, ColPos, pOwnerChar, m_Owner);
+		pTargetChr = GameServer()->m_World.IntersectCharacter(PrevPos, IntersectTo, m_Freeze ? 1.0f : 6.0f, CharacterAt, pOwnerChar, m_Owner);
+
+	if(pTargetChr)
+		ColPos = CharacterAt;
+
+	if(m_Type == WEAPON_GRENADE && (pOwnerChar ? !pOwnerChar->GrenadeHitDisabled() : g_Config.m_SvHit))
+	{
+		pTargetBrainTee = static_cast<CBrainTeeEntity *>(GameServer()->m_World.IntersectEntity(PrevPos, IntersectTo, m_Freeze ? 1.0f : 6.0f, CGameWorld::ENTTYPE_BRAINTEE, BrainTeeAt));
+		if(pTargetBrainTee && (!pTargetBrainTee->CanBeHitBy(m_Owner) || !pTargetBrainTee->CanReceiveWeaponImpulse()))
+			pTargetBrainTee = nullptr;
+		if(pTargetChr && pTargetBrainTee && distance(PrevPos, BrainTeeAt) < distance(PrevPos, CharacterAt))
+			pTargetChr = nullptr;
+	}
 
 	if(m_LifeSpan > -1)
 		m_LifeSpan--;
@@ -127,8 +144,10 @@ void CProjectile::Tick()
 		return;
 	}
 
-	if(((pTargetChr && (pOwnerChar ? !pOwnerChar->GrenadeHitDisabled() : g_Config.m_SvHit || m_Owner == -1 || pTargetChr == pOwnerChar)) || Collide || GameLayerClipped(CurPos)) && !IsWeaponCollide)
+	if(((pTargetChr && (pOwnerChar ? !pOwnerChar->GrenadeHitDisabled() : g_Config.m_SvHit || m_Owner == -1 || pTargetChr == pOwnerChar)) || pTargetBrainTee || Collide || GameLayerClipped(CurPos)) && !IsWeaponCollide)
 	{
+		if(pTargetBrainTee)
+			ColPos = BrainTeeAt;
 		if(m_Explosive /*??*/ && (!pTargetChr || (pTargetChr && (!m_Freeze || (m_Type == WEAPON_SHOTGUN && Collide)))))
 		{
 			int Number = 1;

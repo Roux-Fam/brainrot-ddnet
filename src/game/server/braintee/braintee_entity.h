@@ -6,6 +6,11 @@
 #include <game/gamecore.h>
 #include <game/server/entity.h>
 
+#include <array>
+#include <optional>
+
+static constexpr int BRAINTEE_MUTATION_PARTICLE_POINTS = 10;
+
 class CBrainTeeEntity : public CEntity
 {
 public:
@@ -33,6 +38,7 @@ public:
 	static constexpr int STEAL_HAMMER_HITS = 10;
 	static constexpr int OWNER_HAMMER_HITS = 3;
 	static constexpr int HAMMER_HIT_WINDOW_SECONDS = 5;
+	static constexpr int UNPIN_HIT_WINDOW_SECONDS = 4;
 	static constexpr int UNPIN_PLACE_SECONDS = 5;
 
 private:
@@ -41,7 +47,7 @@ private:
 	int m_VirtualClientId;
 	CCharacterCore m_Core;
 	EState m_State;
-	bool m_IsRainbow;
+	EBrainTeeMutation m_Mutation;
 	bool m_Purchased;
 	int m_BaseId;
 	int m_SlotIndex;
@@ -58,6 +64,7 @@ private:
 	int m_ClaimFreezeStartTick;
 	int m_StoredBalance;
 	int m_SellImmuneUntilTick = -1;
+	std::array<std::optional<int>, BRAINTEE_MUTATION_PARTICLE_POINTS> m_aMutationSnapIds{};
 
 	void SettleOnGround();
 	void ReleaseFromStand();
@@ -71,22 +78,25 @@ private:
 	bool IsOnOwnBase() const;
 	bool TouchesDeathTile() const;
 	int RainbowColor(int HueOffset) const;
+	int MutationColor(int HueOffset, bool Feet) const;
+	void SnapMutationEffect(int SnappingClient) const;
 
 	static constexpr float SPEEDUP_FACTOR = 0.2f;
 
 public:
-	CBrainTeeEntity(CGameWorld *pGameWorld, vec2 Pos, const SBrainTeeDefinition &Definition, int DefinitionIndex, int VirtualClientId, bool IsRainbow);
+	CBrainTeeEntity(CGameWorld *pGameWorld, vec2 Pos, const SBrainTeeDefinition &Definition, int DefinitionIndex, int VirtualClientId, EBrainTeeMutation Mutation);
 	~CBrainTeeEntity() override;
 
 	const SBrainTeeDefinition &Definition() const { return m_Definition; }
 	int DefinitionIndex() const { return m_DefinitionIndex; }
-	int EffectiveIncome() const { return m_Definition.EffectiveIncome(m_IsRainbow); }
-	int EffectiveCost() const { return m_Definition.EffectiveCost(m_IsRainbow); }
+	int EffectiveIncome() const { return m_Definition.EffectiveIncome(m_Mutation); }
+	int EffectiveCost() const { return m_Definition.EffectiveCost(m_Mutation); }
 	int VirtualClientId() const { return m_VirtualClientId; }
 	CCharacterCore &Core() { return m_Core; }
 
 	EState State() const { return m_State; }
-	bool IsRainbow() const { return m_IsRainbow; }
+	bool IsRainbow() const { return m_Mutation == EBrainTeeMutation::RAINBOW; }
+	EBrainTeeMutation Mutation() const { return m_Mutation; }
 	bool IsPurchased() const { return m_Purchased; }
 	int BaseId() const { return m_BaseId; }
 	int SlotIndex() const { return m_SlotIndex; }
@@ -105,10 +115,15 @@ public:
 
 	void AddStoredIncome(int Amount);
 	int TakeStoredBalance();
+	int TakeStoredBalanceAmount(int MaxAmount);
 
 	void ScheduleDestroy() { m_MarkedForDestroy = true; }
 	void UnregisterWorldCore();
 	bool CanBeHitBy(int ClientId) const;
+	bool CanReceiveWeaponImpulse() const;
+	void AddVelocity(vec2 Force);
+	void SetRawVelocity(vec2 Vel);
+	void ApplyShotgunImpulse(vec2 FromPos, float Strength);
 	void RegisterHammerHit(int CurrentTick);
 	void RegisterUnpinHit(int CurrentTick);
 	void ResetHammerHits();

@@ -16,6 +16,8 @@ const char *BrainTeeRarityToString(EBrainTeeRarity Rarity);
 const char *BrainTeeRarityShort(EBrainTeeRarity Rarity);
 void BrainTeeFormatClan(char *pBuf, int BufSize, EBrainTeeRarity Rarity, int Cost, int IncomePerSecond);
 int BrainTeeRainbowColor(int Tick, int HueOffset);
+int BrainTeeRadiationColor(int Tick, int HueOffset);
+int BrainTeeFireColor(int Tick, int HueOffset);
 bool BrainTeeRarityFromString(const char *pStr, EBrainTeeRarity &RarityOut);
 
 #endif

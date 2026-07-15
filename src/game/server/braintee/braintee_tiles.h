@@ -3,6 +3,9 @@
 
 namespace BrainTeeTiles
 {
+constexpr int DOOR_SUBTYPE_CLOSED = 1;
+constexpr int DOOR_SUBTYPE_OPEN = 2;
+
 constexpr int MAX_DOOR_TILES = 7;
 
 enum ESpawnerType
@@ -23,6 +26,7 @@ enum ETileRole
 	TILE_ROLE_BUTTON,
 	TILE_ROLE_SELL,
 	TILE_ROLE_RICH_HOOK,
+	TILE_ROLE_BLOCKER,
 	TILE_ROLE_SPAWNER,
 	TILE_ROLE_HARD_SPAWNER,
 	TILE_ROLE_ADMIN_SPAWNER,
@@ -35,6 +39,7 @@ bool IsDoorBottomTile(int TileIndex);
 bool IsButtonTile(int TileIndex);
 bool IsSellTile(int TileIndex);
 bool IsRichHookTile(int TileIndex);
+bool IsBlockerTile(int TileIndex);
 bool IsBrainTeeTile(int TileIndex);
 bool IsBaseRelatedTile(int TileIndex);
 

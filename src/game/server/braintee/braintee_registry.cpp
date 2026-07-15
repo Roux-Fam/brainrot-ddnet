@@ -39,6 +39,13 @@ bool CBrainTeeRegistry::ParseDefinition(const json_value *pObject, SBrainTeeDefi
 	if(pColorFeet && pColorFeet->type == json_integer)
 		DefOut.m_ColorFeet = json_int_get(pColorFeet);
 
+	if(DefOut.m_ColorBody == 0 || DefOut.m_ColorFeet == 0)
+	{
+		DefOut.m_UseCustomColor = false;
+		DefOut.m_ColorBody = 0;
+		DefOut.m_ColorFeet = 0;
+	}
+
 	const json_value *pRarity = json_object_get(pObject, "rarity");
 	if(!pRarity || pRarity->type != json_string || !BrainTeeRarityFromString(json_string_get(pRarity), DefOut.m_Rarity))
 		DefOut.m_Rarity = EBrainTeeRarity::COMMON;
@@ -51,9 +58,9 @@ bool CBrainTeeRegistry::ParseDefinition(const json_value *pObject, SBrainTeeDefi
 	if(pIncome && pIncome->type == json_integer)
 		DefOut.m_IncomePerSecond = std::max(0, (int)json_int_get(pIncome));
 
-	const json_value *pRainbowChance = json_object_get(pObject, "rainbow_chance");
-	if(pRainbowChance && pRainbowChance->type == json_integer)
-		DefOut.m_RainbowChance = std::clamp((int)json_int_get(pRainbowChance), 0, 100);
+	const json_value *pSpawnChance = json_object_get(pObject, "spawn_chance_percent");
+	if(pSpawnChance && pSpawnChance->type == json_integer)
+		DefOut.m_SpawnChancePercent = std::clamp((int)json_int_get(pSpawnChance), 0, 100);
 
 	const json_value *pHardSpawn = json_object_get(pObject, "hard_spawn");
 	if(pHardSpawn && (pHardSpawn->type == json_boolean || pHardSpawn->type == json_integer))

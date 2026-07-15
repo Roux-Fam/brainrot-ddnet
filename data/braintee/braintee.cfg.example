@@ -17,23 +17,27 @@ sv_braintee_file "braintee/braintees.json"
 #       "color_feet":        255,
 #       "rarity":            "Mythic",
 #       "cost":              50000,
-#       "income_per_second": 120,
-#       "rainbow_chance":    5,
-#       "hard_spawn":        true
+#       "income_per_second":     120,
+#       "spawn_chance_percent":  30,
+#       "hard_spawn":            true
 #     }
 #   ]
 # }
 #
+# Mutations currently use a low fixed spawn chance in the server code.
+# When a mutation triggers, Rainbow, Radiation and Fire are picked with equal chance.
+#
 # ---------------------------------------------------------------------------
 # Map tiles (game layer)
 # ---------------------------------------------------------------------------
-# 150  TILE_BRAINTEE_BASE           - base anchor
-# 152  TILE_BRAINTEE_DOOR_TOP       - door top marker (same X column as 153)
+# 159  TILE_BRAINTEE_BASE           - base anchor
+# 169  TILE_BRAINTEE_DOOR_TOP       - door top marker (same X column as 153)
 # 153  TILE_BRAINTEE_DOOR_BOTTOM    - door bottom marker (up to 7 tiles between top and bottom)
 # 154  TILE_BRAINTEE_BUTTON         - open door for 30 seconds (members only)
 # 155  TILE_BRAINTEE_SLOT           - brainrot slot
 # 156  TILE_BRAINTEE_SELL           - sell brainrot (70% of cost)
 # 157  TILE_BRAINTEE_RICH_HOOK      - hooking braintees here requires enough money
+# 170  TILE_BRAINTEE_BLOCKER        - permanent blocker for all players
 # 160  TILE_BRAINTEE_SPAWNER        - normal spawner (every 6s)
 # 161  TILE_BRAINTEE_HARD_SPAWNER   - rare hard_spawn pool + broadcast
 # 162  TILE_BRAINTEE_ADMIN_SPAWNER  - rcon-only marker

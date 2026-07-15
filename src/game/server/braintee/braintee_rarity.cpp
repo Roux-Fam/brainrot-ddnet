@@ -1,6 +1,11 @@
 #include "braintee_rarity.h"
 
+#include <base/color.h>
 #include <base/str.h>
+
+#include <algorithm>
+#include <cmath>
+#include <iterator>
 
 const char *BrainTeeRarityToString(EBrainTeeRarity Rarity)
 {
@@ -38,22 +43,26 @@ void BrainTeeFormatClan(char *pBuf, int BufSize, EBrainTeeRarity Rarity, int Cos
 
 int BrainTeeRainbowColor(int Tick, int HueOffset)
 {
-	const int Hue = ((Tick / 2) + HueOffset) % 360;
-	const float H = Hue / 60.0f;
-	const int I = (int)H;
-	const float F = H - I;
-	const int Q = (int)(255 * (1 - F));
-	const int T = (int)(255 * F);
+	const int HueTick = ((Tick + HueOffset) % 300 + 300) % 300;
+	const float Hue = HueTick / 300.0f;
+	return ColorHSLA(Hue, 1.0f, 0.55f).Pack(ColorHSLA::DARKEST_LGT);
+}
 
-	switch(I % 6)
-	{
-	case 0: return (255 << 16) | (T << 8) | 0;
-	case 1: return (Q << 16) | (255 << 8) | 0;
-	case 2: return (0 << 16) | (255 << 8) | T;
-	case 3: return (0 << 16) | (Q << 8) | 255;
-	case 4: return (T << 16) | (0 << 8) | 255;
-	default: return (255 << 16) | (0 << 8) | Q;
-	}
+int BrainTeeRadiationColor(int Tick, int HueOffset)
+{
+	const int Phase = ((Tick / 3) + HueOffset) % 120;
+	const int Wave = Phase < 60 ? Phase : 119 - Phase;
+	const float Lightness = 0.42f + (Wave / 59.0f) * 0.30f;
+	return ColorHSLA(1.0f / 3.0f, 1.0f, Lightness).Pack(ColorHSLA::DARKEST_LGT);
+}
+
+int BrainTeeFireColor(int Tick, int HueOffset)
+{
+	const int Phase = ((Tick / 2) + HueOffset) % 120;
+	const float Wave = (Phase < 60 ? Phase : 119 - Phase) / 59.0f;
+	const float Hue = 0.02f + Wave * 0.10f;
+	const float Lightness = 0.45f + Wave * 0.22f;
+	return ColorHSLA(Hue, 1.0f, Lightness).Pack(ColorHSLA::DARKEST_LGT);
 }
 
 bool BrainTeeRarityFromString(const char *pStr, EBrainTeeRarity &RarityOut)

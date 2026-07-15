@@ -1,20 +1,24 @@
 #ifndef GAME_SERVER_BRAINTEE_BRAINTEE_ACCOUNT_H
 #define GAME_SERVER_BRAINTEE_BRAINTEE_ACCOUNT_H
 
-#include <engine/shared/protocol.h>
+#include "braintee_definition.h"
 
+#include <base/net.h>
+
+#include <cstdint>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 class IStorage;
+class IServer;
 
 struct SBrainTeeSavedSlot
 {
 	char m_aDefinitionId[64] = "";
 	int m_SlotIndex = -1;
 	bool m_Purchased = false;
-	bool m_IsRainbow = false;
+	EBrainTeeMutation m_Mutation = EBrainTeeMutation::NONE;
 	int m_StoredBalance = 0;
 };
 
@@ -25,8 +29,32 @@ struct SBrainTeeAccount
 	int m_Balance = 0;
 	int m_BaseId = -1;
 	bool m_OwnsBase = false;
+	int m_BaseTimerUpgradeLevel = 0;
+	int m_HammerStrengthUpgradeLevel = 0;
+	int m_HammerCritChanceUpgradeLevel = 0;
+	int m_HammerCritPowerUpgradeLevel = 0;
+	int64_t m_HammerStrengthUntil = 0;
+	int64_t m_HammerCritChanceUntil = 0;
+	int64_t m_HammerCritPowerUntil = 0;
+	bool m_BaseShotgunPurchased = false;
+	bool m_BaseGrenadePurchased = false;
+	bool m_BaseLaserPurchased = false;
+	bool m_BaseShotgunEnabled = true;
+	bool m_BaseGrenadeEnabled = true;
+	bool m_BaseLaserEnabled = true;
+	int64_t m_WeaponVacuumUntil = 0;
+	int64_t m_WeaponSwapperUntil = 0;
+	int64_t m_WeaponHeliUntil = 0;
+	int64_t m_WeaponGorgoneUntil = 0;
+	bool m_WeaponVacuumEnabled = true;
+	bool m_WeaponSwapperEnabled = true;
+	bool m_WeaponHeliEnabled = true;
+	bool m_WeaponGorgoneEnabled = true;
 	int m_RespawnMode = 0;
+	bool m_AutoLogin = true;
 	int m_SessionClientId = -1;
+	char m_aAuthIp[48] = "";
+	char m_aTimeoutCode[64] = "";
 	char m_aTeamLeaderLogin[64] = "";
 	std::vector<std::string> m_Members;
 	std::vector<SBrainTeeSavedSlot> m_SavedBaseBrainTees;
@@ -53,6 +81,9 @@ public:
 
 	bool Register(const char *pLogin, const char *pPassword, std::string &ErrorOut);
 	bool Login(int ClientId, const char *pLogin, const char *pPassword, std::string &ErrorOut);
+	bool TryAutoLogin(int ClientId, const NETADDR *pAddr, const char *pTimeoutCode);
+	void UpdateSessionCredentials(int ClientId, const NETADDR *pAddr, const char *pTimeoutCode);
+	void ProcessDuplicateSessions(class IServer *pServer);
 	void Logout(int ClientId);
 	void OnDisconnect(int ClientId);
 
@@ -64,12 +95,35 @@ public:
 	bool IsLoggedIn(int ClientId) const;
 	int Balance(int ClientId) const;
 	bool AddBalance(const char *pLogin, int Amount);
+	bool SpendBalance(const char *pLogin, int Amount);
 	bool Transfer(const char *pFromLogin, const char *pToLogin, int Amount, std::string &ErrorOut);
 	bool SetBase(const char *pLogin, int BaseId);
 	bool ClearBaseOwnership(const char *pLogin);
 	bool SetSavedBaseBrainTees(const char *pLogin, const std::vector<SBrainTeeSavedSlot> &Slots);
 	const std::vector<SBrainTeeSavedSlot> *GetSavedBaseBrainTees(const char *pLogin) const;
+	bool SetBaseTimerUpgradeLevel(const char *pLogin, int Level);
+	bool SetHammerStrengthUpgradeLevel(const char *pLogin, int Level);
+	bool SetHammerCritChanceUpgradeLevel(const char *pLogin, int Level);
+	bool SetHammerCritPowerUpgradeLevel(const char *pLogin, int Level);
+	bool SetHammerStrengthUntil(const char *pLogin, int64_t Until);
+	bool SetHammerCritChanceUntil(const char *pLogin, int64_t Until);
+	bool SetHammerCritPowerUntil(const char *pLogin, int64_t Until);
+	bool SetBaseShotgunPurchased(const char *pLogin, bool Purchased);
+	bool SetBaseGrenadePurchased(const char *pLogin, bool Purchased);
+	bool SetBaseLaserPurchased(const char *pLogin, bool Purchased);
+	bool SetBaseShotgunEnabled(const char *pLogin, bool Enabled);
+	bool SetBaseGrenadeEnabled(const char *pLogin, bool Enabled);
+	bool SetBaseLaserEnabled(const char *pLogin, bool Enabled);
+	bool SetWeaponVacuumUntil(const char *pLogin, int64_t Until);
+	bool SetWeaponSwapperUntil(const char *pLogin, int64_t Until);
+	bool SetWeaponHeliUntil(const char *pLogin, int64_t Until);
+	bool SetWeaponGorgoneUntil(const char *pLogin, int64_t Until);
+	bool SetWeaponVacuumEnabled(const char *pLogin, bool Enabled);
+	bool SetWeaponSwapperEnabled(const char *pLogin, bool Enabled);
+	bool SetWeaponHeliEnabled(const char *pLogin, bool Enabled);
+	bool SetWeaponGorgoneEnabled(const char *pLogin, bool Enabled);
 	bool SetRespawnMode(const char *pLogin, int Mode);
+	bool SetAutoLogin(const char *pLogin, bool Enabled);
 	bool SendTeamInvite(const char *pOwnerLogin, const char *pMemberLogin, std::string &ErrorOut);
 	bool AcceptTeamInvite(int ClientId, const char *pFromLogin, std::string &ErrorOut);
 	bool DeclineTeamInvite(int ClientId, const char *pFromLogin, std::string &ErrorOut);

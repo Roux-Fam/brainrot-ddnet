@@ -3,6 +3,7 @@
 #include "laser.h"
 
 #include "character.h"
+#include <game/server/braintee/braintee_entity.h>
 
 #include <engine/shared/config.h>
 #include <engine/shared/protocol.h>
@@ -45,8 +46,10 @@ bool CLaser::HitCharacter(vec2 From, vec2 To)
 	static const vec2 StackedLaserShotgunBugSpeed = vec2(-2147483648.0f, -2147483648.0f);
 	SyncInteractState();
 	vec2 At;
+	vec2 BrainTeeAt;
 	CCharacter *pOwnerChar = GameServer()->GetPlayerChar(m_Owner);
 	CCharacter *pHit;
+	CBrainTeeEntity *pHitBrainTee = nullptr;
 	bool pDontHitSelf = g_Config.m_SvOldLaser || (m_Bounces == 0 && !m_WasTele);
 
 	if(pOwnerChar ? (!pOwnerChar->LaserHitDisabled() && m_Type == WEAPON_LASER) || (!pOwnerChar->ShotgunHitDisabled() && m_Type == WEAPON_SHOTGUN) : g_Config.m_SvHit)
@@ -54,48 +57,58 @@ bool CLaser::HitCharacter(vec2 From, vec2 To)
 	else
 		pHit = GameWorld()->IntersectCharacter(m_Pos, To, 0.f, At, pDontHitSelf ? pOwnerChar : nullptr, m_Owner, pOwnerChar);
 
-	if(!pHit || !m_InteractState.CanHit(GameServer(), pHit->GetPlayer()->GetCid()))
+	if(m_Type == WEAPON_SHOTGUN)
+	{
+		pHitBrainTee = static_cast<CBrainTeeEntity *>(GameWorld()->IntersectEntity(m_Pos, To, 0.f, CGameWorld::ENTTYPE_BRAINTEE, BrainTeeAt));
+		if(pHitBrainTee && (!pHitBrainTee->CanBeHitBy(m_Owner) || !pHitBrainTee->CanReceiveWeaponImpulse()))
+			pHitBrainTee = nullptr;
+	}
+
+	if(pHit && !m_InteractState.CanHit(GameServer(), pHit->GetPlayer()->GetCid()))
+		pHit = nullptr;
+
+	if(pHit && pHitBrainTee && distance(m_Pos, BrainTeeAt) < distance(m_Pos, At))
+		pHit = nullptr;
+
+	if(!pHit && !pHitBrainTee)
 		return false;
 	m_From = From;
-	m_Pos = At;
+	m_Pos = pHit ? At : BrainTeeAt;
 	m_Energy = -1;
 	if(m_Type == WEAPON_SHOTGUN)
 	{
 		float Strength = TuningList()[m_TuneZone].m_ShotgunStrength;
-		const vec2 &HitPos = pHit->Core()->m_Pos;
-		if(!g_Config.m_SvOldLaser)
+		if(pHit)
 		{
-			if(m_PrevPos != HitPos)
+			const vec2 &HitPos = pHit->Core()->m_Pos;
+			if(!g_Config.m_SvOldLaser)
 			{
-				pHit->AddVelocity(normalize(m_PrevPos - HitPos) * Strength);
+				if(m_PrevPos != HitPos)
+					pHit->AddVelocity(normalize(m_PrevPos - HitPos) * Strength);
+				else
+					pHit->SetRawVelocity(StackedLaserShotgunBugSpeed);
+			}
+			else if(g_Config.m_SvOldLaser && pOwnerChar)
+			{
+				if(pOwnerChar->Core()->m_Pos != HitPos)
+					pHit->AddVelocity(normalize(pOwnerChar->Core()->m_Pos - HitPos) * Strength);
+				else
+					pHit->SetRawVelocity(StackedLaserShotgunBugSpeed);
 			}
 			else
-			{
-				pHit->SetRawVelocity(StackedLaserShotgunBugSpeed);
-			}
+				pHit->ApplyMoveRestrictions();
 		}
-		else if(g_Config.m_SvOldLaser && pOwnerChar)
-		{
-			if(pOwnerChar->Core()->m_Pos != HitPos)
-			{
-				pHit->AddVelocity(normalize(pOwnerChar->Core()->m_Pos - HitPos) * Strength);
-			}
-			else
-			{
-				pHit->SetRawVelocity(StackedLaserShotgunBugSpeed);
-			}
-		}
-		else
-		{
-			// Re-apply move restrictions as a part of 'shotgun bug' reproduction
-			pHit->ApplyMoveRestrictions();
-		}
+		else if(!g_Config.m_SvOldLaser)
+			pHitBrainTee->ApplyShotgunImpulse(m_PrevPos, Strength);
+		else if(pOwnerChar)
+			pHitBrainTee->ApplyShotgunImpulse(pOwnerChar->Core()->m_Pos, Strength);
 	}
 	else if(m_Type == WEAPON_LASER)
 	{
 		pHit->Unfreeze();
 	}
-	pHit->TakeDamage(vec2(0, 0), 0, m_Owner, m_Type);
+	if(pHit)
+		pHit->TakeDamage(vec2(0, 0), 0, m_Owner, m_Type);
 	return true;
 }
 

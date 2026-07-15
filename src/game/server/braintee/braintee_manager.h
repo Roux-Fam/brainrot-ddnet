@@ -12,6 +12,7 @@
 
 #include <base/vmath.h>
 
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -80,6 +81,10 @@ class CBrainTeeManager
 	void ProcessIncome();
 	void ProcessSellTiles();
 	void ProcessUnpinPlacement();
+	void ProcessSessionIntegrity();
+	void ProcessBaseWeaponLoadouts();
+	void UpdateBaseWeaponLoadout(int ClientId);
+	void CollectMoneyOnHit(CCharacter *pPlayer, CBrainTeeEntity *pEntity);
 	void ProcessCarryDrop(int ClientId);
 	void ProcessStolenReturns();
 	void ProcessClaimedRelease();
@@ -95,7 +100,7 @@ class CBrainTeeManager
 	bool ReturnCarriedBrainTee(int ClientId);
 	bool SpawnCarriedBrainTee(const SBrainTeeMountState &Mount, int BaseId, int SlotIndex, int CarrierClientId, bool TransferOwnershipToCarrier = false);
 	void SellBrainTee(CBrainTeeEntity *pEntity, const char *pBaseOwnerLogin, int NotifyClientId = -1);
-	bool SpawnDefinitionAt(const SBrainTeeDefinition &Def, vec2 Pos, bool IsRainbow, bool Broadcast);
+	bool SpawnDefinitionAt(const SBrainTeeDefinition &Def, vec2 Pos, EBrainTeeMutation Mutation, bool Broadcast);
 
 public:
 	void Init(CGameContext *pGameContext);
@@ -110,6 +115,50 @@ public:
 	bool SpawnById(const char *pId, vec2 Pos, bool Broadcast = false);
 	bool SpawnHard(vec2 Pos);
 	bool GiveMoney(int ClientId, int Amount);
+	int MaxUpgradeLevel() const;
+	int BaseTimerUpgradeLevel(int ClientId) const;
+	int HammerStrengthUpgradeLevel(int ClientId) const;
+	int HammerCritChanceUpgradeLevel(int ClientId) const;
+	int HammerCritPowerUpgradeLevel(int ClientId) const;
+	int BaseTimerUpgradeCostForLevel(int Level) const;
+	int HammerStrengthUpgradeCostForLevel(int Level) const;
+	int HammerCritChanceUpgradeCostForLevel(int Level) const;
+	int HammerCritPowerUpgradeCostForLevel(int Level) const;
+	int BaseDoorCloseSecondsForLevel(int Level) const;
+	int HammerStrengthPercentForLevel(int Level) const;
+	int HammerCritChancePercentForLevel(int Level) const;
+	int HammerCritPowerPercentForLevel(int Level) const;
+	bool HasBaseShotgun(int ClientId) const;
+	bool HasBaseGrenade(int ClientId) const;
+	bool HasBaseLaser(int ClientId) const;
+	bool BaseShotgunEnabled(int ClientId) const;
+	bool BaseGrenadeEnabled(int ClientId) const;
+	bool BaseLaserEnabled(int ClientId) const;
+	int BaseShotgunCost() const;
+	int BaseGrenadeCost() const;
+	int BaseLaserCost() const;
+	int CustomWeaponCost(const char *pWeapon) const;
+	bool HasCustomWeapon(int ClientId, const char *pWeapon) const;
+	bool CustomWeaponEnabled(int ClientId, const char *pWeapon) const;
+	int64_t CustomWeaponUntil(int ClientId, const char *pWeapon) const;
+	int64_t HammerStrengthUntil(int ClientId) const;
+	int64_t HammerCritChanceUntil(int ClientId) const;
+	int64_t HammerCritPowerUntil(int ClientId) const;
+	int BaseDoorCloseSecondsForLogin(const char *pOwnerLogin) const;
+	float HammerStrengthMultiplier(int ClientId) const;
+	float HammerHitMultiplier(int ClientId, bool *pCritical = nullptr) const;
+	bool BuyBaseTimerUpgrade(int ClientId, std::string &ErrorOut);
+	bool BuyHammerStrengthUpgrade(int ClientId, std::string &ErrorOut);
+	bool BuyHammerCritChanceUpgrade(int ClientId, std::string &ErrorOut);
+	bool BuyHammerCritPowerUpgrade(int ClientId, std::string &ErrorOut);
+	bool BuyBaseShotgun(int ClientId, std::string &ErrorOut);
+	bool BuyBaseGrenade(int ClientId, std::string &ErrorOut);
+	bool BuyBaseLaser(int ClientId, std::string &ErrorOut);
+	bool BuyCustomWeapon(int ClientId, const char *pWeapon, std::string &ErrorOut);
+	bool ToggleBaseShotgunEnabled(int ClientId, std::string &ErrorOut);
+	bool ToggleBaseGrenadeEnabled(int ClientId, std::string &ErrorOut);
+	bool ToggleBaseLaserEnabled(int ClientId, std::string &ErrorOut);
+	bool ToggleCustomWeaponEnabled(int ClientId, const char *pWeapon, std::string &ErrorOut);
 	bool SetBaseForClient(int ClientId, int BaseId);
 	bool PlaceCarriedAt(int ClientId, int BaseId, int SlotIndex);
 	void ReleaseVirtualClientId(int ClientId);
@@ -119,7 +168,10 @@ public:
 
 	void Tick();
 	void OnPlayerDeath(int ClientId);
+	void OnPlayerLogout(int ClientId);
 	void OnPlayerDisconnect(int ClientId);
+	void OnTimeoutCode(int ClientId, const char *pTimeoutCode);
+	void OnPlayerLoggedIn(int ClientId, const char *pLogin);
 	void OnEntityDestroyed(CBrainTeeEntity *pEntity);
 	void OnPlayerHooked(int ClientId, int HookedId);
 	void OnPlayerHammerHit(CCharacter *pPlayer, CBrainTeeEntity *pEntity);

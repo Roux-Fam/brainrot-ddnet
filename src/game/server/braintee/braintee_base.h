@@ -10,6 +10,7 @@
 class CGameContext;
 class CCollision;
 class CBrainTeeAccountManager;
+class CEntity;
 
 class CDoor;
 
@@ -31,11 +32,13 @@ struct SBrainTeeBase
 	bool m_HasButton = false;
 	vec2 m_SellPos = vec2(0, 0);
 	bool m_HasSell = false;
+	std::vector<vec2> m_vBlockers;
 	char m_aOwnerLogin[64] = "";
 	std::vector<std::string> m_Members;
 	bool m_DoorClosed = false;
 	int m_DoorCloseUntilTick = 0;
 	CDoor *m_pDoor = nullptr;
+	CEntity *m_pDoorTimer = nullptr;
 	int m_DoorSwitchNumber = 0;
 };
 
@@ -77,7 +80,7 @@ public:
 	bool CanUseBase(int BaseId, const char *pLogin) const;
 	bool CanAccess(int BaseId, const char *pLogin) const;
 	int BaseIdForOwner(const char *pLogin) const;
-	void OnButtonHit(int BaseId);
+	void OnButtonHit(int BaseId, int CloseSeconds);
 	void SetDoorClosed(int BaseId, bool Closed);
 	void SpawnDoorEntities();
 	bool IsDoorClosed(int BaseId) const;

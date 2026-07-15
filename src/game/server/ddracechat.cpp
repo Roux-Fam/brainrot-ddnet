@@ -2136,6 +2136,78 @@ void CGameContext::ConPracticeGrenade(IConsole::IResult *pResult, void *pUserDat
 		ConGrenade(pResult, pUserData);
 }
 
+void CGameContext::ConPracticeVacuum(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = (CGameContext *)pUserData;
+	if(g_Config.m_SvTestingCommands && pSelf->GetPlayerChar(pResult->m_ClientId))
+	{
+		ConVacuum(pResult, pUserData);
+		return;
+	}
+	if(pSelf->GetPracticeCharacter(pResult))
+		ConVacuum(pResult, pUserData);
+}
+
+void CGameContext::ConPracticeUnVacuum(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = (CGameContext *)pUserData;
+	if(g_Config.m_SvTestingCommands && pSelf->GetPlayerChar(pResult->m_ClientId))
+	{
+		ConUnVacuum(pResult, pUserData);
+		return;
+	}
+	if(pSelf->GetPracticeCharacter(pResult))
+		ConUnVacuum(pResult, pUserData);
+}
+
+void CGameContext::ConPracticeFrostNinja(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = (CGameContext *)pUserData;
+	if(g_Config.m_SvTestingCommands && pSelf->GetPlayerChar(pResult->m_ClientId))
+	{
+		ConFrostNinja(pResult, pUserData);
+		return;
+	}
+	if(pSelf->GetPracticeCharacter(pResult))
+		ConFrostNinja(pResult, pUserData);
+}
+
+void CGameContext::ConPracticeUnFrostNinja(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = (CGameContext *)pUserData;
+	if(g_Config.m_SvTestingCommands && pSelf->GetPlayerChar(pResult->m_ClientId))
+	{
+		ConUnFrostNinja(pResult, pUserData);
+		return;
+	}
+	if(pSelf->GetPracticeCharacter(pResult))
+		ConUnFrostNinja(pResult, pUserData);
+}
+
+void CGameContext::ConPracticeSwapHammer(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = (CGameContext *)pUserData;
+	if(g_Config.m_SvTestingCommands && pSelf->GetPlayerChar(pResult->m_ClientId))
+	{
+		ConSwapHammer(pResult, pUserData);
+		return;
+	}
+	if(pSelf->GetPracticeCharacter(pResult))
+		ConSwapHammer(pResult, pUserData);
+}
+
+void CGameContext::ConPracticeUnSwapHammer(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = (CGameContext *)pUserData;
+	if(g_Config.m_SvTestingCommands && pSelf->GetPlayerChar(pResult->m_ClientId))
+	{
+		ConUnSwapHammer(pResult, pUserData);
+		return;
+	}
+	if(pSelf->GetPracticeCharacter(pResult))
+		ConUnSwapHammer(pResult, pUserData);
+}
+
 void CGameContext::ConPracticeLaser(IConsole::IResult *pResult, void *pUserData)
 {
 	CGameContext *pSelf = (CGameContext *)pUserData;

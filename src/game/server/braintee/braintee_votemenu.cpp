@@ -1,0 +1,1271 @@
+#include "braintee_votemenu.h"
+
+#include "braintee_account.h"
+#include "braintee_debug.h"
+#include "braintee_definition.h"
+#include "braintee_manager.h"
+
+#include <engine/server.h>
+#include <engine/shared/config.h>
+#include <engine/shared/protocol.h>
+
+#include <game/server/gamecontext.h>
+#include <game/server/player.h>
+#include <game/voting.h>
+
+#include <base/str.h>
+#include <base/time.h>
+
+#include <algorithm>
+
+static const char *SETTINGS_AUTO_LOGIN = "Auto Login";
+static const char *SETTINGS_RESPAWN_BASE = "Respawn at Base";
+static const char *SETTINGS_LOGOUT = "Logout";
+
+static const char *SHOP_BASE_PAGE = "Base";
+static const char *SHOP_WEAPONS_PAGE = "Weapons";
+static const char *SHOP_STATS_PAGE = "Stats";
+static const char *SHOP_BASE_SHOTGUN_PAGE = "Base Shotgun";
+static const char *SHOP_BASE_GRENADE_PAGE = "Base Grenade";
+static const char *SHOP_BASE_LASER_PAGE = "Base Laser";
+static const char *SHOP_BASE_TIMER_PAGE = "Base Timer Upgrade";
+static const char *SHOP_HAMMER_STRENGTH_PAGE = "Hammer Strength Upgrade";
+static const char *SHOP_HAMMER_CRIT_CHANCE_PAGE = "Hammer Crit Chance";
+static const char *SHOP_HAMMER_CRIT_POWER_PAGE = "Hammer Crit Power";
+static const char *SHOP_WEAPON_VACUUM_PAGE = "Vacuum";
+static const char *SHOP_WEAPON_SWAPPER_PAGE = "Swapper";
+static const char *SHOP_WEAPON_HELI_PAGE = "Heli";
+static const char *SHOP_WEAPON_GORGONE_PAGE = "Gorgone";
+static const char *SHOP_BUY = "Buy";
+static const char *INVENTORY_BASE_SHOTGUN = "Base Shotgun";
+static const char *INVENTORY_BASE_GRENADE = "Base Grenade";
+static const char *INVENTORY_BASE_LASER = "Base Laser";
+static const char *INVENTORY_WEAPON_VACUUM = "Vacuum";
+static const char *INVENTORY_WEAPON_SWAPPER = "Swapper";
+static const char *INVENTORY_WEAPON_HELI = "Heli";
+static const char *INVENTORY_WEAPON_GORGONE = "Gorgone";
+
+static const char *MAIN_MENU_PAGE = "Main Menu";
+static const char *BACKPAGE = "Back";
+
+static const char *SkipVoteMenuPrefixes(const char *pDesc)
+{
+	if(!pDesc)
+		return nullptr;
+
+	static const char *const s_apPrefixes[] = {"* ", "- ", "> ", "| "};
+	for(const char *pPrefix : s_apPrefixes)
+	{
+		if(str_startswith(pDesc, pPrefix))
+			return pDesc + str_length(pPrefix);
+	}
+
+	if(str_startswith(pDesc, "--- "))
+	{
+		const char *pEnd = str_find(pDesc + 4, " ---");
+		if(pEnd)
+			return nullptr;
+	}
+
+	if(pDesc[0] == '|')
+		return nullptr;
+
+	return pDesc;
+}
+
+static bool VoteOptionMatches(const char *pVote, const char *pOption)
+{
+	if(!pVote || !pOption)
+		return false;
+	if(str_comp(pVote, pOption) == 0)
+		return true;
+	return str_endswith(pVote, pOption) != nullptr;
+}
+
+static void FormatCompactBalance(int Balance, char *pBuf, int BufSize)
+{
+	const bool Negative = Balance < 0;
+	long long AbsBalance = Balance;
+	if(AbsBalance < 0)
+		AbsBalance = -AbsBalance;
+
+	static const char *const s_apSuffixes[] = {"", "k", "M", "B"};
+	long long Divisor = 1;
+	int Suffix = 0;
+	while(Suffix < 3 && AbsBalance >= Divisor * 1000)
+	{
+		Divisor *= 1000;
+		Suffix++;
+	}
+
+	if(Suffix == 0)
+	{
+		str_format(pBuf, BufSize, "%d", Balance);
+		return;
+	}
+
+	const long long Tenths = (AbsBalance * 10 + Divisor / 2) / Divisor;
+	if(Tenths >= 100 || Tenths % 10 == 0)
+		str_format(pBuf, BufSize, "%s%lld%s", Negative ? "-" : "", (Tenths + 5) / 10, s_apSuffixes[Suffix]);
+	else
+		str_format(pBuf, BufSize, "%s%lld.%lld%s", Negative ? "-" : "", Tenths / 10, Tenths % 10, s_apSuffixes[Suffix]);
+}
+
+static void FormatRemainingTime(int64_t Until, char *pBuf, int BufSize)
+{
+	const int64_t Left = Until - time_timestamp();
+	if(Left <= 0)
+	{
+		str_copy(pBuf, "expired", BufSize);
+		return;
+	}
+
+	const int64_t Days = Left / (24 * 60 * 60);
+	const int64_t Hours = (Left / (60 * 60)) % 24;
+	if(Days > 0)
+		str_format(pBuf, BufSize, "%lldd %lldh", (long long)Days, (long long)Hours);
+	else
+		str_format(pBuf, BufSize, "%lldh", (long long)((Left + 60 * 60 - 1) / (60 * 60)));
+}
+
+static const char *MutationName(EBrainTeeMutation Mutation)
+{
+	switch(Mutation)
+	{
+	case EBrainTeeMutation::RAINBOW: return "Rainbow";
+	case EBrainTeeMutation::RADIATION: return "Radiation";
+	case EBrainTeeMutation::FIRE: return "Fire";
+	case EBrainTeeMutation::NONE:
+	default: return "None";
+	}
+}
+
+void CBrainTeeVoteMenu::Init(CGameContext *pGameContext)
+{
+	BrainTeeDbg("VoteMenu Init");
+	m_pGameContext = pGameContext;
+	str_copy(m_aPages[PAGE_MAIN], "Main Menu");
+	str_copy(m_aPages[PAGE_SETTINGS], "Settings");
+	str_copy(m_aPages[PAGE_SHOP], "Shop");
+	str_copy(m_aPages[PAGE_INVENTORY], "Inventory");
+	str_copy(m_aPages[PAGE_ADMIN], "Admin");
+}
+
+int CBrainTeeVoteMenu::GetPage(int ClientId) const
+{
+	if(ClientId < 0 || ClientId >= MAX_CLIENTS)
+		return PAGE_MAIN;
+	return m_aClientData[ClientId].m_Page;
+}
+
+int CBrainTeeVoteMenu::GetShopSubPage(int ClientId) const
+{
+	if(ClientId < 0 || ClientId >= MAX_CLIENTS)
+		return SUB_SHOP_MENU;
+	return m_aClientData[ClientId].m_ShopSubPage;
+}
+
+void CBrainTeeVoteMenu::SetPage(int ClientId, int Page)
+{
+	if(ClientId < 0 || ClientId >= MAX_CLIENTS || Page < 0 || Page >= NUM_BRAINTEE_VOTE_PAGES)
+		return;
+	BrainTeeDbg("VoteMenu SetPage: client %d %d -> %d", ClientId, m_aClientData[ClientId].m_Page, Page);
+	m_aClientData[ClientId].m_Page = Page;
+	if(Page != PAGE_INVENTORY)
+		m_aClientData[ClientId].m_SelectedBrainTeeSlot = -1;
+}
+
+void CBrainTeeVoteMenu::SetShopSubPage(int ClientId, int SubPage)
+{
+	if(ClientId < 0 || ClientId >= MAX_CLIENTS)
+		return;
+	BrainTeeDbg("VoteMenu SetShopSubPage: client %d %d -> %d", ClientId, m_aClientData[ClientId].m_ShopSubPage, SubPage);
+	m_aClientData[ClientId].m_ShopSubPage = SubPage;
+}
+
+bool CBrainTeeVoteMenu::IsPageAllowed(int ClientId, int Page) const
+{
+	if(!m_pGameContext || ClientId < 0 || ClientId >= MAX_CLIENTS)
+		return false;
+	if(m_pGameContext->Server()->ClientSlotEmpty(ClientId) || !m_pGameContext->m_apPlayers[ClientId])
+		return false;
+	if(Page < 0 || Page >= NUM_BRAINTEE_VOTE_PAGES)
+		return false;
+
+	if(Page == PAGE_MAIN || Page == PAGE_SETTINGS || Page == PAGE_SHOP)
+		return true;
+
+	if(Page == PAGE_INVENTORY)
+		return true;
+
+	if(Page == PAGE_ADMIN && m_pGameContext->Server()->GetAuthedState(ClientId) >= AUTHED_MOD)
+		return true;
+
+	return false;
+}
+
+void CBrainTeeVoteMenu::AddVoteImpl(const char *pDesc)
+{
+	m_vDescriptions.emplace_back(pDesc);
+}
+
+void CBrainTeeVoteMenu::AddVoteText(const char *pDesc, EBrainTeeVotePrefix Prefix)
+{
+	const char *pPrefixes[] = {"", "> ", "| "};
+
+	if((int)Prefix <= (int)EBrainTeeVotePrefix::NONE || (int)Prefix > (int)EBrainTeeVotePrefix::LINE)
+	{
+		AddVoteImpl(pDesc);
+		return;
+	}
+
+	char aBuf[VOTE_DESC_LENGTH];
+	str_format(aBuf, sizeof(aBuf), "%s%s", pPrefixes[(int)Prefix], pDesc);
+	AddVoteImpl(aBuf);
+}
+
+void CBrainTeeVoteMenu::AddVoteSubheader(const char *pDesc)
+{
+	char aBuf[VOTE_DESC_LENGTH];
+	str_format(aBuf, sizeof(aBuf), "--- %s ---", pDesc);
+	AddVoteText(aBuf);
+}
+
+void CBrainTeeVoteMenu::AddVoteCheckBox(const char *pDesc, bool Checked)
+{
+	char aBuf[VOTE_DESC_LENGTH];
+	str_format(aBuf, sizeof(aBuf), "%s %s", Checked ? "[x]" : "[ ]", pDesc);
+	AddVoteText(aBuf);
+}
+
+void CBrainTeeVoteMenu::SendVotes(int ClientId, const std::vector<std::string> &vDescriptions)
+{
+	const int NumVotesToSend = (int)vDescriptions.size();
+	int TotalVotesSent = 0;
+
+	BrainTeeDbg("VoteMenu SendVotes: client %d begin count=%d", ClientId, NumVotesToSend);
+	CNetMsg_Sv_VoteOptionGroupStart StartMsg;
+	m_pGameContext->Server()->SendPackMsg(&StartMsg, MSGFLAG_VITAL, ClientId);
+
+	while(TotalVotesSent < NumVotesToSend)
+	{
+		const int VotesLeft = std::min(NumVotesToSend - TotalVotesSent, 15);
+
+		CNetMsg_Sv_VoteOptionListAdd OptionMsg;
+		OptionMsg.m_pDescription0 = "";
+		OptionMsg.m_pDescription1 = "";
+		OptionMsg.m_pDescription2 = "";
+		OptionMsg.m_pDescription3 = "";
+		OptionMsg.m_pDescription4 = "";
+		OptionMsg.m_pDescription5 = "";
+		OptionMsg.m_pDescription6 = "";
+		OptionMsg.m_pDescription7 = "";
+		OptionMsg.m_pDescription8 = "";
+		OptionMsg.m_pDescription9 = "";
+		OptionMsg.m_pDescription10 = "";
+		OptionMsg.m_pDescription11 = "";
+		OptionMsg.m_pDescription12 = "";
+		OptionMsg.m_pDescription13 = "";
+		OptionMsg.m_pDescription14 = "";
+
+		for(int i = 0; i < VotesLeft; i++)
+		{
+			const char *pDesc = vDescriptions.at(TotalVotesSent + i).c_str();
+			switch(i)
+			{
+			case 0: OptionMsg.m_pDescription0 = pDesc; break;
+			case 1: OptionMsg.m_pDescription1 = pDesc; break;
+			case 2: OptionMsg.m_pDescription2 = pDesc; break;
+			case 3: OptionMsg.m_pDescription3 = pDesc; break;
+			case 4: OptionMsg.m_pDescription4 = pDesc; break;
+			case 5: OptionMsg.m_pDescription5 = pDesc; break;
+			case 6: OptionMsg.m_pDescription6 = pDesc; break;
+			case 7: OptionMsg.m_pDescription7 = pDesc; break;
+			case 8: OptionMsg.m_pDescription8 = pDesc; break;
+			case 9: OptionMsg.m_pDescription9 = pDesc; break;
+			case 10: OptionMsg.m_pDescription10 = pDesc; break;
+			case 11: OptionMsg.m_pDescription11 = pDesc; break;
+			case 12: OptionMsg.m_pDescription12 = pDesc; break;
+			case 13: OptionMsg.m_pDescription13 = pDesc; break;
+			case 14: OptionMsg.m_pDescription14 = pDesc; break;
+			}
+		}
+
+		OptionMsg.m_NumOptions = VotesLeft;
+		BrainTeeDbg("VoteMenu SendVotes: client %d sending chunk offset=%d count=%d", ClientId, TotalVotesSent, VotesLeft);
+		m_pGameContext->Server()->SendPackMsg(&OptionMsg, MSGFLAG_VITAL, ClientId);
+		TotalVotesSent += VotesLeft;
+	}
+
+	CNetMsg_Sv_VoteOptionGroupEnd EndMsg;
+	m_pGameContext->Server()->SendPackMsg(&EndMsg, MSGFLAG_VITAL | MSGFLAG_FLUSH, ClientId);
+	BrainTeeDbg("VoteMenu SendVotes: client %d done", ClientId);
+}
+
+void CBrainTeeVoteMenu::PrepareMainMenu(int ClientId)
+{
+	CBrainTeeAccountManager *pAccounts = m_pGameContext->BrainTeeManager()->Accounts();
+	const SBrainTeeAccount *pAcc = pAccounts->GetByClient(ClientId);
+	IServer *pServer = m_pGameContext->Server();
+
+	char aBuf[VOTE_DESC_LENGTH];
+	if(!pAcc)
+	{
+		AddVoteText("You are not logged in.");
+		AddVoteSeparator();
+		AddVoteText("Use /register <login> <password>");
+		AddVoteText("Use /login <login> <password>");
+		AddVoteSeparator();
+	}
+	else
+	{
+		char aBalance[32];
+		FormatCompactBalance(pAcc->m_Balance, aBalance, sizeof(aBalance));
+
+		AddVoteText("Profile", EBrainTeeVotePrefix::NONE);
+		str_format(aBuf, sizeof(aBuf), "Login: %s", pAcc->m_aLogin);
+		AddVoteText(aBuf, EBrainTeeVotePrefix::LINE);
+		str_format(aBuf, sizeof(aBuf), "Name: %s", pServer->ClientName(ClientId));
+		AddVoteText(aBuf, EBrainTeeVotePrefix::LINE);
+		str_format(aBuf, sizeof(aBuf), "Balance: %s", aBalance);
+		AddVoteText(aBuf, EBrainTeeVotePrefix::LINE);
+		AddVoteSeparator();
+	}
+
+	for(int i = 0; i < NUM_BRAINTEE_VOTE_PAGES; i++)
+	{
+		if(!IsPageAllowed(ClientId, i) || i == PAGE_MAIN)
+			continue;
+
+		char aPage[VOTE_DESC_LENGTH];
+		str_copy(aPage, m_aPages[i]);
+		AddVoteText(aPage, EBrainTeeVotePrefix::ARROWHEAD);
+	}
+}
+
+void CBrainTeeVoteMenu::PrepareSettings(int ClientId)
+{
+	CBrainTeeAccountManager *pAccounts = m_pGameContext->BrainTeeManager()->Accounts();
+	const SBrainTeeAccount *pAcc = pAccounts->GetByClient(ClientId);
+
+	AddVoteSubheader("Account Settings");
+	if(pAcc)
+	{
+		AddVoteCheckBox(SETTINGS_AUTO_LOGIN, pAcc->m_AutoLogin);
+		AddVoteCheckBox(SETTINGS_RESPAWN_BASE, pAcc->m_RespawnMode == 1);
+		AddVoteSeparator();
+		AddVoteText(SETTINGS_LOGOUT);
+	}
+	else
+	{
+		AddVoteText("Login to change account settings.");
+		AddVoteSeparator();
+		AddVoteText("Use /register and /login in chat.");
+	}
+}
+
+void CBrainTeeVoteMenu::PrepareShop(int ClientId)
+{
+	const int SubPage = GetShopSubPage(ClientId);
+	CBrainTeeManager *pManager = m_pGameContext->BrainTeeManager();
+	const bool LoggedIn = pManager->Accounts()->GetByClient(ClientId) != nullptr;
+
+	if(SubPage == SUB_SHOP_BASE)
+	{
+		AddVoteSubheader("base");
+		AddVoteText(SHOP_BASE_SHOTGUN_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
+		AddVoteText(SHOP_BASE_GRENADE_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
+		AddVoteText(SHOP_BASE_LASER_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
+		AddVoteText(SHOP_BASE_TIMER_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
+		return;
+	}
+	if(SubPage == SUB_SHOP_BASE_SHOTGUN)
+	{
+		char aBuf[VOTE_DESC_LENGTH];
+		char aCost[32];
+		FormatCompactBalance(pManager->BaseShotgunCost(), aCost, sizeof(aCost));
+		AddVoteSubheader("base shotgun");
+		AddVoteText("Unlocks auto-shotgun on your own base.");
+		AddVoteText("When enabled in inventory, entering your base gives shotgun.");
+		str_format(aBuf, sizeof(aBuf), "Status: %s", pManager->HasBaseShotgun(ClientId) ? "Purchased" : "Not purchased");
+		AddVoteText(aBuf);
+		str_format(aBuf, sizeof(aBuf), "Cost: %s", aCost);
+		AddVoteText(aBuf);
+		if(!pManager->HasBaseShotgun(ClientId))
+		{
+			if(LoggedIn)
+				AddVoteText(SHOP_BUY, EBrainTeeVotePrefix::ARROWHEAD);
+			else
+				AddVoteText("Login to buy upgrades.");
+		}
+		return;
+	}
+	if(SubPage == SUB_SHOP_BASE_GRENADE)
+	{
+		char aBuf[VOTE_DESC_LENGTH];
+		char aCost[32];
+		FormatCompactBalance(pManager->BaseGrenadeCost(), aCost, sizeof(aCost));
+		AddVoteSubheader("base grenade");
+		AddVoteText("Unlocks auto-grenade on your own base.");
+		AddVoteText("When enabled in inventory, entering your base gives grenade.");
+		str_format(aBuf, sizeof(aBuf), "Status: %s", pManager->HasBaseGrenade(ClientId) ? "Purchased" : "Not purchased");
+		AddVoteText(aBuf);
+		str_format(aBuf, sizeof(aBuf), "Cost: %s", aCost);
+		AddVoteText(aBuf);
+		if(!pManager->HasBaseGrenade(ClientId))
+		{
+			if(LoggedIn)
+				AddVoteText(SHOP_BUY, EBrainTeeVotePrefix::ARROWHEAD);
+			else
+				AddVoteText("Login to buy upgrades.");
+		}
+		return;
+	}
+	if(SubPage == SUB_SHOP_BASE_LASER)
+	{
+		char aBuf[VOTE_DESC_LENGTH];
+		char aCost[32];
+		FormatCompactBalance(pManager->BaseLaserCost(), aCost, sizeof(aCost));
+		AddVoteSubheader("base laser");
+		AddVoteText("Unlocks auto-laser on your own base.");
+		AddVoteText("When enabled in inventory, entering your base gives laser.");
+		str_format(aBuf, sizeof(aBuf), "Status: %s", pManager->HasBaseLaser(ClientId) ? "Purchased" : "Not purchased");
+		AddVoteText(aBuf);
+		str_format(aBuf, sizeof(aBuf), "Cost: %s", aCost);
+		AddVoteText(aBuf);
+		if(!pManager->HasBaseLaser(ClientId))
+		{
+			if(LoggedIn)
+				AddVoteText(SHOP_BUY, EBrainTeeVotePrefix::ARROWHEAD);
+			else
+				AddVoteText("Login to buy upgrades.");
+		}
+		return;
+	}
+	if(SubPage == SUB_SHOP_BASE_TIMER)
+	{
+		const int Level = pManager->BaseTimerUpgradeLevel(ClientId);
+		const int NextLevel = Level + 1;
+		const int Cost = pManager->BaseTimerUpgradeCostForLevel(NextLevel);
+
+		char aBuf[VOTE_DESC_LENGTH];
+		AddVoteSubheader("base timer");
+		AddVoteText("Upgrade: base door timer");
+		AddVoteText("The base door stays closed longer after button hit.");
+		str_format(aBuf, sizeof(aBuf), "Level: %d/%d", Level, pManager->MaxUpgradeLevel());
+		AddVoteText(aBuf);
+		str_format(aBuf, sizeof(aBuf), "Current: %d sec", pManager->BaseDoorCloseSecondsForLevel(Level));
+		AddVoteText(aBuf);
+		if(Cost >= 0)
+		{
+			char aCost[32];
+			FormatCompactBalance(Cost, aCost, sizeof(aCost));
+			str_format(aBuf, sizeof(aBuf), "Next: %d sec", pManager->BaseDoorCloseSecondsForLevel(NextLevel));
+			AddVoteText(aBuf);
+			str_format(aBuf, sizeof(aBuf), "Cost: %s", aCost);
+			AddVoteText(aBuf);
+			if(LoggedIn)
+				AddVoteText(SHOP_BUY, EBrainTeeVotePrefix::ARROWHEAD);
+			else
+				AddVoteText("Login to buy upgrades.");
+		}
+		else
+		{
+			AddVoteText("Max level reached.");
+		}
+		return;
+	}
+	if(SubPage == SUB_SHOP_HAMMER_STRENGTH)
+	{
+		const int Level = pManager->HammerStrengthUpgradeLevel(ClientId);
+		const int NextLevel = Level + 1;
+		const int CostLevel = Level < pManager->MaxUpgradeLevel() ? NextLevel : Level;
+		const int Cost = pManager->HammerStrengthUpgradeCostForLevel(CostLevel);
+		char aLeft[32];
+		FormatRemainingTime(pManager->HammerStrengthUntil(ClientId), aLeft, sizeof(aLeft));
+
+		char aBuf[VOTE_DESC_LENGTH];
+		AddVoteSubheader("hammer strength");
+		AddVoteText("Passive upgrade: hammer hit strength");
+		AddVoteText("Rented for 5 days; level stays forever.");
+		str_format(aBuf, sizeof(aBuf), "Level: %d/%d", Level, pManager->MaxUpgradeLevel());
+		AddVoteText(aBuf);
+		str_format(aBuf, sizeof(aBuf), "Current: +%d%%", pManager->HammerStrengthPercentForLevel(Level));
+		AddVoteText(aBuf);
+		str_format(aBuf, sizeof(aBuf), "Active: %s", aLeft);
+		AddVoteText(aBuf);
+		if(Cost >= 0 && (Level < pManager->MaxUpgradeLevel() || pManager->HammerStrengthUntil(ClientId) <= time_timestamp()))
+		{
+			char aCost[32];
+			FormatCompactBalance(Cost, aCost, sizeof(aCost));
+			if(Level < pManager->MaxUpgradeLevel())
+			{
+				str_format(aBuf, sizeof(aBuf), "Next: +%d%%", pManager->HammerStrengthPercentForLevel(NextLevel));
+				AddVoteText(aBuf);
+			}
+			else
+				AddVoteText("Renew: +5 days");
+			str_format(aBuf, sizeof(aBuf), "Cost: %s", aCost);
+			AddVoteText(aBuf);
+			if(LoggedIn)
+				AddVoteText(SHOP_BUY, EBrainTeeVotePrefix::ARROWHEAD);
+			else
+				AddVoteText("Login to buy upgrades.");
+		}
+		else
+		{
+			AddVoteText("Max level reached.");
+		}
+		return;
+	}
+	if(SubPage == SUB_SHOP_HAMMER_CRIT_CHANCE)
+	{
+		const int Level = pManager->HammerCritChanceUpgradeLevel(ClientId);
+		const int NextLevel = Level + 1;
+		const int CostLevel = Level < pManager->MaxUpgradeLevel() ? NextLevel : Level;
+		const int Cost = pManager->HammerCritChanceUpgradeCostForLevel(CostLevel);
+		char aLeft[32];
+		FormatRemainingTime(pManager->HammerCritChanceUntil(ClientId), aLeft, sizeof(aLeft));
+
+		char aBuf[VOTE_DESC_LENGTH];
+		AddVoteSubheader("hammer crit chance");
+		AddVoteText("Upgrade: chance for a critical hammer hit.");
+		AddVoteText("Rented for 5 days; level stays forever.");
+		str_format(aBuf, sizeof(aBuf), "Level: %d/%d", Level, pManager->MaxUpgradeLevel());
+		AddVoteText(aBuf);
+		str_format(aBuf, sizeof(aBuf), "Current: %d%%", pManager->HammerCritChancePercentForLevel(Level));
+		AddVoteText(aBuf);
+		str_format(aBuf, sizeof(aBuf), "Active: %s", aLeft);
+		AddVoteText(aBuf);
+		if(Cost >= 0 && (Level < pManager->MaxUpgradeLevel() || pManager->HammerCritChanceUntil(ClientId) <= time_timestamp()))
+		{
+			char aCost[32];
+			FormatCompactBalance(Cost, aCost, sizeof(aCost));
+			if(Level < pManager->MaxUpgradeLevel())
+			{
+				str_format(aBuf, sizeof(aBuf), "Next: %d%%", pManager->HammerCritChancePercentForLevel(NextLevel));
+				AddVoteText(aBuf);
+			}
+			else
+				AddVoteText("Renew: +5 days");
+			str_format(aBuf, sizeof(aBuf), "Cost: %s", aCost);
+			AddVoteText(aBuf);
+			if(LoggedIn)
+				AddVoteText(SHOP_BUY, EBrainTeeVotePrefix::ARROWHEAD);
+			else
+				AddVoteText("Login to buy upgrades.");
+		}
+		else
+		{
+			AddVoteText("Max level reached.");
+		}
+		return;
+	}
+	if(SubPage == SUB_SHOP_HAMMER_CRIT_POWER)
+	{
+		const int Level = pManager->HammerCritPowerUpgradeLevel(ClientId);
+		const int NextLevel = Level + 1;
+		const int CostLevel = Level < pManager->MaxUpgradeLevel() ? NextLevel : Level;
+		const int Cost = pManager->HammerCritPowerUpgradeCostForLevel(CostLevel);
+		char aLeft[32];
+		FormatRemainingTime(pManager->HammerCritPowerUntil(ClientId), aLeft, sizeof(aLeft));
+
+		char aBuf[VOTE_DESC_LENGTH];
+		AddVoteSubheader("hammer crit power");
+		AddVoteText("Upgrade: extra power on critical hammer hits.");
+		AddVoteText("Rented for 5 days; level stays forever.");
+		str_format(aBuf, sizeof(aBuf), "Level: %d/%d", Level, pManager->MaxUpgradeLevel());
+		AddVoteText(aBuf);
+		str_format(aBuf, sizeof(aBuf), "Current: +%d%%", pManager->HammerCritPowerPercentForLevel(Level));
+		AddVoteText(aBuf);
+		str_format(aBuf, sizeof(aBuf), "Active: %s", aLeft);
+		AddVoteText(aBuf);
+		if(Cost >= 0 && (Level < pManager->MaxUpgradeLevel() || pManager->HammerCritPowerUntil(ClientId) <= time_timestamp()))
+		{
+			char aCost[32];
+			FormatCompactBalance(Cost, aCost, sizeof(aCost));
+			if(Level < pManager->MaxUpgradeLevel())
+			{
+				str_format(aBuf, sizeof(aBuf), "Next: +%d%%", pManager->HammerCritPowerPercentForLevel(NextLevel));
+				AddVoteText(aBuf);
+			}
+			else
+				AddVoteText("Renew: +5 days");
+			str_format(aBuf, sizeof(aBuf), "Cost: %s", aCost);
+			AddVoteText(aBuf);
+			if(LoggedIn)
+				AddVoteText(SHOP_BUY, EBrainTeeVotePrefix::ARROWHEAD);
+			else
+				AddVoteText("Login to buy upgrades.");
+		}
+		else
+		{
+			AddVoteText("Max level reached.");
+		}
+		return;
+	}
+	if(SubPage == SUB_SHOP_WEAPONS)
+	{
+		AddVoteSubheader("weapons");
+		AddVoteText(SHOP_WEAPON_VACUUM_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
+		AddVoteText(SHOP_WEAPON_SWAPPER_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
+		AddVoteText(SHOP_WEAPON_HELI_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
+		AddVoteText(SHOP_WEAPON_GORGONE_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
+		return;
+	}
+	if(SubPage == SUB_SHOP_WEAPON_VACUUM || SubPage == SUB_SHOP_WEAPON_SWAPPER || SubPage == SUB_SHOP_WEAPON_HELI || SubPage == SUB_SHOP_WEAPON_GORGONE)
+	{
+		const char *pWeapon = SubPage == SUB_SHOP_WEAPON_VACUUM ? "vacuum" :
+				      SubPage == SUB_SHOP_WEAPON_SWAPPER ? "swapper" :
+				      SubPage == SUB_SHOP_WEAPON_HELI ? "heli" : "gorgone";
+		const char *pTitle = SubPage == SUB_SHOP_WEAPON_VACUUM ? "vacuum" :
+				     SubPage == SUB_SHOP_WEAPON_SWAPPER ? "swapper" :
+				     SubPage == SUB_SHOP_WEAPON_HELI ? "heli" : "gorgone";
+		char aBuf[VOTE_DESC_LENGTH];
+		char aCost[32];
+		char aLeft[32];
+		FormatCompactBalance(pManager->CustomWeaponCost(pWeapon), aCost, sizeof(aCost));
+		FormatRemainingTime(pManager->CustomWeaponUntil(ClientId, pWeapon), aLeft, sizeof(aLeft));
+		AddVoteSubheader(pTitle);
+		if(SubPage == SUB_SHOP_WEAPON_VACUUM)
+			AddVoteText("Grenade-looking vacuum weapon that pulls enemies in.");
+		else if(SubPage == SUB_SHOP_WEAPON_SWAPPER)
+			AddVoteText("Hammer-based weapon: swap places with aimed target.");
+		else if(SubPage == SUB_SHOP_WEAPON_HELI)
+			AddVoteText("Heli companion with homing rocket support.");
+		else
+			AddVoteText("Ninja-looking gorgone weapon: expanding freeze zone.");
+		AddVoteText("Rent: 3 days. Enable in inventory, then enter base.");
+		str_format(aBuf, sizeof(aBuf), "Status: %s", pManager->HasCustomWeapon(ClientId, pWeapon) ? "Active" : "Not rented");
+		AddVoteText(aBuf);
+		str_format(aBuf, sizeof(aBuf), "Remaining: %s", aLeft);
+		AddVoteText(aBuf);
+		str_format(aBuf, sizeof(aBuf), "Cost: %s", aCost);
+		AddVoteText(aBuf);
+		if(LoggedIn)
+			AddVoteText(SHOP_BUY, EBrainTeeVotePrefix::ARROWHEAD);
+		else
+			AddVoteText("Login to buy weapons.");
+		return;
+	}
+	if(SubPage == SUB_SHOP_STATS)
+	{
+		AddVoteSubheader("stats");
+		AddVoteText(SHOP_HAMMER_STRENGTH_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
+		AddVoteText(SHOP_HAMMER_CRIT_CHANCE_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
+		AddVoteText(SHOP_HAMMER_CRIT_POWER_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
+		return;
+	}
+
+	AddVoteSubheader("Shop");
+	AddVoteText(SHOP_BASE_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
+	AddVoteText(SHOP_WEAPONS_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
+	AddVoteText(SHOP_STATS_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
+}
+
+void CBrainTeeVoteMenu::PrepareInventory(int ClientId)
+{
+	CBrainTeeManager *pManager = m_pGameContext->BrainTeeManager();
+	const SBrainTeeAccount *pAcc = pManager->Accounts()->GetByClient(ClientId);
+	if(!pAcc)
+	{
+		AddVoteSubheader("inventory");
+		AddVoteText("Login to use inventory.");
+		return;
+	}
+
+	AddVoteSubheader("inventory");
+	if(m_aClientData[ClientId].m_SelectedBrainTeeSlot >= 0)
+	{
+		const int SelectedSlot = m_aClientData[ClientId].m_SelectedBrainTeeSlot;
+		const SBrainTeeSavedSlot *pSlot = nullptr;
+		for(const SBrainTeeSavedSlot &Slot : pAcc->m_SavedBaseBrainTees)
+		{
+			if(Slot.m_SlotIndex == SelectedSlot)
+			{
+				pSlot = &Slot;
+				break;
+			}
+		}
+		if(!pSlot)
+		{
+			AddVoteText("BrainTee not found.");
+			return;
+		}
+
+		const SBrainTeeDefinition *pDef = pManager->Registry().FindById(pSlot->m_aDefinitionId);
+		if(!pDef)
+		{
+			AddVoteText("Unknown BrainTee definition.");
+			return;
+		}
+
+		char aBuf[VOTE_DESC_LENGTH];
+		char aMoney[32];
+		AddVoteSubheader(pDef->m_aName);
+		str_format(aBuf, sizeof(aBuf), "Slot: %d", pSlot->m_SlotIndex + 1);
+		AddVoteText(aBuf);
+		FormatCompactBalance(pDef->EffectiveIncome(pSlot->m_Mutation), aMoney, sizeof(aMoney));
+		str_format(aBuf, sizeof(aBuf), "Income: %s/sec", aMoney);
+		AddVoteText(aBuf);
+		FormatCompactBalance(pDef->EffectiveCost(pSlot->m_Mutation), aMoney, sizeof(aMoney));
+		str_format(aBuf, sizeof(aBuf), "Value: %s", aMoney);
+		AddVoteText(aBuf);
+		FormatCompactBalance(pSlot->m_StoredBalance, aMoney, sizeof(aMoney));
+		str_format(aBuf, sizeof(aBuf), "Stored: %s", aMoney);
+		AddVoteText(aBuf);
+		if(pSlot->m_Mutation != EBrainTeeMutation::NONE)
+		{
+			AddVoteSeparator();
+			AddVoteSubheader("mutation");
+			str_format(aBuf, sizeof(aBuf), "Type: %s", MutationName(pSlot->m_Mutation));
+			AddVoteText(aBuf);
+			if(pSlot->m_Mutation == EBrainTeeMutation::RAINBOW)
+				AddVoteText("Bright rainbow skin. Income x5, price x5.");
+			else if(pSlot->m_Mutation == EBrainTeeMutation::RADIATION)
+				AddVoteText("Green radiation rays. Income x5, price x2.");
+			else if(pSlot->m_Mutation == EBrainTeeMutation::FIRE)
+				AddVoteText("Volcanic fire splash. Income x3.");
+		}
+		return;
+	}
+
+	bool AnyWeapon = false;
+	if(pAcc->m_BaseShotgunPurchased)
+	{
+		AddVoteCheckBox(INVENTORY_BASE_SHOTGUN, pAcc->m_BaseShotgunEnabled);
+		AnyWeapon = true;
+	}
+	if(pAcc->m_BaseGrenadePurchased)
+	{
+		AddVoteCheckBox(INVENTORY_BASE_GRENADE, pAcc->m_BaseGrenadeEnabled);
+		AnyWeapon = true;
+	}
+	if(pAcc->m_BaseLaserPurchased)
+	{
+		AddVoteCheckBox(INVENTORY_BASE_LASER, pAcc->m_BaseLaserEnabled);
+		AnyWeapon = true;
+	}
+	if(pManager->HasCustomWeapon(ClientId, "vacuum"))
+	{
+		AddVoteCheckBox(INVENTORY_WEAPON_VACUUM, pAcc->m_WeaponVacuumEnabled);
+		AnyWeapon = true;
+	}
+	if(pManager->HasCustomWeapon(ClientId, "swapper"))
+	{
+		AddVoteCheckBox(INVENTORY_WEAPON_SWAPPER, pAcc->m_WeaponSwapperEnabled);
+		AnyWeapon = true;
+	}
+	if(pManager->HasCustomWeapon(ClientId, "heli"))
+	{
+		AddVoteCheckBox(INVENTORY_WEAPON_HELI, pAcc->m_WeaponHeliEnabled);
+		AnyWeapon = true;
+	}
+	if(pManager->HasCustomWeapon(ClientId, "gorgone"))
+	{
+		AddVoteCheckBox(INVENTORY_WEAPON_GORGONE, pAcc->m_WeaponGorgoneEnabled);
+		AnyWeapon = true;
+	}
+	if(!AnyWeapon)
+		AddVoteText("Buy weapons in shop first.");
+
+	AddVoteSeparator();
+	AddVoteSubheader("braintee");
+	if(pAcc->m_SavedBaseBrainTees.empty())
+	{
+		AddVoteText("No BrainTees saved on account.");
+		return;
+	}
+	for(const SBrainTeeSavedSlot &Slot : pAcc->m_SavedBaseBrainTees)
+	{
+		const SBrainTeeDefinition *pDef = pManager->Registry().FindById(Slot.m_aDefinitionId);
+		char aBuf[VOTE_DESC_LENGTH];
+		str_format(aBuf, sizeof(aBuf), "BrainTee #%d: %s", Slot.m_SlotIndex + 1, pDef ? pDef->m_aName : Slot.m_aDefinitionId);
+		AddVoteText(aBuf, EBrainTeeVotePrefix::ARROWHEAD);
+	}
+}
+
+void CBrainTeeVoteMenu::PrepareAdmin(int ClientId)
+{
+	if(!IsPageAllowed(ClientId, PAGE_ADMIN))
+	{
+		m_aClientData[ClientId].m_Page = PAGE_MAIN;
+		return;
+	}
+
+	// Intentionally empty for now.
+}
+
+void CBrainTeeVoteMenu::PrepareVoteOptions(int ClientId)
+{
+	BrainTeeDbg("VoteMenu PrepareVoteOptions: client %d begin", ClientId);
+	if(!m_pGameContext)
+		return;
+	if(ClientId < 0 || ClientId >= MAX_CLIENTS)
+	{
+		BrainTeeDbg("VoteMenu PrepareVoteOptions: client %d invalid id", ClientId);
+		return;
+	}
+	if(m_pGameContext->Server()->ClientSlotEmpty(ClientId) || !m_pGameContext->m_apPlayers[ClientId])
+	{
+		BrainTeeDbg("VoteMenu PrepareVoteOptions: client %d empty slot/player", ClientId);
+		return;
+	}
+	if(!m_pGameContext->Server()->ClientIngame(ClientId))
+	{
+		BrainTeeDbg("VoteMenu PrepareVoteOptions: client %d not ingame", ClientId);
+		return;
+	}
+
+	CPlayer *pPlayer = m_pGameContext->m_apPlayers[ClientId];
+	if(!pPlayer->m_IsReady)
+	{
+		BrainTeeDbg("VoteMenu PrepareVoteOptions: client %d not ready", ClientId);
+		return;
+	}
+
+	const int Page = GetPage(ClientId);
+	if(Page < 0 || Page >= NUM_BRAINTEE_VOTE_PAGES)
+	{
+		BrainTeeDbg("VoteMenu PrepareVoteOptions: client %d invalid page=%d", ClientId, Page);
+		return;
+	}
+
+	m_vDescriptions.clear();
+	BrainTeeDbg("VoteMenu PrepareVoteOptions: client %d page=%d shop=%d", ClientId, Page, GetShopSubPage(ClientId));
+
+	if(Page != PAGE_MAIN)
+	{
+		AddVoteText(BACKPAGE, EBrainTeeVotePrefix::ARROWHEAD);
+		AddVoteSeparator();
+	}
+
+	switch(Page)
+	{
+	case PAGE_MAIN: PrepareMainMenu(ClientId); break;
+	case PAGE_SETTINGS: PrepareSettings(ClientId); break;
+	case PAGE_SHOP: PrepareShop(ClientId); break;
+	case PAGE_INVENTORY: PrepareInventory(ClientId); break;
+	case PAGE_ADMIN: PrepareAdmin(ClientId); break;
+	default: break;
+	}
+
+	BrainTeeDbg("VoteMenu PrepareVoteOptions: client %d prepared count=%d", ClientId, (int)m_vDescriptions.size());
+	SendVotes(ClientId, m_vDescriptions);
+}
+
+bool CBrainTeeVoteMenu::IsCustomVoteOption(const CNetMsg_Cl_CallVote *pMsg, int ClientId)
+{
+	const int Page = GetPage(ClientId);
+	const char *pVote = SkipVoteMenuPrefixes(pMsg->m_pValue);
+
+	if(!pVote || !m_pGameContext->m_apPlayers[ClientId])
+		return false;
+
+	if(Page < 0 || Page >= NUM_BRAINTEE_VOTE_PAGES)
+		return false;
+
+	if(!IsPageAllowed(ClientId, Page))
+	{
+		SetPage(ClientId, PAGE_MAIN);
+		return true;
+	}
+
+	if(IsOption(pVote, BACKPAGE) && Page == PAGE_SHOP)
+	{
+		const int SubPage = GetShopSubPage(ClientId);
+		if(SubPage == SUB_SHOP_BASE_TIMER || SubPage == SUB_SHOP_BASE_SHOTGUN || SubPage == SUB_SHOP_BASE_GRENADE || SubPage == SUB_SHOP_BASE_LASER)
+		{
+			SetShopSubPage(ClientId, SUB_SHOP_BASE);
+			return true;
+		}
+		if(SubPage == SUB_SHOP_HAMMER_STRENGTH || SubPage == SUB_SHOP_HAMMER_CRIT_CHANCE || SubPage == SUB_SHOP_HAMMER_CRIT_POWER)
+		{
+			SetShopSubPage(ClientId, SUB_SHOP_STATS);
+			return true;
+		}
+		if(SubPage == SUB_SHOP_WEAPON_VACUUM || SubPage == SUB_SHOP_WEAPON_SWAPPER || SubPage == SUB_SHOP_WEAPON_HELI || SubPage == SUB_SHOP_WEAPON_GORGONE)
+		{
+			SetShopSubPage(ClientId, SUB_SHOP_WEAPONS);
+			return true;
+		}
+		if(SubPage != SUB_SHOP_MENU)
+		{
+			SetShopSubPage(ClientId, SUB_SHOP_MENU);
+			return true;
+		}
+	}
+
+	if(IsOption(pVote, BACKPAGE) && Page == PAGE_INVENTORY && m_aClientData[ClientId].m_SelectedBrainTeeSlot >= 0)
+	{
+		m_aClientData[ClientId].m_SelectedBrainTeeSlot = -1;
+		return true;
+	}
+
+	if(IsOption(pVote, MAIN_MENU_PAGE) || IsOption(pVote, BACKPAGE))
+	{
+		SetPage(ClientId, PAGE_MAIN);
+		return true;
+	}
+
+	CBrainTeeAccountManager *pAccounts = m_pGameContext->BrainTeeManager()->Accounts();
+	SBrainTeeAccount *pAcc = pAccounts->GetByClient(ClientId);
+
+	if(Page == PAGE_SETTINGS && pAcc)
+	{
+		if(VoteOptionMatches(pVote, SETTINGS_AUTO_LOGIN))
+		{
+			pAccounts->SetAutoLogin(pAcc->m_aLogin, !pAcc->m_AutoLogin);
+			m_pGameContext->SendChatTarget(ClientId, pAcc->m_AutoLogin ? "Auto login enabled" : "Auto login disabled");
+			return true;
+		}
+		if(VoteOptionMatches(pVote, SETTINGS_RESPAWN_BASE))
+		{
+			const int Mode = pAcc->m_RespawnMode == 1 ? 0 : 1;
+			pAccounts->SetRespawnMode(pAcc->m_aLogin, Mode);
+			m_pGameContext->SendChatTarget(ClientId, Mode == 1 ? "Respawn: base" : "Respawn: map spawn");
+			return true;
+		}
+		if(VoteOptionMatches(pVote, SETTINGS_LOGOUT))
+		{
+			m_pGameContext->BrainTeeManager()->OnPlayerLogout(ClientId);
+			m_pGameContext->SendChatTarget(ClientId, "Logged out");
+			SetPage(ClientId, PAGE_MAIN);
+			return true;
+		}
+	}
+	else if(Page == PAGE_SHOP)
+	{
+		CBrainTeeManager *pManager = m_pGameContext->BrainTeeManager();
+		const int SubPage = GetShopSubPage(ClientId);
+
+		if(IsOption(pVote, SHOP_BASE_PAGE))
+		{
+			SetShopSubPage(ClientId, SUB_SHOP_BASE);
+			return true;
+		}
+		if(IsOption(pVote, SHOP_BASE_SHOTGUN_PAGE))
+		{
+			SetShopSubPage(ClientId, SUB_SHOP_BASE_SHOTGUN);
+			return true;
+		}
+		if(IsOption(pVote, SHOP_BASE_GRENADE_PAGE))
+		{
+			SetShopSubPage(ClientId, SUB_SHOP_BASE_GRENADE);
+			return true;
+		}
+		if(IsOption(pVote, SHOP_BASE_LASER_PAGE))
+		{
+			SetShopSubPage(ClientId, SUB_SHOP_BASE_LASER);
+			return true;
+		}
+		if(IsOption(pVote, SHOP_BASE_TIMER_PAGE))
+		{
+			SetShopSubPage(ClientId, SUB_SHOP_BASE_TIMER);
+			return true;
+		}
+		if(IsOption(pVote, SHOP_HAMMER_STRENGTH_PAGE))
+		{
+			SetShopSubPage(ClientId, SUB_SHOP_HAMMER_STRENGTH);
+			return true;
+		}
+		if(IsOption(pVote, SHOP_HAMMER_CRIT_CHANCE_PAGE))
+		{
+			SetShopSubPage(ClientId, SUB_SHOP_HAMMER_CRIT_CHANCE);
+			return true;
+		}
+		if(IsOption(pVote, SHOP_HAMMER_CRIT_POWER_PAGE))
+		{
+			SetShopSubPage(ClientId, SUB_SHOP_HAMMER_CRIT_POWER);
+			return true;
+		}
+		if(IsOption(pVote, SHOP_WEAPON_VACUUM_PAGE))
+		{
+			SetShopSubPage(ClientId, SUB_SHOP_WEAPON_VACUUM);
+			return true;
+		}
+		if(IsOption(pVote, SHOP_WEAPON_SWAPPER_PAGE))
+		{
+			SetShopSubPage(ClientId, SUB_SHOP_WEAPON_SWAPPER);
+			return true;
+		}
+		if(IsOption(pVote, SHOP_WEAPON_HELI_PAGE))
+		{
+			SetShopSubPage(ClientId, SUB_SHOP_WEAPON_HELI);
+			return true;
+		}
+		if(IsOption(pVote, SHOP_WEAPON_GORGONE_PAGE))
+		{
+			SetShopSubPage(ClientId, SUB_SHOP_WEAPON_GORGONE);
+			return true;
+		}
+		if(IsOption(pVote, SHOP_BUY))
+		{
+			std::string Error;
+			bool Bought = false;
+			if(SubPage == SUB_SHOP_BASE_TIMER)
+				Bought = pManager->BuyBaseTimerUpgrade(ClientId, Error);
+			else if(SubPage == SUB_SHOP_BASE_SHOTGUN)
+				Bought = pManager->BuyBaseShotgun(ClientId, Error);
+			else if(SubPage == SUB_SHOP_BASE_GRENADE)
+				Bought = pManager->BuyBaseGrenade(ClientId, Error);
+			else if(SubPage == SUB_SHOP_BASE_LASER)
+				Bought = pManager->BuyBaseLaser(ClientId, Error);
+			else if(SubPage == SUB_SHOP_HAMMER_STRENGTH)
+				Bought = pManager->BuyHammerStrengthUpgrade(ClientId, Error);
+			else if(SubPage == SUB_SHOP_HAMMER_CRIT_CHANCE)
+				Bought = pManager->BuyHammerCritChanceUpgrade(ClientId, Error);
+			else if(SubPage == SUB_SHOP_HAMMER_CRIT_POWER)
+				Bought = pManager->BuyHammerCritPowerUpgrade(ClientId, Error);
+			else if(SubPage == SUB_SHOP_WEAPON_VACUUM)
+				Bought = pManager->BuyCustomWeapon(ClientId, "vacuum", Error);
+			else if(SubPage == SUB_SHOP_WEAPON_SWAPPER)
+				Bought = pManager->BuyCustomWeapon(ClientId, "swapper", Error);
+			else if(SubPage == SUB_SHOP_WEAPON_HELI)
+				Bought = pManager->BuyCustomWeapon(ClientId, "heli", Error);
+			else if(SubPage == SUB_SHOP_WEAPON_GORGONE)
+				Bought = pManager->BuyCustomWeapon(ClientId, "gorgone", Error);
+			else
+				return true;
+
+			m_pGameContext->SendChatTarget(ClientId, Bought ? "Upgrade bought" : Error.c_str());
+			return true;
+		}
+		if(IsOption(pVote, SHOP_WEAPONS_PAGE))
+		{
+			SetShopSubPage(ClientId, SUB_SHOP_WEAPONS);
+			return true;
+		}
+		if(IsOption(pVote, SHOP_STATS_PAGE))
+		{
+			SetShopSubPage(ClientId, SUB_SHOP_STATS);
+			return true;
+		}
+	}
+	else if(Page == PAGE_INVENTORY)
+	{
+		CBrainTeeManager *pManager = m_pGameContext->BrainTeeManager();
+		std::string Error;
+		bool Changed = false;
+		if(VoteOptionMatches(pVote, INVENTORY_BASE_SHOTGUN))
+			Changed = pManager->ToggleBaseShotgunEnabled(ClientId, Error);
+		else if(VoteOptionMatches(pVote, INVENTORY_BASE_GRENADE))
+			Changed = pManager->ToggleBaseGrenadeEnabled(ClientId, Error);
+		else if(VoteOptionMatches(pVote, INVENTORY_BASE_LASER))
+			Changed = pManager->ToggleBaseLaserEnabled(ClientId, Error);
+		else if(VoteOptionMatches(pVote, INVENTORY_WEAPON_VACUUM))
+			Changed = pManager->ToggleCustomWeaponEnabled(ClientId, "vacuum", Error);
+		else if(VoteOptionMatches(pVote, INVENTORY_WEAPON_SWAPPER))
+			Changed = pManager->ToggleCustomWeaponEnabled(ClientId, "swapper", Error);
+		else if(VoteOptionMatches(pVote, INVENTORY_WEAPON_HELI))
+			Changed = pManager->ToggleCustomWeaponEnabled(ClientId, "heli", Error);
+		else if(VoteOptionMatches(pVote, INVENTORY_WEAPON_GORGONE))
+			Changed = pManager->ToggleCustomWeaponEnabled(ClientId, "gorgone", Error);
+		else if(pAcc)
+		{
+			for(const SBrainTeeSavedSlot &Slot : pAcc->m_SavedBaseBrainTees)
+			{
+				const SBrainTeeDefinition *pDef = pManager->Registry().FindById(Slot.m_aDefinitionId);
+				char aBuf[VOTE_DESC_LENGTH];
+				str_format(aBuf, sizeof(aBuf), "BrainTee #%d: %s", Slot.m_SlotIndex + 1, pDef ? pDef->m_aName : Slot.m_aDefinitionId);
+				if(VoteOptionMatches(pVote, aBuf))
+				{
+					m_aClientData[ClientId].m_SelectedBrainTeeSlot = Slot.m_SlotIndex;
+					Changed = true;
+					break;
+				}
+			}
+		}
+
+		if(!Changed && !Error.empty())
+			m_pGameContext->SendChatTarget(ClientId, Error.c_str());
+		return true;
+	}
+	else if(Page == PAGE_ADMIN)
+	{
+		return true;
+	}
+
+	m_pGameContext->ClearVotes(ClientId);
+	return true;
+}
+
+bool CBrainTeeVoteMenu::OnCallVote(const CNetMsg_Cl_CallVote *pMsg, int ClientId)
+{
+	BrainTeeDbg("VoteMenu OnCallVote: client %d type='%s' value='%s'", ClientId, pMsg ? pMsg->m_pType : "<null>", pMsg ? pMsg->m_pValue : "<null>");
+	if(!m_pGameContext || !m_pGameContext->BrainTeeManager()->Registry().IsLoaded())
+		return false;
+	if(ClientId < 0 || ClientId >= MAX_CLIENTS || !m_pGameContext->m_apPlayers[ClientId] || !m_pGameContext->m_apPlayers[ClientId]->m_IsReady || !m_pGameContext->Server()->ClientIngame(ClientId))
+		return false;
+
+	if(str_comp_nocase(pMsg->m_pType, "option") != 0)
+		return false;
+
+	const char *pVote = SkipVoteMenuPrefixes(pMsg->m_pValue);
+	if(!pVote || IsOption(pVote, ""))
+		return true;
+
+	for(int i = 0; i < NUM_BRAINTEE_VOTE_PAGES; i++)
+	{
+		if(IsOptionWithSuffix(pVote, m_aPages[i]))
+		{
+			if(!IsPageAllowed(ClientId, i))
+				return true;
+			if(i == PAGE_SHOP)
+				m_aClientData[ClientId].m_ShopSubPage = SUB_SHOP_MENU;
+			if(i == PAGE_INVENTORY)
+				m_aClientData[ClientId].m_SelectedBrainTeeSlot = -1;
+			SetPage(ClientId, i);
+			return true;
+		}
+	}
+
+	if(IsCustomVoteOption(pMsg, ClientId))
+	{
+		m_pGameContext->ClearVotes(ClientId);
+		return true;
+	}
+
+	return false;
+}
+
+void CBrainTeeVoteMenu::OnClientDrop(int ClientId)
+{
+	if(ClientId < 0 || ClientId >= MAX_CLIENTS)
+		return;
+	m_aClientData[ClientId] = CClientData();
+}
+
+void CBrainTeeVoteMenu::UpdatePages(int ClientId)
+{
+	if(!m_pGameContext || ClientId < 0 || ClientId >= MAX_CLIENTS)
+		return;
+	if(m_pGameContext->Server()->ClientSlotEmpty(ClientId) || !m_pGameContext->m_apPlayers[ClientId] || !m_pGameContext->m_apPlayers[ClientId]->m_IsReady || !m_pGameContext->Server()->ClientIngame(ClientId))
+		return;
+
+	CBrainTeeAccountManager *pAccounts = m_pGameContext->BrainTeeManager()->Accounts();
+	const SBrainTeeAccount *pAcc = pAccounts->GetByClient(ClientId);
+	CClientData &Data = m_aClientData[ClientId];
+
+	const bool LoggedIn = pAcc != nullptr;
+	const int Balance = pAcc ? pAcc->m_Balance : 0;
+	const int BaseTimerUpgradeLevel = pAcc ? pAcc->m_BaseTimerUpgradeLevel : 0;
+	const int HammerStrengthUpgradeLevel = pAcc ? pAcc->m_HammerStrengthUpgradeLevel : 0;
+	const int HammerCritChanceUpgradeLevel = pAcc ? pAcc->m_HammerCritChanceUpgradeLevel : 0;
+	const int HammerCritPowerUpgradeLevel = pAcc ? pAcc->m_HammerCritPowerUpgradeLevel : 0;
+	const bool BaseShotgunPurchased = pAcc ? pAcc->m_BaseShotgunPurchased : false;
+	const bool BaseGrenadePurchased = pAcc ? pAcc->m_BaseGrenadePurchased : false;
+	const bool BaseLaserPurchased = pAcc ? pAcc->m_BaseLaserPurchased : false;
+	const bool BaseShotgunEnabled = pAcc ? pAcc->m_BaseShotgunEnabled : false;
+	const bool BaseGrenadeEnabled = pAcc ? pAcc->m_BaseGrenadeEnabled : false;
+	const bool BaseLaserEnabled = pAcc ? pAcc->m_BaseLaserEnabled : false;
+	const int64_t WeaponVacuumUntil = pAcc ? pAcc->m_WeaponVacuumUntil : 0;
+	const int64_t WeaponSwapperUntil = pAcc ? pAcc->m_WeaponSwapperUntil : 0;
+	const int64_t WeaponHeliUntil = pAcc ? pAcc->m_WeaponHeliUntil : 0;
+	const int64_t WeaponGorgoneUntil = pAcc ? pAcc->m_WeaponGorgoneUntil : 0;
+	const bool WeaponVacuumEnabled = pAcc ? pAcc->m_WeaponVacuumEnabled : false;
+	const bool WeaponSwapperEnabled = pAcc ? pAcc->m_WeaponSwapperEnabled : false;
+	const bool WeaponHeliEnabled = pAcc ? pAcc->m_WeaponHeliEnabled : false;
+	const bool WeaponGorgoneEnabled = pAcc ? pAcc->m_WeaponGorgoneEnabled : false;
+	const int RespawnMode = pAcc ? pAcc->m_RespawnMode : 0;
+	const bool AutoLogin = pAcc ? pAcc->m_AutoLogin : false;
+
+	bool Changes = false;
+	if(LoggedIn != Data.m_LoggedIn)
+		Changes = true;
+	if(Balance != Data.m_Balance)
+		Changes = true;
+	if(BaseTimerUpgradeLevel != Data.m_BaseTimerUpgradeLevel)
+		Changes = true;
+	if(HammerStrengthUpgradeLevel != Data.m_HammerStrengthUpgradeLevel)
+		Changes = true;
+	if(HammerCritChanceUpgradeLevel != Data.m_HammerCritChanceUpgradeLevel)
+		Changes = true;
+	if(HammerCritPowerUpgradeLevel != Data.m_HammerCritPowerUpgradeLevel)
+		Changes = true;
+	if(BaseShotgunPurchased != Data.m_BaseShotgunPurchased)
+		Changes = true;
+	if(BaseGrenadePurchased != Data.m_BaseGrenadePurchased)
+		Changes = true;
+	if(BaseLaserPurchased != Data.m_BaseLaserPurchased)
+		Changes = true;
+	if(BaseShotgunEnabled != Data.m_BaseShotgunEnabled)
+		Changes = true;
+	if(BaseGrenadeEnabled != Data.m_BaseGrenadeEnabled)
+		Changes = true;
+	if(BaseLaserEnabled != Data.m_BaseLaserEnabled)
+		Changes = true;
+	if(WeaponVacuumUntil != Data.m_WeaponVacuumUntil)
+		Changes = true;
+	if(WeaponSwapperUntil != Data.m_WeaponSwapperUntil)
+		Changes = true;
+	if(WeaponHeliUntil != Data.m_WeaponHeliUntil)
+		Changes = true;
+	if(WeaponGorgoneUntil != Data.m_WeaponGorgoneUntil)
+		Changes = true;
+	if(WeaponVacuumEnabled != Data.m_WeaponVacuumEnabled)
+		Changes = true;
+	if(WeaponSwapperEnabled != Data.m_WeaponSwapperEnabled)
+		Changes = true;
+	if(WeaponHeliEnabled != Data.m_WeaponHeliEnabled)
+		Changes = true;
+	if(WeaponGorgoneEnabled != Data.m_WeaponGorgoneEnabled)
+		Changes = true;
+	if(RespawnMode != Data.m_RespawnMode)
+		Changes = true;
+	if(AutoLogin != Data.m_AutoLogin)
+		Changes = true;
+
+	if(Changes)
+	{
+		Data.m_LoggedIn = LoggedIn;
+		Data.m_Balance = Balance;
+		Data.m_BaseTimerUpgradeLevel = BaseTimerUpgradeLevel;
+		Data.m_HammerStrengthUpgradeLevel = HammerStrengthUpgradeLevel;
+		Data.m_HammerCritChanceUpgradeLevel = HammerCritChanceUpgradeLevel;
+		Data.m_HammerCritPowerUpgradeLevel = HammerCritPowerUpgradeLevel;
+		Data.m_BaseShotgunPurchased = BaseShotgunPurchased;
+		Data.m_BaseGrenadePurchased = BaseGrenadePurchased;
+		Data.m_BaseLaserPurchased = BaseLaserPurchased;
+		Data.m_BaseShotgunEnabled = BaseShotgunEnabled;
+		Data.m_BaseGrenadeEnabled = BaseGrenadeEnabled;
+		Data.m_BaseLaserEnabled = BaseLaserEnabled;
+		Data.m_WeaponVacuumUntil = WeaponVacuumUntil;
+		Data.m_WeaponSwapperUntil = WeaponSwapperUntil;
+		Data.m_WeaponHeliUntil = WeaponHeliUntil;
+		Data.m_WeaponGorgoneUntil = WeaponGorgoneUntil;
+		Data.m_WeaponVacuumEnabled = WeaponVacuumEnabled;
+		Data.m_WeaponSwapperEnabled = WeaponSwapperEnabled;
+		Data.m_WeaponHeliEnabled = WeaponHeliEnabled;
+		Data.m_WeaponGorgoneEnabled = WeaponGorgoneEnabled;
+		Data.m_RespawnMode = RespawnMode;
+		Data.m_AutoLogin = AutoLogin;
+		m_pGameContext->ClearVotes(ClientId);
+	}
+}
+
+void CBrainTeeVoteMenu::OnTick()
+{
+	if(!m_pGameContext || !m_pGameContext->BrainTeeManager()->Registry().IsLoaded())
+		return;
+
+	for(int ClientId = 0; ClientId < MAX_CLIENTS; ClientId++)
+	{
+		if(m_pGameContext->Server()->ClientSlotEmpty(ClientId) || !m_pGameContext->m_apPlayers[ClientId] || !m_pGameContext->Server()->ClientIngame(ClientId))
+			continue;
+
+		CPlayer *pPlayer = m_pGameContext->m_apPlayers[ClientId];
+		if(!pPlayer->m_IsReady)
+			continue;
+		const bool InMenu = (pPlayer->m_PlayerFlags & PLAYERFLAG_IN_MENU) != 0;
+
+		if(InMenu && !m_aClientData[ClientId].m_WasInMenu)
+			m_pGameContext->ClearVotes(ClientId);
+
+		m_aClientData[ClientId].m_WasInMenu = InMenu;
+
+		if(!InMenu)
+			continue;
+		UpdatePages(ClientId);
+	}
+}

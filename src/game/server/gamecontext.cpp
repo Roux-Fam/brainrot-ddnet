@@ -2,6 +2,7 @@
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
 #include "gamecontext.h"
 
+#include "braintee/braintee_entity.h"
 #include "braintee/braintee_tiles.h"
 #include "braintee/braintee_account.h"
 #include "braintee/braintee_debug.h"
@@ -371,6 +372,16 @@ void CGameContext::CreateHammerHit(vec2 Pos, CClientMask Mask)
 	}
 }
 
+void CGameContext::CreateExplosionVisual(vec2 Pos, CClientMask Mask)
+{
+	CNetEvent_Explosion *pEvent = m_Events.Create<CNetEvent_Explosion>(Mask);
+	if(pEvent)
+	{
+		pEvent->m_X = (int)Pos.x;
+		pEvent->m_Y = (int)Pos.y;
+	}
+}
+
 void CGameContext::CreateExplosion(vec2 Pos, int Owner, int Weapon, bool NoDamage, int ActivatedTeam, CClientMask Mask)
 {
 	// create the event
@@ -426,6 +437,34 @@ void CGameContext::CreateExplosion(vec2 Pos, int Owner, int Weapon, bool NoDamag
 
 			pChr->TakeDamage(ForceDir * Dmg * 2, (int)Dmg, Owner, Weapon);
 		}
+	}
+
+	CEntity *apBrainTees[MAX_CLIENTS];
+	Num = m_World.FindEntities(Pos, Radius, apBrainTees, MAX_CLIENTS, CGameWorld::ENTTYPE_BRAINTEE);
+	for(int i = 0; i < Num; i++)
+	{
+		auto *pBrainTee = static_cast<CBrainTeeEntity *>(apBrainTees[i]);
+		if(!pBrainTee || !pBrainTee->CanReceiveWeaponImpulse() || !pBrainTee->CanBeHitBy(Owner))
+			continue;
+
+		vec2 Diff = pBrainTee->m_Pos - Pos;
+		vec2 ForceDir(0, 1);
+		float l = length(Diff);
+		if(l)
+			ForceDir = normalize(Diff);
+		l = 1 - std::clamp((l - InnerRadius) / (Radius - InnerRadius), 0.0f, 1.0f);
+		float Strength;
+		if(Owner == -1 || !m_apPlayers[Owner] || !m_apPlayers[Owner]->m_TuneZone)
+			Strength = GlobalTuning()->m_ExplosionStrength;
+		else
+			Strength = TuningList()[m_apPlayers[Owner]->m_TuneZone].m_ExplosionStrength;
+
+		float Dmg = Strength * l;
+		if(!(int)Dmg)
+			continue;
+
+		if((GetPlayerChar(Owner) ? !GetPlayerChar(Owner)->GrenadeHitDisabled() : g_Config.m_SvHit) || NoDamage)
+			pBrainTee->AddVelocity(ForceDir * Dmg * 2);
 	}
 }
 
@@ -1165,6 +1204,7 @@ void CGameContext::OnTick()
 	m_World.Tick();
 
 	m_BrainTeeManager.Tick();
+	m_BrainTeeVoteMenu.OnTick();
 
 	UpdatePlayerMaps();
 
@@ -1385,7 +1425,8 @@ void CGameContext::OnTick()
 		m_VoteMutes.UnmuteExpired();
 	}
 
-	if(Server()->Tick() % (g_Config.m_SvAnnouncementInterval * Server()->TickSpeed() * 60) == 0)
+	const int AnnouncementTicks = g_Config.m_SvAnnouncementInterval * Server()->TickSpeed() * 60;
+	if(AnnouncementTicks > 0 && Server()->Tick() % AnnouncementTicks == 0)
 	{
 		const char *pLine = Server()->GetAnnouncementLine();
 		if(pLine)
@@ -1579,8 +1620,62 @@ const CVoteOptionServer *CGameContext::GetVoteOption(int Index) const
 	return pCurrent;
 }
 
+void CGameContext::ClearVotes(int ClientId)
+{
+	BrainTeeDbg("ClearVotes: request client=%d", ClientId);
+	if(ClientId < 0)
+	{
+		for(int i = 0; i < MAX_CLIENTS; i++)
+		{
+			if(m_apPlayers[i])
+				ClearVotes(i);
+		}
+		return;
+	}
+
+	CPlayer *pPlayer = m_apPlayers[ClientId];
+	if(!pPlayer)
+	{
+		BrainTeeDbg("ClearVotes: client %d no player", ClientId);
+		return;
+	}
+
+	if(!pPlayer->m_IsReady)
+	{
+		pPlayer->m_SendVoteIndex = 0;
+		BrainTeeDbg("ClearVotes: client %d not ready yet, skip custom refresh", ClientId);
+		return;
+	}
+	if(!Server()->ClientIngame(ClientId))
+	{
+		pPlayer->m_SendVoteIndex = 0;
+		BrainTeeDbg("ClearVotes: client %d not ingame yet, skip custom refresh", ClientId);
+		return;
+	}
+
+	BrainTeeDbg("ClearVotes: client %d send clear, ready=%d braintee_menu=%d registry=%d", ClientId, (int)pPlayer->m_IsReady, 1, (int)m_BrainTeeManager.Registry().IsLoaded());
+	CNetMsg_Sv_VoteClearOptions ClearMsg;
+	Server()->SendPackMsg(&ClearMsg, MSGFLAG_VITAL, ClientId);
+	pPlayer->m_SendVoteIndex = -1;
+
+	if(m_BrainTeeManager.Registry().IsLoaded() && pPlayer->m_IsReady)
+	{
+		BrainTeeDbg("ClearVotes: client %d prepare BrainTee vote menu", ClientId);
+		m_BrainTeeVoteMenu.PrepareVoteOptions(ClientId);
+	}
+	else
+	{
+		pPlayer->m_SendVoteIndex = 0;
+		BrainTeeDbg("ClearVotes: client %d fallback vanilla vote index=0", ClientId);
+	}
+	BrainTeeDbg("ClearVotes: client %d done", ClientId);
+}
+
 void CGameContext::ProgressVoteOptions(int ClientId)
 {
+	if(m_BrainTeeManager.Registry().IsLoaded())
+		return;
+
 	CPlayer *pPl = m_apPlayers[ClientId];
 
 	if(pPl->m_SendVoteIndex == -1)
@@ -1915,6 +2010,8 @@ void CGameContext::OnClientConnected(int ClientId, void *pData)
 void CGameContext::OnClientDrop(int ClientId, const char *pReason)
 {
 	LogEvent("Disconnect", ClientId);
+
+	m_BrainTeeVoteMenu.OnClientDrop(ClientId);
 
 	AbortVoteKickOnDisconnect(ClientId);
 	m_pController->OnPlayerDisconnect(m_apPlayers[ClientId], pReason);
@@ -2420,7 +2517,16 @@ void CGameContext::OnSayNetMessage(const CNetMsg_Cl_Say *pMsg, int ClientId, con
 
 void CGameContext::OnCallVoteNetMessage(const CNetMsg_Cl_CallVote *pMsg, int ClientId)
 {
-	if(RateLimitPlayerVote(ClientId) || m_VoteCloseTime)
+	if(m_VoteCloseTime)
+		return;
+
+	if(m_BrainTeeManager.Registry().IsLoaded())
+	{
+		if(m_BrainTeeVoteMenu.OnCallVote(pMsg, ClientId))
+			return;
+	}
+
+	if(RateLimitPlayerVote(ClientId))
 		return;
 
 	m_apPlayers[ClientId]->UpdatePlaytime();
@@ -2876,9 +2982,16 @@ void CGameContext::OnChangeInfoNetMessage(const CNetMsg_Cl_ChangeInfo *pMsg, int
 		SendChat(-1, TEAM_ALL, aChatText);
 
 		// reload scores
-		Score()->PlayerData(ClientId)->Reset();
-		Server()->SetClientScore(ClientId, std::nullopt);
-		Score()->LoadPlayerData(ClientId);
+		if(Score())
+		{
+			Score()->PlayerData(ClientId)->Reset();
+			Server()->SetClientScore(ClientId, std::nullopt);
+			Score()->LoadPlayerData(ClientId);
+		}
+		else
+		{
+			BrainTeeDbg("OnChangeInfo: client %d Score() is null, skipping score reload", ClientId);
+		}
 
 		SixupNeedsUpdate = true;
 
@@ -3065,28 +3178,40 @@ void CGameContext::OnEnableSpectatorCountNetMessage(const CNetMsg_Cl_EnableSpect
 
 void CGameContext::OnStartInfoNetMessage(const CNetMsg_Cl_StartInfo *pMsg, int ClientId)
 {
+	BrainTeeDbg("StartInfo: client %d begin", ClientId);
 	CPlayer *pPlayer = m_apPlayers[ClientId];
 	if(!pPlayer)
+	{
+		BrainTeeDbg("StartInfo: client %d no player", ClientId);
 		return;
+	}
 
 	if(pPlayer->m_IsReady)
+	{
+		BrainTeeDbg("StartInfo: client %d already ready", ClientId);
 		return;
+	}
 
 	pPlayer->m_LastChangeInfo = Server()->Tick();
 
 	// set start infos
+	BrainTeeDbg("StartInfo: client %d before SetClientName name='%s'", ClientId, pMsg->m_pName);
 	Server()->SetClientName(ClientId, pMsg->m_pName);
 	// trying to set client name can delete the player object, check if it still exists
 	if(!m_apPlayers[ClientId])
 	{
+		BrainTeeDbg("StartInfo: client %d player deleted after SetClientName", ClientId);
 		return;
 	}
+	BrainTeeDbg("StartInfo: client %d before SetClientClan clan='%s'", ClientId, pMsg->m_pClan);
 	Server()->SetClientClan(ClientId, pMsg->m_pClan);
 	// trying to set client clan can delete the player object, check if it still exists
 	if(!m_apPlayers[ClientId])
 	{
+		BrainTeeDbg("StartInfo: client %d player deleted after SetClientClan", ClientId);
 		return;
 	}
+	BrainTeeDbg("StartInfo: client %d before SetClientCountry country=%d", ClientId, pMsg->m_Country);
 	Server()->SetClientCountry(ClientId, pMsg->m_Country);
 	str_copy(pPlayer->m_TeeInfos.m_aSkinName, pMsg->m_pSkin);
 	pPlayer->m_TeeInfos.m_UseCustomColor = pMsg->m_UseCustomColor;
@@ -3096,21 +3221,26 @@ void CGameContext::OnStartInfoNetMessage(const CNetMsg_Cl_StartInfo *pMsg, int C
 		pPlayer->m_TeeInfos.ToSixup();
 
 	// send clear vote options
+	BrainTeeDbg("StartInfo: client %d before initial votes", ClientId);
 	CNetMsg_Sv_VoteClearOptions ClearMsg;
 	Server()->SendPackMsg(&ClearMsg, MSGFLAG_VITAL, ClientId);
-
-	// begin sending vote options
 	pPlayer->m_SendVoteIndex = 0;
+	BrainTeeDbg("StartInfo: client %d after initial votes", ClientId);
 
 	// send tuning parameters to client
+	BrainTeeDbg("StartInfo: client %d before SendTuningParams zone=%d", ClientId, pPlayer->m_TuneZone);
 	SendTuningParams(ClientId, pPlayer->m_TuneZone);
+	BrainTeeDbg("StartInfo: client %d after SendTuningParams", ClientId);
 
 	// client is ready to enter
 	pPlayer->m_IsReady = true;
+	BrainTeeDbg("StartInfo: client %d before ReadyToEnter", ClientId);
 	CNetMsg_Sv_ReadyToEnter ReadyMsg;
 	Server()->SendPackMsg(&ReadyMsg, MSGFLAG_VITAL | MSGFLAG_FLUSH, ClientId);
+	BrainTeeDbg("StartInfo: client %d after ReadyToEnter", ClientId);
 
 	Server()->ExpireServerInfo();
+	BrainTeeDbg("StartInfo: client %d done", ClientId);
 }
 
 void CGameContext::ConTuneParam(IConsole::IResult *pResult, void *pUserData)
@@ -3617,16 +3747,10 @@ void CGameContext::ConRemoveVote(IConsole::IResult *pResult, void *pUserData)
 		return;
 	}
 
-	// start reloading vote option list
-	// clear vote options
-	CNetMsg_Sv_VoteClearOptions VoteClearOptionsMsg;
-	pSelf->Server()->SendPackMsg(&VoteClearOptionsMsg, MSGFLAG_VITAL, -1);
-
-	// reset sending of vote options
 	for(auto &pPlayer : pSelf->m_apPlayers)
 	{
 		if(pPlayer)
-			pPlayer->m_SendVoteIndex = 0;
+			pSelf->ClearVotes(pPlayer->GetCid());
 	}
 
 	// TODO: improve this
@@ -3737,18 +3861,15 @@ void CGameContext::ConClearVotes(IConsole::IResult *pResult, void *pUserData)
 {
 	CGameContext *pSelf = (CGameContext *)pUserData;
 
-	CNetMsg_Sv_VoteClearOptions VoteClearOptionsMsg;
-	pSelf->Server()->SendPackMsg(&VoteClearOptionsMsg, MSGFLAG_VITAL, -1);
 	pSelf->m_pVoteOptionHeap->Reset();
 	pSelf->m_pVoteOptionFirst = nullptr;
 	pSelf->m_pVoteOptionLast = nullptr;
 	pSelf->m_NumVoteOptions = 0;
 
-	// reset sending of vote options
 	for(auto &pPlayer : pSelf->m_apPlayers)
 	{
 		if(pPlayer)
-			pPlayer->m_SendVoteIndex = 0;
+			pSelf->ClearVotes(pPlayer->GetCid());
 	}
 }
 
@@ -4056,6 +4177,22 @@ void CGameContext::ConBrainTeeRegister(IConsole::IResult *pResult, void *pUserDa
 		pSelf->SendChatTarget(ClientId, Error.c_str());
 }
 
+void CGameContext::ConBrainTeeTimeout(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	const int ClientId = pResult->m_ClientId;
+
+	ConTimeout(pResult, pUserData);
+
+	if(ClientId < 0 || ClientId >= MAX_CLIENTS || !pSelf->m_apPlayers[ClientId])
+		return;
+
+	CPlayer *pPlayer = ClientId >= 0 ? pSelf->m_apPlayers[ClientId] : nullptr;
+	const char *pCode = pResult->NumArguments() > 0 ? pResult->GetString(0) : (pPlayer ? pPlayer->m_aTimeoutCode : nullptr);
+	if(pCode && pCode[0])
+		pSelf->BrainTeeManager()->OnTimeoutCode(ClientId, pCode);
+}
+
 void CGameContext::ConBrainTeeLogin(IConsole::IResult *pResult, void *pUserData)
 {
 	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
@@ -4067,13 +4204,11 @@ void CGameContext::ConBrainTeeLogin(IConsole::IResult *pResult, void *pUserData)
 	}
 
 	const char *pLogin = pResult->GetString(0);
-	const SBrainTeeAccount *pExisting = pSelf->BrainTeeManager()->Accounts()->GetByLogin(pLogin);
-	if(pExisting && pExisting->m_SessionClientId >= 0 && pExisting->m_SessionClientId != ClientId)
-		pSelf->m_pServer->Kick(pExisting->m_SessionClientId, "Logged in from another client");
 
 	std::string Error;
 	if(pSelf->BrainTeeManager()->Accounts()->Login(ClientId, pLogin, pResult->GetString(1), Error))
 	{
+		pSelf->BrainTeeManager()->OnPlayerLoggedIn(ClientId, pLogin);
 		char aBuf[128];
 		str_format(aBuf, sizeof(aBuf), "Logged in. Balance: %d", pSelf->BrainTeeManager()->Accounts()->Balance(ClientId));
 		pSelf->SendChatTarget(ClientId, aBuf);
@@ -4379,6 +4514,8 @@ void CGameContext::OnConsoleInit()
 	Console()->Register("braintee_give_money", "v[id] i[amount]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeGiveMoney, this, "Give money to logged-in player");
 	Console()->Register("braintee_set_base", "v[id] i[base_id]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeSetBase, this, "Assign base to player");
 	Console()->Register("braintee_reload", "", CFGFLAG_SERVER, ConBrainTeeReload, this, "Reload braintee definitions from file");
+	Console()->Register("heli_companion", "v[id]", CFGFLAG_SERVER, ConHeliCompanion, this, "Give helicopter companion to player");
+	Console()->Register("unheli_companion", "v[id]", CFGFLAG_SERVER, ConUnHeliCompanion, this, "Remove helicopter companion from player");
 
 	Console()->Register("add_vote", "s[name] r[command]", CFGFLAG_SERVER, ConAddVote, this, "Add a voting option");
 	Console()->Register("remove_vote", "r[name]", CFGFLAG_SERVER, ConRemoveVote, this, "remove a voting option");
@@ -4411,6 +4548,12 @@ void CGameContext::RegisterDDRaceCommands()
 	Console()->Register("removeweapon", "i[weapon-id]", CFGFLAG_SERVER | CMDFLAG_TEST, ConRemoveWeapon, this, "removes weapon with id i from you (all = -1, hammer = 0, gun = 1, shotgun = 2, grenade = 3, laser = 4, ninja = 5)");
 	Console()->Register("shotgun", "", CFGFLAG_SERVER | CMDFLAG_TEST, ConShotgun, this, "Gives a shotgun to you");
 	Console()->Register("grenade", "", CFGFLAG_SERVER | CMDFLAG_TEST, ConGrenade, this, "Gives a grenade launcher to you");
+	Console()->Register("vacuum", "", CFGFLAG_SERVER | CMDFLAG_TEST, ConVacuum, this, "Gives a vacuum weapon to you");
+	Console()->Register("unvacuum", "", CFGFLAG_SERVER | CMDFLAG_TEST, ConUnVacuum, this, "Removes the vacuum weapon from you");
+	Console()->Register("gorgone", "", CFGFLAG_SERVER | CMDFLAG_TEST, ConFrostNinja, this, "Gives a gorgone weapon to you");
+	Console()->Register("ungorgone", "", CFGFLAG_SERVER | CMDFLAG_TEST, ConUnFrostNinja, this, "Removes the gorgone weapon from you");
+	Console()->Register("swaphammer", "", CFGFLAG_SERVER | CMDFLAG_TEST, ConSwapHammer, this, "Gives a swap hammer weapon to you");
+	Console()->Register("unswaphammer", "", CFGFLAG_SERVER | CMDFLAG_TEST, ConUnSwapHammer, this, "Removes the swap hammer weapon from you");
 	Console()->Register("laser", "", CFGFLAG_SERVER | CMDFLAG_TEST, ConLaser, this, "Gives a laser to you");
 	Console()->Register("rifle", "", CFGFLAG_SERVER | CMDFLAG_TEST, ConLaser, this, "Gives a laser to you");
 	Console()->Register("jetpack", "", CFGFLAG_SERVER | CMDFLAG_TEST, ConJetpack, this, "Gives jetpack to you");
@@ -4498,7 +4641,7 @@ void CGameContext::RegisterChatCommands()
 	Console()->Register("dnd", "?i['0'|'1']", CFGFLAG_CHAT | CFGFLAG_SERVER | CFGFLAG_NONTEEHISTORIC, ConDND, this, "Toggle Do Not Disturb (no chat and server messages)");
 	Console()->Register("whispers", "?i['0'|'1']", CFGFLAG_CHAT | CFGFLAG_SERVER | CFGFLAG_NONTEEHISTORIC, ConWhispers, this, "Toggle receiving whispers");
 	Console()->Register("mapinfo", "?r[map]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConMapInfo, this, "Show info about the map with name r gives (current map by default)");
-	Console()->Register("timeout", "?s[code]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConTimeout, this, "Set timeout protection code s");
+	Console()->Register("timeout", "?s[code]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeTimeout, this, "Set timeout protection code s");
 	Console()->Register("practice", "?i['0'|'1']", CFGFLAG_CHAT | CFGFLAG_SERVER, ConPractice, this, "Enable cheats for your current team's run, but you can't earn a rank");
 	Console()->Register("unpractice", "", CFGFLAG_CHAT | CFGFLAG_SERVER | CMDFLAG_PRACTICE, ConUnPractice, this, "Kills team and disables practice mode");
 	Console()->Register("practicecmdlist", "", CFGFLAG_CHAT | CFGFLAG_SERVER, ConPracticeCmdList, this, "List all commands that are available in practice mode");
@@ -4558,6 +4701,12 @@ void CGameContext::RegisterChatCommands()
 	Console()->Register("removeweapon", "i[weapon-id]", CFGFLAG_CHAT | CMDFLAG_PRACTICE, ConPracticeRemoveWeapon, this, "removes weapon with id i from you (all = -1, hammer = 0, gun = 1, shotgun = 2, grenade = 3, laser = 4, ninja = 5)");
 	Console()->Register("shotgun", "", CFGFLAG_CHAT | CMDFLAG_PRACTICE, ConPracticeShotgun, this, "Gives a shotgun to you");
 	Console()->Register("grenade", "", CFGFLAG_CHAT | CMDFLAG_PRACTICE, ConPracticeGrenade, this, "Gives a grenade launcher to you");
+	Console()->Register("vacuum", "", CFGFLAG_CHAT | CMDFLAG_PRACTICE, ConPracticeVacuum, this, "Gives a vacuum weapon to you");
+	Console()->Register("unvacuum", "", CFGFLAG_CHAT | CMDFLAG_PRACTICE, ConPracticeUnVacuum, this, "Removes the vacuum weapon from you");
+	Console()->Register("gorgone", "", CFGFLAG_CHAT | CMDFLAG_PRACTICE, ConPracticeFrostNinja, this, "Gives a gorgone weapon to you");
+	Console()->Register("ungorgone", "", CFGFLAG_CHAT | CMDFLAG_PRACTICE, ConPracticeUnFrostNinja, this, "Removes the gorgone weapon from you");
+	Console()->Register("swaphammer", "", CFGFLAG_CHAT | CMDFLAG_PRACTICE, ConPracticeSwapHammer, this, "Gives a swap hammer weapon to you");
+	Console()->Register("unswaphammer", "", CFGFLAG_CHAT | CMDFLAG_PRACTICE, ConPracticeUnSwapHammer, this, "Removes the swap hammer weapon from you");
 	Console()->Register("laser", "", CFGFLAG_CHAT | CMDFLAG_PRACTICE, ConPracticeLaser, this, "Gives a laser to you");
 	Console()->Register("rifle", "", CFGFLAG_CHAT | CMDFLAG_PRACTICE, ConPracticeLaser, this, "Gives a laser to you");
 	Console()->Register("jetpack", "", CFGFLAG_CHAT | CMDFLAG_PRACTICE, ConPracticeJetpack, this, "Gives jetpack to you");
@@ -4803,6 +4952,7 @@ void CGameContext::OnInit(const void *pPersistentData)
 	// create all entities from the game layer
 	BrainTeeDbg("OnInit: BrainTeeManager.Init");
 	m_BrainTeeManager.Init(this);
+	m_BrainTeeVoteMenu.Init(this);
 	BrainTeeDbg("OnInit: CreateAllEntities");
 	CreateAllEntities(true);
 	BrainTeeDbg("OnInit: CreateAllEntities done");
@@ -4930,12 +5080,16 @@ void CGameContext::CreateAllEntities(bool Initial)
 
 CPlayer *CGameContext::CreatePlayer(int ClientId, int StartTeam, bool Afk, int LastWhisperTo)
 {
+	BrainTeeDbg("CreatePlayer: cid=%d start_team=%d afk=%d last_whisper=%d existing=%d", ClientId, StartTeam, (int)Afk, LastWhisperTo, m_apPlayers[ClientId] != nullptr);
 	if(m_apPlayers[ClientId])
 		delete m_apPlayers[ClientId];
+	BrainTeeDbg("CreatePlayer: cid=%d before new CPlayer", ClientId);
 	m_apPlayers[ClientId] = new(ClientId) CPlayer(this, m_NextUniqueClientId, ClientId, StartTeam);
+	BrainTeeDbg("CreatePlayer: cid=%d after new CPlayer", ClientId);
 	m_apPlayers[ClientId]->SetInitialAfk(Afk);
 	m_apPlayers[ClientId]->m_LastWhisperTo = LastWhisperTo;
 	m_NextUniqueClientId += 1;
+	BrainTeeDbg("CreatePlayer: cid=%d done unique=%u", ClientId, m_NextUniqueClientId - 1);
 	return m_apPlayers[ClientId];
 }
 
@@ -5344,8 +5498,8 @@ void CGameContext::SendRecord(int ClientId)
 
 	CNetMsg_Sv_Record Msg;
 	CNetMsg_Sv_RecordLegacy MsgLegacy;
-	MsgLegacy.m_PlayerTimeBest = Msg.m_PlayerTimeBest = round_to_int(Score()->PlayerData(ClientId)->m_BestTime.value_or(0.0f) * 100.0f);
-	MsgLegacy.m_ServerTimeBest = Msg.m_ServerTimeBest = m_pController->m_CurrentRecord.has_value() && !g_Config.m_SvHideScore ? round_to_int(m_pController->m_CurrentRecord.value() * 100.0f) : 0;
+	MsgLegacy.m_PlayerTimeBest = Msg.m_PlayerTimeBest = -1;
+	MsgLegacy.m_ServerTimeBest = Msg.m_ServerTimeBest = -1;
 	Server()->SendPackMsg(&Msg, MSGFLAG_VITAL, ClientId);
 	if(GetClientVersion(ClientId) < VERSION_DDNET_MSG_LEGACY)
 	{
