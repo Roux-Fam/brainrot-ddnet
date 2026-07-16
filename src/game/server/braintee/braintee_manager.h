@@ -134,6 +134,9 @@ public:
 	bool BaseShotgunEnabled(int ClientId) const;
 	bool BaseGrenadeEnabled(int ClientId) const;
 	bool BaseLaserEnabled(int ClientId) const;
+	int BaseShotgunUses(int ClientId) const;
+	int BaseGrenadeUses(int ClientId) const;
+	int BaseLaserUses(int ClientId) const;
 	int BaseShotgunCost() const;
 	int BaseGrenadeCost() const;
 	int BaseLaserCost() const;

@@ -9,6 +9,8 @@ enum class EBrainTeeRarity
 	EPIC,
 	LEGENDARY,
 	MYTHIC,
+	BRAINROT_GOD,
+	SECRET,
 	NUM
 };
 

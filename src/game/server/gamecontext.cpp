@@ -4150,6 +4150,42 @@ void CGameContext::ConBrainTeeSetBase(IConsole::IResult *pResult, void *pUserDat
 		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "base assigned");
 }
 
+void CGameContext::ConBrainTeeRole(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	if(pResult->NumArguments() < 2)
+		return;
+
+	const char *pLogin = pResult->GetString(0);
+	const char *pRoleName = pResult->GetString(1);
+	EBrainTeeAccountRole Role = EBrainTeeAccountRole::NONE;
+	if(str_comp_nocase(pRoleName, "headadmin") == 0)
+		Role = EBrainTeeAccountRole::HEADADMIN;
+	else if(str_comp_nocase(pRoleName, "moderator") == 0)
+		Role = EBrainTeeAccountRole::MODERATOR;
+	else if(str_comp_nocase(pRoleName, "none") != 0)
+	{
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "role must be none, moderator or headadmin");
+		return;
+	}
+
+	CBrainTeeAccountManager *pAccounts = pSelf->BrainTeeManager()->Accounts();
+	if(!pAccounts->SetRconRole(pLogin, Role))
+	{
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "account not found");
+		return;
+	}
+
+	const int TargetId = pAccounts->FindClientByLogin(pLogin);
+	if(TargetId >= 0)
+		pSelf->BrainTeeManager()->OnPlayerLoggedIn(TargetId, pLogin);
+
+	char aBuf[128];
+	str_format(aBuf, sizeof(aBuf), "account '%s' role set to %s", pLogin,
+		Role == EBrainTeeAccountRole::HEADADMIN ? "headadmin" : Role == EBrainTeeAccountRole::MODERATOR ? "moderator" : "none");
+	pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", aBuf);
+}
+
 void CGameContext::ConBrainTeeReload(IConsole::IResult *pResult, void *pUserData)
 {
 	(void)pResult;
@@ -4513,6 +4549,7 @@ void CGameContext::OnConsoleInit()
 	Console()->Register("braintee_admin_spawn", "r[id] ?f[x] ?f[y]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeAdminSpawn, this, "Admin spawner spawn by id");
 	Console()->Register("braintee_give_money", "v[id] i[amount]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeGiveMoney, this, "Give money to logged-in player");
 	Console()->Register("braintee_set_base", "v[id] i[base_id]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeSetBase, this, "Assign base to player");
+	Console()->Register("braintee_role", "s[login] s[none|moderator|headadmin]", CFGFLAG_SERVER, ConBrainTeeRole, this, "Set persistent RCON role for a BrainTee account");
 	Console()->Register("braintee_reload", "", CFGFLAG_SERVER, ConBrainTeeReload, this, "Reload braintee definitions from file");
 	Console()->Register("heli_companion", "v[id]", CFGFLAG_SERVER, ConHeliCompanion, this, "Give helicopter companion to player");
 	Console()->Register("unheli_companion", "v[id]", CFGFLAG_SERVER, ConUnHeliCompanion, this, "Remove helicopter companion from player");

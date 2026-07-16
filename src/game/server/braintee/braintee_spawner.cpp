@@ -45,8 +45,6 @@ bool CBrainTeeSpawner::PickDefinition(SBrainTeeDefinition &DefOut, EBrainTeeMuta
 	for(int i = 0; i < (int)Definitions.size(); i++)
 	{
 		const SBrainTeeDefinition &Def = Definitions[i];
-		if(Def.m_HardSpawn)
-			continue;
 		if(Def.m_SpawnChancePercent <= 0)
 			continue;
 

@@ -3245,14 +3245,23 @@ add_custom_command(OUTPUT ${PROJECT_BINARY_DIR}/src/generated/checksum.cpp
 
 file(MAKE_DIRECTORY ${PROJECT_BINARY_DIR}/data/braintee)
 add_custom_command(
-  OUTPUT ${PROJECT_BINARY_DIR}/data/braintee/braintee.cfg.example
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    ${PROJECT_SOURCE_DIR}/data/braintee/braintee.cfg.example
-    ${PROJECT_BINARY_DIR}/data/braintee/braintee.cfg.example
-  DEPENDS ${PROJECT_SOURCE_DIR}/data/braintee/braintee.cfg.example
+	OUTPUT ${PROJECT_BINARY_DIR}/data/braintee/braintee.cfg.example
+	COMMAND ${CMAKE_COMMAND} -E copy_if_different
+		${PROJECT_SOURCE_DIR}/data/braintee/braintee.cfg.example
+		${PROJECT_BINARY_DIR}/data/braintee/braintee.cfg.example
+	DEPENDS ${PROJECT_SOURCE_DIR}/data/braintee/braintee.cfg.example
+)
+add_custom_command(
+	OUTPUT ${PROJECT_BINARY_DIR}/data/braintee/braintees.json
+	COMMAND ${CMAKE_COMMAND} -E copy_if_different
+		${PROJECT_SOURCE_DIR}/data/braintee/braintees.json
+		${PROJECT_BINARY_DIR}/data/braintee/braintees.json
+	DEPENDS ${PROJECT_SOURCE_DIR}/data/braintee/braintees.json
 )
 add_custom_target(braintee_data_sync ALL
-  DEPENDS ${PROJECT_BINARY_DIR}/data/braintee/braintee.cfg.example
+	DEPENDS
+		${PROJECT_BINARY_DIR}/data/braintee/braintee.cfg.example
+		${PROJECT_BINARY_DIR}/data/braintee/braintees.json
 )
 
 ########################################################################

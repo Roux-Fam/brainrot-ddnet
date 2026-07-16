@@ -364,6 +364,9 @@ void CPlayer::Snap(int SnappingClient)
 {
 	if(!Server()->ClientIngame(m_ClientId))
 		return;
+	if(m_ClientId != SnappingClient && GameServer()->BrainTeeManager()->Accounts()->IsVanished(m_ClientId) &&
+		(SnappingClient < 0 || Server()->GetAuthedState(SnappingClient) < AUTHED_MOD))
+		return;
 
 	int TranslatedId = m_ClientId;
 	if(!Server()->Translate(TranslatedId, SnappingClient))
@@ -405,7 +408,7 @@ void CPlayer::Snap(int SnappingClient)
 		PlayerInfo.m_PlayerFlags = PlayerFlags_SixToSeven(m_PlayerFlags);
 		if(SnappingClientVersion >= VERSION_DDRACE && (m_PlayerFlags & PLAYERFLAG_AIM))
 			PlayerInfo.m_PlayerFlags |= protocol7::PLAYERFLAG_AIM;
-		if(Server()->IsRconAuthed(m_ClientId) && ((SnappingClient >= 0 && Server()->IsRconAuthed(SnappingClient)) || !Server()->HasAuthHidden(m_ClientId)))
+		if(Server()->IsRconAuthed(m_ClientId) && SnappingClient >= 0 && Server()->IsRconAuthed(SnappingClient))
 			PlayerInfo.m_PlayerFlags |= protocol7::PLAYERFLAG_ADMIN;
 		PlayerInfo.m_Score = Score;
 		PlayerInfo.m_Latency = Latency;
@@ -482,7 +485,7 @@ void CPlayer::Snap(int SnappingClient)
 	}
 
 	CNetObj_DDNetPlayer DDNetPlayer = {};
-	if((SnappingClient >= 0 && Server()->IsRconAuthed(SnappingClient)) || !Server()->HasAuthHidden(m_ClientId))
+	if(SnappingClient >= 0 && Server()->IsRconAuthed(SnappingClient))
 		DDNetPlayer.m_AuthLevel = Server()->GetAuthedState(m_ClientId);
 	else
 		DDNetPlayer.m_AuthLevel = AUTHED_NO;

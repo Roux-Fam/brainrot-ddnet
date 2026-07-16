@@ -9,7 +9,7 @@
 
 void CBrainTeeWeights::SetDefaults()
 {
-	static const int s_aDefaults[(int)EBrainTeeRarity::NUM] = {15, 25, 25, 20, 10, 5};
+	static const int s_aDefaults[(int)EBrainTeeRarity::NUM] = {100, 70, 35, 14, 5, 2, 1, 1};
 	for(int i = 0; i < (int)EBrainTeeRarity::NUM; i++)
 		m_aWeights[i] = s_aDefaults[i];
 }

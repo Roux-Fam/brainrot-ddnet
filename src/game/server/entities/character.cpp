@@ -2025,6 +2025,10 @@ bool CCharacter::IsSnappingCharacterInView(int SnappingClientId)
 
 void CCharacter::Snap(int SnappingClient)
 {
+	if(m_pPlayer->GetCid() != SnappingClient && GameServer()->BrainTeeManager()->Accounts()->IsVanished(m_pPlayer->GetCid()) &&
+		(SnappingClient < 0 || Server()->GetAuthedState(SnappingClient) < AUTHED_MOD))
+		return;
+
 	int Id = m_pPlayer->GetCid();
 
 	if(!Server()->Translate(Id, SnappingClient))

@@ -64,6 +64,9 @@ class CBrainTeeVoteMenu
 		bool m_BaseShotgunPurchased = false;
 		bool m_BaseGrenadePurchased = false;
 		bool m_BaseLaserPurchased = false;
+		int m_BaseShotgunUses = 0;
+		int m_BaseGrenadeUses = 0;
+		int m_BaseLaserUses = 0;
 		bool m_BaseShotgunEnabled = true;
 		bool m_BaseGrenadeEnabled = true;
 		bool m_BaseLaserEnabled = true;
@@ -78,6 +81,7 @@ class CBrainTeeVoteMenu
 		int m_SelectedBrainTeeSlot = -1;
 		int m_RespawnMode = 0;
 		bool m_AutoLogin = false;
+		bool m_Vanish = false;
 		bool m_WasInMenu = false;
 	};
 

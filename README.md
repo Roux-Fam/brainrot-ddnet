@@ -1,84 +1,175 @@
 # brainrot-ddnet
 
-Форк **DDNet-сервера** с игровым режимом **BrainTee / Brainrot** (Steal a Braintee): игроки покупают и крадут brainrot'ов, ставят их на базу, фармят монеты, защищают базу дверью и могут играть в команде.
+Форк DDNet-сервера с игровым режимом **BrainTee / Brainrot**.
 
-Репозиторий: **https://github.com/Roux-Fam/brainrot-ddnet**
+Игроки покупают, крадут и защищают брейнротов, ставят их на базу, получают
+монеты, используют магазин, кастомные оружия и аккаунты.
 
----
+Репозиторий: https://github.com/Roux-Fam/brainrot-ddnet
 
-## Что нужно доделать
+## Быстрая установка на Ubuntu Server
 
-1. **Исправить логин аккаунтов** и добавить **защиту от одновременного входа** — один аккаунт не должен быть залогинен на двух игроках сразу.
-2. **Добавить новых brainrot'ов** в `data/braintee/braintees.json`.
-3. **Исправить ID brainrot'ов** — перейти на числовые id `0`, `1`, `2`, … вместо строковых slug (`tung_tung_sahur` и т.д.).
+Инструкция рассчитана на Ubuntu 22.04/24.04 на VPS или выделенном Linux-сервере.
+Собирается только серверная часть, без клиента DDNet.
 
----
+### 1. Установить зависимости
 
-## Сборка (Windows)
-
-```powershell
-cd build
-cmake -G "Ninja" -DCMAKE_BUILD_TYPE=Release ..
-ninja
-.\DDNet-Server.bat
+```bash
+sudo apt update
+sudo apt install -y \
+  git cmake ninja-build build-essential pkg-config python3 \
+  libcurl4-openssl-dev libssl-dev zlib1g-dev libsqlite3-dev
 ```
 
-Перед первой сборкой создайте папку `build`, если её нет:
+Если CMake попросит еще какую-то библиотеку, установите соответствующий
+`*-dev` пакет и повторите команду конфигурации.
+
+### 2. Скачать проект
+
+```bash
+git clone https://github.com/Roux-Fam/brainrot-ddnet.git
+cd brainrot-ddnet
+```
+
+### 3. Собрать сервер
+
+```bash
+cmake -S . -B build -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCLIENT=OFF \
+  -DTOOLS=OFF \
+  -DVIDEORECORDER=OFF \
+  -DVULKAN=OFF \
+  -DAUTOUPDATE=OFF
+
+cmake --build build --config Release --target game-server
+cmake --build build --config Release --target braintee_data_sync
+```
+
+Серверный бинарник появится здесь:
+
+```text
+build/DDNet-Server
+```
+
+### 4. Настроить сервер
+
+Создайте конфиг, например `data/myServerconfig.cfg`:
+
+```cfg
+sv_name "BrainTee Server"
+sv_map "steal a braintee"
+sv_port 8303
+sv_register 0
+sv_rcon_password "change_me"
+sv_braintee_file "braintee/braintees.json"
+```
+
+Важные файлы:
+
+| Путь | Назначение |
+| --- | --- |
+| `data/braintee/braintees.json` | Брейнроты, цены, доход и веса спавна |
+| `data/braintee/braintee.cfg.example` | Пример BrainTee-конфига и заметки по тайлам |
+| `data/maps/steal a braintee.map` | Основная карта режима |
+| `data/autoexec_server.cfg` | Конфиг, который сервер выполняет автоматически |
+
+Аккаунты игроков сохраняются в DDNet storage. На Linux это обычно:
+
+```text
+~/.local/share/ddnet/braintee_accounts.json
+```
+
+### 5. Запустить сервер
+
+Из корня репозитория:
+
+```bash
+./build/DDNet-Server -f myServerconfig.cfg
+```
+
+Если игроки подключаются извне, откройте UDP-порт `8303`:
+
+```bash
+sudo ufw allow 8303/udp
+```
+
+## Запуск через systemd
+
+Создайте отдельного пользователя:
+
+```bash
+sudo useradd --system --create-home --shell /usr/sbin/nologin braintee
+sudo mkdir -p /opt/brainrot-ddnet
+sudo chown -R braintee:braintee /opt/brainrot-ddnet
+```
+
+Склонируйте или перенесите проект в `/opt/brainrot-ddnet`, соберите его там, а
+затем создайте файл `/etc/systemd/system/braintee.service`:
+
+```ini
+[Unit]
+Description=BrainTee DDNet Server
+After=network.target
+
+[Service]
+Type=simple
+User=braintee
+Group=braintee
+WorkingDirectory=/opt/brainrot-ddnet
+ExecStart=/opt/brainrot-ddnet/build/DDNet-Server -f myServerconfig.cfg
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Включить и запустить сервис:
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now braintee
+sudo systemctl status braintee
+```
+
+Смотреть логи:
+
+```bash
+journalctl -u braintee -f
+```
+
+## Обновление на Ubuntu
+
+```bash
+cd /opt/brainrot-ddnet
+git pull
+cmake --build build --config Release --target game-server
+cmake --build build --config Release --target braintee_data_sync
+sudo systemctl restart braintee
+```
+
+## Сборка на Windows
 
 ```powershell
 mkdir build
 cd build
 cmake -G "Ninja" -DCMAKE_BUILD_TYPE=Release ..
 ninja
-```
-
-Альтернатива из корня репозитория: `build_server.bat` (собирает только сервер).
-
----
-
-## Запуск сервера
-
-1. Соберите проект (см. выше).
-2. Положите конфиг сервера в корень (пример: `myServerconfig.cfg`).
-3. Запустите:
-
-```powershell
-cd build
 .\DDNet-Server.bat
 ```
 
-Минимальный конфиг (`myServerconfig.cfg`):
+Также в корне есть `build_server.bat`, который собирает только сервер.
 
-```cfg
-sv_name "BrainTee test server"
-sv_map "steal a braintee"
-sv_port 8303
-sv_register 0
-sv_braintee_file "braintee/braintees.json"
+## Данные BrainTee
+
+Главный файл с брейнротами:
+
+```text
+data/braintee/braintees.json
 ```
 
-Аккаунты игроков сохраняются в `%APPDATA%/DDNet/braintee_accounts.json`.
-
----
-
-## `data/braintee` — все brainrot'ы
-
-| Файл | Назначение |
-|------|------------|
-| `braintees.json` | Список всех brainrot'ов, редкости и веса спавна |
-| `braintee.cfg.example` | Пример конфига и описание тайлов карты |
-
-### Настройка `sv_braintee_file`
-
-В конфиге сервера:
-
-```cfg
-sv_braintee_file "braintee/braintees.json"
-```
-
-Путь относительно папки `data/`. После изменения JSON можно перезагрузить без рестарта: rcon-команда `braintee_reload`.
-
-### Формат `braintees.json`
+Пример структуры:
 
 ```json
 {
@@ -90,110 +181,91 @@ sv_braintee_file "braintee/braintees.json"
     "Legendary": 12,
     "Mythic": 8
   },
-  "braintees": [ ... ]
+  "braintees": []
 }
 ```
 
-**`rarity_weights`** — веса редкости при случайном спавне (чем больше число, тем чаще выпадает эта редкость).
-
-**Поля одного brainrot'а:**
+Основные поля одного брейнрота:
 
 | Поле | Значение |
-|------|----------|
-| `id` | Уникальный идентификатор (сейчас строка; планируется `0`, `1`, `2`, …) |
-| `name` | Имя над головой |
-| `skin` | Скин тее (например `default`, `oldschool`) |
-| `color_body` | Цвет тела (число RGB, например `16711680` = красный) |
-| `color_feet` | Цвет ног (то же) |
+| --- | --- |
+| `id` | Уникальный id брейнрота |
+| `name` | Имя, которое видно в игре |
+| `skin` | Скин tee |
+| `color_body` | Цвет тела, `0` означает отсутствие кастомного цвета |
+| `color_feet` | Цвет ног, `0` означает отсутствие кастомного цвета |
 | `rarity` | `Basic`, `Common`, `Rare`, `Epic`, `Legendary`, `Mythic` |
 | `cost` | Цена покупки |
-| `income_per_second` | Доход в секунду, когда brainrot стоит на базе |
-| `rainbow_chance` | Шанс радужного варианта (0–100) |
-| `hard_spawn` | `true` — только с hard-spawner / редкий пул; `false` — обычный спавн |
+| `income_per_second` | Доход в секунду, когда брейнрот стоит на базе |
+| `hard_spawn` | Может использоваться редким спавнером и обычной логикой спавна |
 
-### Команды игрока (чат)
+Перезагрузить определения без рестарта сервера:
 
-- `/register <login> <password>` — регистрация
-- `/login <login> <password>` — вход
-- `/money` — баланс
-- `/pay <login> <amount>` — перевод
-- `/team_add`, `/team_accept`, `/team_decline`, `/team_del`, `/team_leave` — команда
-- `/home` — переключить респawn: спавн карты / своя база
-
-### RCON / тест
-
-- `braintee_reload` — перечитать `braintees.json`
-- `braintee_spawn [x] [y]` — случайный спавн
-- `braintee_spawn_id <id> [x] [y]` — спавн по id
-- `braintee_give_money <client> <amount>`
-- `braintee_set_base <client> <base_id>`
-
----
-
-## `data/maps` — карта
-
-Основная карта режима: **`steal a braintee.map`**.
-
-**При каждой замене карты** кладите новый `.map` файл в `data/maps/` и укажите имя в конфиге:
-
-```cfg
-sv_map "steal a braintee"
+```text
+braintee_reload
 ```
 
-(без расширения `.map`)
+## Команды игрока
 
-На карте должны быть тайлы BrainTee (game layer):
+```text
+/register <login> <password>
+/login <login> <password>
+/money
+/pay <login> <amount>
+/home
+/team_add <login>
+/team_accept
+/team_decline
+/team_del <login>
+/team_leave
+```
+
+## RCON-команды
+
+Полезные команды BrainTee:
+
+```text
+braintee_reload
+braintee_spawn [x] [y]
+braintee_spawn_id <id> [x] [y]
+braintee_give_money <client> <amount>
+braintee_set_base <client> <base_id>
+braintee_role <login> <none|moderator|headadmin>
+```
+
+`braintee_role` сохраняет админ-права на аккаунте. После логина права выдаются
+автоматически.
+
+| Роль | Права |
+| --- | --- |
+| `headadmin` | Полный RCON/admin доступ |
+| `moderator` | Только модерация: mute, ban, kick |
+| `none` | Удалить сохраненные админ-права |
+
+## Основные тайлы карты
+
+Основная карта режима:
+
+```text
+data/maps/steal a braintee.map
+```
+
+Важные тайлы game layer:
 
 | Тайл | Назначение |
-|------|------------|
-| 150 | Якорь базы |
-| 152 / 153 | Верх / низ двери (одна колонка X) |
-| 154 | Кнопка открытия двери (30 сек, только свои) |
-| 155 | Слот для brainrot'а |
-| 156 | Продажа (70% от cost) |
-| 157 | Rich hook — нужны деньги, чтобы затащить сюда |
-| 160 | Обычный spawner (каждые ~6 сек) |
-| 161 | Hard spawner (редкий пул + broadcast) |
-| 162 | Admin spawner (только rcon) |
+| --- | --- |
+| `159` | Якорь базы |
+| `169` | Верхний тайл двери |
+| `170` | Дверь/блокер для проходов базы |
+| `154` | Кнопка двери |
+| `155` | Слот для брейнрота |
+| `156` | Продажа |
+| `157` | Rich hook |
+| `160` | Обычный спавнер |
+| `161` | Hard spawner |
+| `162` | Admin spawner |
 
-Карта в репозитории: ~2210×110 тайлов, 17 баз, двери и spawner'ы.
+## Основа проекта
 
----
-
-## Общее по проекту
-
-### Стек
-
-- **C++** — форк DDNet 20.x
-- **CMake + Ninja** — сборка
-- **JSON** — определения brainrot'ов и сохранение аккаунтов
-
-### Основные модули (`src/game/server/braintee/`)
-
-| Модуль | Роль |
-|--------|------|
-| `braintee_manager` | Центральная логика: спавн, тик, экономика |
-| `braintee_registry` | Загрузка `braintees.json` |
-| `braintee_account` | Регистрация, логин, баланс, команды, persistence |
-| `braintee_base` | Базы с карты, двери, switch'и, слоты |
-| `braintee_entity` | Brainrot как entity в мире (virtual client id для snap) |
-| `braintee_mount` | Перенос brainrot'а на голове игрока |
-| `braintee_spawner` | Точки спавна с карты |
-
-Интеграция в `gamecontext.cpp`, `gamecontroller.cpp`, `ddnet.cpp` (score → баланс аккаунта).
-
-### Зависимости
-
-Папка **`ddnet-libs/`** — бинарные библиотеки для Windows (curl, ffmpeg, sdl, …). Нужна для сборки без системных dev-пакетов.
-
-### Известные проблемы
-
-- Краш сервера при входе игрока — в отладке (см. логи `braintee-dbg`).
-- Логин / duplicate session — в TODO.
-- ID brainrot'ов — строковые, нужен переход на `0`, `1`, `2`.
-
----
-
-## База на DDNet
-
-Проект основан на [DDNet](https://ddnet.org). Подробная документация upstream: [docs/BUILDING.md](docs/BUILDING.md).
+Проект основан на [DDNet](https://ddnet.org). Общие параметры сборки DDNet
+описаны в [docs/BUILDING.md](docs/BUILDING.md).

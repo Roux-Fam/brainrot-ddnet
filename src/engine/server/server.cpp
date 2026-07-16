@@ -50,6 +50,9 @@
 #include <chrono>
 #include <vector>
 
+static int s_aAccountAuthLevel[MAX_CLIENTS] = {};
+static char s_aaAccountAuthName[MAX_CLIENTS][64] = {};
+
 using namespace std::chrono_literals;
 
 #if defined(CONF_PLATFORM_ANDROID)
@@ -600,6 +603,8 @@ int CServer::Init()
 		Client.m_ShowIps = false;
 		Client.m_DebugDummy = false;
 		Client.m_AuthKey = -1;
+		s_aAccountAuthLevel[&Client - m_aClients] = AUTHED_NO;
+		s_aaAccountAuthName[&Client - m_aClients][0] = '\0';
 		Client.m_Latency = 0;
 		Client.m_Sixup = false;
 		Client.m_RedirectDropTime = 0;
@@ -664,7 +669,7 @@ int CServer::GetAuthedState(int ClientId) const
 		return AUTHED_ADMIN;
 	dbg_assert(ClientId >= 0 && ClientId < MAX_CLIENTS, "Invalid ClientId: %d", ClientId);
 	dbg_assert(m_aClients[ClientId].m_State != CServer::CClient::STATE_EMPTY, "Client slot %d is empty", ClientId);
-	return m_AuthManager.KeyLevel(m_aClients[ClientId].m_AuthKey);
+	return std::max(m_AuthManager.KeyLevel(m_aClients[ClientId].m_AuthKey), s_aAccountAuthLevel[ClientId]);
 }
 
 bool CServer::IsRconAuthed(int ClientId) const
@@ -681,15 +686,75 @@ const char *CServer::GetAuthName(int ClientId) const
 {
 	dbg_assert(ClientId >= 0 && ClientId < MAX_CLIENTS, "Invalid ClientId: %d", ClientId);
 	dbg_assert(m_aClients[ClientId].m_State != CServer::CClient::STATE_EMPTY, "Client slot %d is empty", ClientId);
-	int Key = m_aClients[ClientId].m_AuthKey;
-	dbg_assert(Key != -1, "Client not authed");
-	return m_AuthManager.KeyIdent(Key);
+	const int KeyLevel = m_AuthManager.KeyLevel(m_aClients[ClientId].m_AuthKey);
+	if(s_aAccountAuthLevel[ClientId] >= KeyLevel && s_aAccountAuthLevel[ClientId] != AUTHED_NO)
+		return s_aaAccountAuthName[ClientId];
+	return m_AuthManager.KeyIdent(m_aClients[ClientId].m_AuthKey);
 }
 
 bool CServer::HasAuthHidden(int ClientId) const
 {
 	dbg_assert(ClientId >= 0 && ClientId < MAX_CLIENTS, "Invalid ClientId: %d", ClientId);
 	return m_aClients[ClientId].m_AuthHidden;
+}
+
+void CServer::SetAccountRconAuth(int ClientId, int AuthLevel, const char *pAuthName)
+{
+	if(ClientId < 0 || ClientId >= MAX_CLIENTS || m_aClients[ClientId].m_State == CClient::STATE_EMPTY)
+		return;
+	if(AuthLevel != AUTHED_ADMIN && AuthLevel != AUTHED_MOD)
+		AuthLevel = AUTHED_NO;
+
+	const int OldAuthLevel = GetAuthedState(ClientId);
+	s_aAccountAuthLevel[ClientId] = AuthLevel;
+	str_copy(s_aaAccountAuthName[ClientId], AuthLevel == AUTHED_NO || !pAuthName ? "" : pAuthName);
+	m_aClients[ClientId].m_AuthHidden = AuthLevel != AUTHED_NO;
+	const int NewAuthLevel = GetAuthedState(ClientId);
+
+	if(OldAuthLevel == AUTHED_NO && NewAuthLevel != AUTHED_NO)
+	{
+		if(!IsSixup(ClientId))
+		{
+			CMsgPacker Msg(NETMSG_RCON_AUTH_STATUS, true);
+			Msg.AddInt(1);
+			Msg.AddInt(1);
+			SendMsg(&Msg, MSGFLAG_VITAL, ClientId);
+		}
+		else
+		{
+			CMsgPacker Msg(protocol7::NETMSG_RCON_AUTH_ON, true, true);
+			SendMsg(&Msg, MSGFLAG_VITAL, ClientId);
+		}
+	}
+	else if(OldAuthLevel != AUTHED_NO && NewAuthLevel == AUTHED_NO)
+	{
+		if(!IsSixup(ClientId))
+		{
+			CMsgPacker Msg(NETMSG_RCON_AUTH_STATUS, true);
+			Msg.AddInt(0);
+			Msg.AddInt(0);
+			SendMsg(&Msg, MSGFLAG_VITAL, ClientId);
+		}
+		else
+		{
+			CMsgPacker Msg(protocol7::NETMSG_RCON_AUTH_OFF, true, true);
+			SendMsg(&Msg, MSGFLAG_VITAL, ClientId);
+		}
+		m_aClients[ClientId].m_pRconCmdToSend = nullptr;
+		m_aClients[ClientId].m_MaplistEntryToSend = CClient::MAPLIST_UNINITIALIZED;
+	}
+
+	if(NewAuthLevel != AUTHED_NO)
+	{
+		m_aClients[ClientId].m_pRconCmdToSend = Console()->FirstCommandInfo(ClientId, CFGFLAG_SERVER);
+		SendRconCmdGroupStart(ClientId);
+		if(m_aClients[ClientId].m_pRconCmdToSend == nullptr)
+			SendRconCmdGroupEnd(ClientId);
+		SendRconLine(ClientId, NewAuthLevel == AUTHED_ADMIN ? "Account headadmin access restored." : "Account moderator access restored.");
+	}
+
+	if(OldAuthLevel != NewAuthLevel)
+		GameServer()->OnSetAuthed(ClientId, NewAuthLevel);
 }
 
 bool CServer::GetClientInfo(int ClientId, CClientInfo *pInfo) const
@@ -1157,6 +1222,8 @@ int CServer::ClientRejoinCallback(int ClientId, void *pUser)
 	CServer *pThis = (CServer *)pUser;
 
 	pThis->m_aClients[ClientId].m_AuthKey = -1;
+	s_aAccountAuthLevel[ClientId] = AUTHED_NO;
+	s_aaAccountAuthName[ClientId][0] = '\0';
 	pThis->m_aClients[ClientId].m_pRconCmdToSend = nullptr;
 	pThis->m_aClients[ClientId].m_MaplistEntryToSend = CClient::MAPLIST_UNINITIALIZED;
 	pThis->m_aClients[ClientId].m_DDNetVersion = VERSION_NONE;
@@ -1185,6 +1252,8 @@ int CServer::NewClientNoAuthCallback(int ClientId, void *pUser)
 	pThis->m_aClients[ClientId].m_aClan[0] = 0;
 	pThis->m_aClients[ClientId].m_Country = CountryCode::DEFAULT;
 	pThis->m_aClients[ClientId].m_AuthKey = -1;
+	s_aAccountAuthLevel[ClientId] = AUTHED_NO;
+	s_aaAccountAuthName[ClientId][0] = '\0';
 	pThis->m_aClients[ClientId].m_AuthTries = 0;
 	pThis->m_aClients[ClientId].m_AuthHidden = false;
 	pThis->m_aClients[ClientId].m_pRconCmdToSend = nullptr;
@@ -1217,6 +1286,8 @@ int CServer::NewClientCallback(int ClientId, void *pUser, bool Sixup)
 	pThis->m_aClients[ClientId].m_aClan[0] = 0;
 	pThis->m_aClients[ClientId].m_Country = CountryCode::DEFAULT;
 	pThis->m_aClients[ClientId].m_AuthKey = -1;
+	s_aAccountAuthLevel[ClientId] = AUTHED_NO;
+	s_aaAccountAuthName[ClientId][0] = '\0';
 	pThis->m_aClients[ClientId].m_AuthTries = 0;
 	pThis->m_aClients[ClientId].m_AuthHidden = false;
 	pThis->m_aClients[ClientId].m_pRconCmdToSend = nullptr;
@@ -1306,6 +1377,8 @@ int CServer::DelClientCallback(int ClientId, const char *pReason, void *pUser)
 	pThis->m_aClients[ClientId].m_aClan[0] = 0;
 	pThis->m_aClients[ClientId].m_Country = CountryCode::DEFAULT;
 	pThis->m_aClients[ClientId].m_AuthKey = -1;
+	s_aAccountAuthLevel[ClientId] = AUTHED_NO;
+	s_aaAccountAuthName[ClientId][0] = '\0';
 	pThis->m_aClients[ClientId].m_AuthTries = 0;
 	pThis->m_aClients[ClientId].m_AuthHidden = false;
 	pThis->m_aClients[ClientId].m_pRconCmdToSend = nullptr;
@@ -3649,6 +3722,17 @@ bool CServer::CanClientUseCommand(int ClientId, const IConsole::ICommandInfo *pC
 		return true;
 	if(!IsRconAuthed(ClientId))
 		return false;
+	if(s_aAccountAuthLevel[ClientId] == AUTHED_MOD &&
+		m_AuthManager.KeyLevel(m_aClients[ClientId].m_AuthKey) < AUTHED_MOD)
+	{
+		static const char *const s_apModeratorCommands[] = {"kick", "ban", "mute", "muteid", "muteip"};
+		for(const char *pAllowed : s_apModeratorCommands)
+		{
+			if(str_comp_nocase(pCommand->Name(), pAllowed) == 0)
+				return true;
+		}
+		return false;
+	}
 	return pCommand->GetAccessLevel() >= ConsoleAccessLevel(ClientId);
 }
 
@@ -4239,6 +4323,8 @@ void CServer::ConchainCommandAccessUpdate(IConsole::IResult *pResult, void *pUse
 
 void CServer::LogoutClient(int ClientId, const char *pReason)
 {
+	char aAuthName[64];
+	str_copy(aAuthName, GetAuthName(ClientId) ? GetAuthName(ClientId) : "unknown");
 	if(!IsSixup(ClientId))
 	{
 		CMsgPacker Msg(NETMSG_RCON_AUTH_STATUS, true);
@@ -4261,15 +4347,18 @@ void CServer::LogoutClient(int ClientId, const char *pReason)
 		char aBuf[64];
 		str_format(aBuf, sizeof(aBuf), "Logged out by %s.", pReason);
 		SendRconLine(ClientId, aBuf);
-		log_info("server", "ClientId=%d with key='%s' logged out by %s", ClientId, m_AuthManager.KeyIdent(m_aClients[ClientId].m_AuthKey), pReason);
+		log_info("server", "ClientId=%d with key='%s' logged out by %s", ClientId, aAuthName, pReason);
 	}
 	else
 	{
 		SendRconLine(ClientId, "Logout successful.");
-		log_info("server", "ClientId=%d with key='%s' logged out", ClientId, m_AuthManager.KeyIdent(m_aClients[ClientId].m_AuthKey));
+		log_info("server", "ClientId=%d with key='%s' logged out", ClientId, aAuthName);
 	}
 
 	m_aClients[ClientId].m_AuthKey = -1;
+	s_aAccountAuthLevel[ClientId] = AUTHED_NO;
+	s_aaAccountAuthName[ClientId][0] = '\0';
+	m_aClients[ClientId].m_AuthHidden = false;
 
 	GameServer()->OnSetAuthed(ClientId, AUTHED_NO);
 }

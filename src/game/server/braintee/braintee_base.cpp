@@ -39,7 +39,7 @@ namespace
 {
 static constexpr int DOOR_TIMER_DIGIT_ROWS = 5;
 static constexpr int DOOR_TIMER_DIGIT_COLS = 3;
-static constexpr int DOOR_TIMER_MAX_POINTS = 30;
+static constexpr int DOOR_TIMER_MAX_POINTS = 45;
 static constexpr float DOOR_TIMER_POINT_STEP = 10.0f;
 static constexpr float DOOR_TIMER_X_OFFSET = 64.0f;
 
@@ -106,7 +106,7 @@ static int DoorTimerSecondsRemaining(CGameContext *pGameServer, const SBrainTeeB
 		return 0;
 
 	const int TickSpeed = pGameServer->Server()->TickSpeed();
-	return std::clamp((TicksLeft + TickSpeed - 1) / TickSpeed, 0, 99);
+	return std::clamp((TicksLeft + TickSpeed - 1) / TickSpeed, 0, 999);
 }
 
 static vec2 DoorTimerAnchor(const SBrainTeeBase &Base)
@@ -143,10 +143,11 @@ class CDoorTimerDisplay : public CEntity
 			return 0;
 
 		const vec2 Anchor = DoorTimerAnchor(*pBase);
-		const int Tens = Seconds / 10;
+		const int Hundreds = Seconds / 100;
+		const int Tens = (Seconds / 10) % 10;
 		const int Ones = Seconds % 10;
-		const bool TwoDigits = Tens > 0;
-		const int TotalCols = TwoDigits ? 7 : 3;
+		const int NumDigits = Hundreds > 0 ? 3 : Tens > 0 ? 2 : 1;
+		const int TotalCols = NumDigits * DOOR_TIMER_DIGIT_COLS + (NumDigits - 1);
 		const float StartX = Anchor.x - (TotalCols - 1) * DOOR_TIMER_POINT_STEP * 0.5f;
 		const float StartY = Anchor.y - (DOOR_TIMER_DIGIT_ROWS - 1) * DOOR_TIMER_POINT_STEP * 0.5f;
 
@@ -168,7 +169,13 @@ class CDoorTimerDisplay : public CEntity
 			}
 		};
 
-		if(TwoDigits)
+		if(NumDigits == 3)
+		{
+			AppendDigit(Hundreds, 0);
+			AppendDigit(Tens, 4);
+			AppendDigit(Ones, 8);
+		}
+		else if(NumDigits == 2)
 		{
 			AppendDigit(Tens, 0);
 			AppendDigit(Ones, 4);

@@ -13,6 +13,13 @@
 class IStorage;
 class IServer;
 
+enum class EBrainTeeAccountRole
+{
+	NONE = 0,
+	MODERATOR,
+	HEADADMIN,
+};
+
 struct SBrainTeeSavedSlot
 {
 	char m_aDefinitionId[64] = "";
@@ -39,6 +46,9 @@ struct SBrainTeeAccount
 	bool m_BaseShotgunPurchased = false;
 	bool m_BaseGrenadePurchased = false;
 	bool m_BaseLaserPurchased = false;
+	int m_BaseShotgunUses = 0;
+	int m_BaseGrenadeUses = 0;
+	int m_BaseLaserUses = 0;
 	bool m_BaseShotgunEnabled = true;
 	bool m_BaseGrenadeEnabled = true;
 	bool m_BaseLaserEnabled = true;
@@ -52,6 +62,8 @@ struct SBrainTeeAccount
 	bool m_WeaponGorgoneEnabled = true;
 	int m_RespawnMode = 0;
 	bool m_AutoLogin = true;
+	EBrainTeeAccountRole m_RconRole = EBrainTeeAccountRole::NONE;
+	bool m_Vanish = false;
 	int m_SessionClientId = -1;
 	char m_aAuthIp[48] = "";
 	char m_aTimeoutCode[64] = "";
@@ -111,6 +123,9 @@ public:
 	bool SetBaseShotgunPurchased(const char *pLogin, bool Purchased);
 	bool SetBaseGrenadePurchased(const char *pLogin, bool Purchased);
 	bool SetBaseLaserPurchased(const char *pLogin, bool Purchased);
+	bool SetBaseShotgunUses(const char *pLogin, int Uses);
+	bool SetBaseGrenadeUses(const char *pLogin, int Uses);
+	bool SetBaseLaserUses(const char *pLogin, int Uses);
 	bool SetBaseShotgunEnabled(const char *pLogin, bool Enabled);
 	bool SetBaseGrenadeEnabled(const char *pLogin, bool Enabled);
 	bool SetBaseLaserEnabled(const char *pLogin, bool Enabled);
@@ -124,6 +139,9 @@ public:
 	bool SetWeaponGorgoneEnabled(const char *pLogin, bool Enabled);
 	bool SetRespawnMode(const char *pLogin, int Mode);
 	bool SetAutoLogin(const char *pLogin, bool Enabled);
+	bool SetRconRole(const char *pLogin, EBrainTeeAccountRole Role);
+	bool SetVanish(const char *pLogin, bool Enabled);
+	bool IsVanished(int ClientId) const;
 	bool SendTeamInvite(const char *pOwnerLogin, const char *pMemberLogin, std::string &ErrorOut);
 	bool AcceptTeamInvite(int ClientId, const char *pFromLogin, std::string &ErrorOut);
 	bool DeclineTeamInvite(int ClientId, const char *pFromLogin, std::string &ErrorOut);
