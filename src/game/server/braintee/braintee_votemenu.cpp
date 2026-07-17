@@ -20,7 +20,6 @@
 
 static const char *SETTINGS_AUTO_LOGIN = "Автовход";
 static const char *SETTINGS_RESPAWN_BASE = "Респавн на базе";
-static const char *SETTINGS_VIP_PREFIX = "VIP приписка";
 static const char *SETTINGS_LOGOUT = "Выйти из аккаунта";
 
 static const char *SHOP_BASE_PAGE = "База";
@@ -361,8 +360,6 @@ void CBrainTeeVoteMenu::PrepareSettings(int ClientId)
 	{
 		AddVoteCheckBox(SETTINGS_AUTO_LOGIN, pAcc->m_AutoLogin);
 		AddVoteCheckBox(SETTINGS_RESPAWN_BASE, pAcc->m_RespawnMode == 1);
-		if(pAcc->m_Vip)
-			AddVoteCheckBox(SETTINGS_VIP_PREFIX, pAcc->m_VipPrefixEnabled);
 		AddVoteSeparator();
 		AddVoteText(SETTINGS_LOGOUT);
 	}
@@ -996,17 +993,6 @@ bool CBrainTeeVoteMenu::IsCustomVoteOption(const CNetMsg_Cl_CallVote *pMsg, int 
 			const int Mode = pAcc->m_RespawnMode == 1 ? 0 : 1;
 			pAccounts->SetRespawnMode(pAcc->m_aLogin, Mode);
 			m_pGameContext->SendChatTarget(ClientId, Mode == 1 ? "Respawn: base" : "Respawn: map spawn");
-			return true;
-		}
-		if(VoteOptionMatches(pVote, SETTINGS_VIP_PREFIX))
-		{
-			const bool Enabled = !pAcc->m_VipPrefixEnabled;
-			if(pAccounts->SetVipPrefixEnabled(pAcc->m_aLogin, Enabled))
-			{
-				m_pGameContext->SendChatTarget(ClientId, Enabled ? "VIP prefix enabled" : "VIP prefix disabled");
-			}
-			else
-				m_pGameContext->SendChatTarget(ClientId, "VIP required");
 			return true;
 		}
 		if(VoteOptionMatches(pVote, SETTINGS_LOGOUT))

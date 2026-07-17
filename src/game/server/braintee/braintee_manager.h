@@ -83,6 +83,7 @@ class CBrainTeeManager
 	void ProcessUnpinPlacement();
 	void ProcessSessionIntegrity();
 	void ProcessBaseWeaponLoadouts();
+	void ProcessHoverInfo();
 	void UpdateBaseWeaponLoadout(int ClientId);
 	void CollectMoneyOnHit(CCharacter *pPlayer, CBrainTeeEntity *pEntity);
 	void ProcessCarryDrop(int ClientId);
