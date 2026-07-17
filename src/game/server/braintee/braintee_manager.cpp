@@ -68,6 +68,35 @@ static int64_t BrainTeeExtendUntil(int64_t Until, int64_t Duration)
 	return std::max<int64_t>(Until, time_timestamp()) + Duration;
 }
 
+static const char *BrainTeeRarityNameRu(EBrainTeeRarity Rarity)
+{
+	switch(Rarity)
+	{
+	case EBrainTeeRarity::BASIC: return "Базовая";
+	case EBrainTeeRarity::COMMON: return "Обычная";
+	case EBrainTeeRarity::RARE: return "Редкая";
+	case EBrainTeeRarity::EPIC: return "Эпическая";
+	case EBrainTeeRarity::LEGENDARY: return "Легендарная";
+	case EBrainTeeRarity::MYTHIC: return "Мифическая";
+	case EBrainTeeRarity::BRAINROT_GOD: return "Brainrot God";
+	case EBrainTeeRarity::SECRET: return "Секретная";
+	case EBrainTeeRarity::NUM:
+	default: return "Неизвестная";
+	}
+}
+
+static const char *BrainTeeMutationNameRu(EBrainTeeMutation Mutation)
+{
+	switch(Mutation)
+	{
+	case EBrainTeeMutation::RAINBOW: return "Радужная";
+	case EBrainTeeMutation::RADIATION: return "Радиация";
+	case EBrainTeeMutation::FIRE: return "Огненная";
+	case EBrainTeeMutation::NONE:
+	default: return "Нет";
+	}
+}
+
 void BrainTeeRepairWorldSwitchers(CGameContext *pGameContext)
 {
 	if(!pGameContext)
@@ -2551,6 +2580,68 @@ void CBrainTeeManager::ProcessPeriodicPersist()
 	}
 }
 
+void CBrainTeeManager::ProcessHoverInfo()
+{
+	if(!m_pGameContext)
+		return;
+
+	static bool s_aHoverBroadcastActive[SERVER_MAX_CLIENTS] = {};
+	const int CurrentTick = m_pGameContext->Server()->Tick();
+	const int TickSpeed = m_pGameContext->Server()->TickSpeed();
+	if(CurrentTick % std::max(1, TickSpeed / 5) != 0)
+		return;
+
+	for(int ClientId = 0; ClientId < SERVER_MAX_CLIENTS; ClientId++)
+	{
+		CCharacter *pChr = m_pGameContext->GetPlayerChar(ClientId);
+		if(!pChr)
+		{
+			s_aHoverBroadcastActive[ClientId] = false;
+			continue;
+		}
+
+		const CCharacterCore *pCore = pChr->Core();
+		if(!pCore)
+			continue;
+
+		const vec2 CursorPos = pChr->m_Pos + vec2(pCore->m_Input.m_TargetX, pCore->m_Input.m_TargetY);
+		CBrainTeeEntity *pBest = nullptr;
+		float BestDistance = 64.0f;
+		for(CBrainTeeEntity *pEntity : m_vpEntities)
+		{
+			if(!pEntity || pEntity->IsMarkedForDestroy())
+				continue;
+			const float Dist = distance(CursorPos, pEntity->m_Pos);
+			if(Dist < BestDistance)
+			{
+				BestDistance = Dist;
+				pBest = pEntity;
+			}
+		}
+
+		if(!pBest)
+		{
+			if(s_aHoverBroadcastActive[ClientId])
+			{
+				m_pGameContext->SendBroadcast("", ClientId, false);
+				s_aHoverBroadcastActive[ClientId] = false;
+			}
+			continue;
+		}
+
+		char aBuf[256];
+		str_format(aBuf, sizeof(aBuf), "%s | Редкость: %s | Мутация: %s | Доход: %d/сек | Цена: %d | Накоплено: %d",
+			pBest->Definition().m_aName,
+			BrainTeeRarityNameRu(pBest->Definition().m_Rarity),
+			BrainTeeMutationNameRu(pBest->Mutation()),
+			pBest->EffectiveIncome(),
+			pBest->EffectiveCost(),
+			pBest->StoredBalance());
+		m_pGameContext->SendBroadcast(aBuf, ClientId, false);
+		s_aHoverBroadcastActive[ClientId] = true;
+	}
+}
+
 bool CBrainTeeManager::SetBaseForClient(int ClientId, int BaseId)
 {
 	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
@@ -2582,6 +2673,7 @@ void CBrainTeeManager::Tick()
 	ProcessClaimedPlacement();
 	m_Mount.Tick(*this);
 	ProcessStolenReturns();
+	ProcessHoverInfo();
 	ProcessPeriodicPersist();
 
 	for(int ClientId = 0; ClientId < SERVER_MAX_CLIENTS; ClientId++)

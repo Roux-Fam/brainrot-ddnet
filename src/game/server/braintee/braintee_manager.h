@@ -87,6 +87,7 @@ class CBrainTeeManager
 	void CollectMoneyOnHit(CCharacter *pPlayer, CBrainTeeEntity *pEntity);
 	void ProcessCarryDrop(int ClientId);
 	void ProcessStolenReturns();
+	void ProcessHoverInfo();
 	void ProcessClaimedRelease();
 	void ProcessClaimedPlacement();
 	void TryBuyAndClaim(CCharacter *pPlayer, CBrainTeeEntity *pEntity);
