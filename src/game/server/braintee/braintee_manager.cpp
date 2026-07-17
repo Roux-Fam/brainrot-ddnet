@@ -68,18 +68,6 @@ static int64_t BrainTeeExtendUntil(int64_t Until, int64_t Duration)
 	return std::max<int64_t>(Until, time_timestamp()) + Duration;
 }
 
-static const char *BrainTeeMutationLabel(EBrainTeeMutation Mutation)
-{
-	switch(Mutation)
-	{
-	case EBrainTeeMutation::RAINBOW: return "Радужная";
-	case EBrainTeeMutation::RADIATION: return "Радиация";
-	case EBrainTeeMutation::FIRE: return "Огненная";
-	case EBrainTeeMutation::NONE:
-	default: return "Нет";
-	}
-}
-
 void BrainTeeRepairWorldSwitchers(CGameContext *pGameContext)
 {
 	if(!pGameContext)
@@ -881,66 +869,6 @@ void CBrainTeeManager::ProcessSessionIntegrity()
 		m_Accounts.ProcessDuplicateSessions(m_pGameContext->Server());
 }
 
-void CBrainTeeManager::ProcessHoverInfo()
-{
-	if(!m_pGameContext || m_pGameContext->Server()->Tick() % 10 != 0)
-		return;
-
-	for(int ClientId = 0; ClientId < SERVER_MAX_CLIENTS; ClientId++)
-	{
-		CCharacter *pChr = m_pGameContext->GetPlayerChar(ClientId);
-		if(!pChr)
-		{
-			if(m_aHoverBroadcastActive[ClientId])
-			{
-				m_pGameContext->SendBroadcast("", ClientId, false);
-				m_aHoverBroadcastActive[ClientId] = false;
-			}
-			continue;
-		}
-
-		const CNetObj_PlayerInput &Input = pChr->LatestInput();
-		vec2 CursorPos = pChr->m_Pos + vec2(Input.m_TargetX, Input.m_TargetY);
-		CBrainTeeEntity *pBest = nullptr;
-		float BestDist = 64.0f;
-		for(CBrainTeeEntity *pEntity : m_vpEntities)
-		{
-			if(!pEntity || pEntity->IsMarkedForDestroy())
-				continue;
-			const float Dist = distance(pEntity->m_Pos, CursorPos);
-			if(Dist < BestDist)
-			{
-				BestDist = Dist;
-				pBest = pEntity;
-			}
-		}
-
-		if(!pBest)
-		{
-			if(m_aHoverBroadcastActive[ClientId])
-			{
-				m_pGameContext->SendBroadcast("", ClientId, false);
-				m_aHoverBroadcastActive[ClientId] = false;
-			}
-			continue;
-		}
-
-		char aMoney[32];
-		char aCost[32];
-		char aStored[32];
-		str_format(aMoney, sizeof(aMoney), "%d", pBest->EffectiveIncome());
-		str_format(aCost, sizeof(aCost), "%d", pBest->EffectiveCost());
-		str_format(aStored, sizeof(aStored), "%d", pBest->StoredBalance());
-
-		char aBuf[256];
-		str_format(aBuf, sizeof(aBuf), "%s | Редкость: %s | Мутация: %s | Доход: %s/сек | Цена: %s | Накоплено: %s",
-			pBest->Definition().m_aName, BrainTeeRarityToString(pBest->Definition().m_Rarity),
-			BrainTeeMutationLabel(pBest->Mutation()), aMoney, aCost, aStored);
-		m_pGameContext->SendBroadcast(aBuf, ClientId, false);
-		m_aHoverBroadcastActive[ClientId] = true;
-	}
-}
-
 void CBrainTeeManager::OnPlayerLoggedIn(int ClientId, const char *pLogin)
 {
 	if(!m_pGameContext || !pLogin || !pLogin[0])
@@ -1692,8 +1620,6 @@ void CBrainTeeManager::OnPlayerLogout(int ClientId)
 
 void CBrainTeeManager::OnPlayerDisconnect(int ClientId)
 {
-	if(ClientId >= 0 && ClientId < SERVER_MAX_CLIENTS)
-		m_aHoverBroadcastActive[ClientId] = false;
 	OnPlayerLogout(ClientId);
 }
 
@@ -2656,7 +2582,6 @@ void CBrainTeeManager::Tick()
 	ProcessClaimedPlacement();
 	m_Mount.Tick(*this);
 	ProcessStolenReturns();
-	ProcessHoverInfo();
 	ProcessPeriodicPersist();
 
 	for(int ClientId = 0; ClientId < SERVER_MAX_CLIENTS; ClientId++)

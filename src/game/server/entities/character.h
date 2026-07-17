@@ -133,7 +133,6 @@ public:
 	void SetRawVelocity(vec2 NewVelocity);
 	void AddVelocity(vec2 Addition);
 	void ApplyMoveRestrictions();
-	const CNetObj_PlayerInput &LatestInput() const { return m_LatestInput; }
 
 private:
 	// player controlling this character
