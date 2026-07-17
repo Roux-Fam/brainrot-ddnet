@@ -1234,6 +1234,14 @@ void CCharacter::FireWeapon()
 			ButtonBaseId = pBases->FindBaseIdAtButton(m_Pos);
 		if(ButtonBaseId >= 0)
 			GameServer()->BrainTeeManager()->OnButtonHammerHit(this, ButtonBaseId);
+		else
+		{
+			int DoorBaseId = pBases->FindBaseIdAtDoor(ProjStartPos);
+			if(DoorBaseId < 0)
+				DoorBaseId = pBases->FindBaseIdAtDoor(m_Pos);
+			if(DoorBaseId >= 0)
+				GameServer()->BrainTeeManager()->OnDoorHammerHit(this, DoorBaseId);
+		}
 
 		// if we Hit anything, we have to wait for the reload
 		if(Hits)

@@ -20,6 +20,7 @@
 
 static const char *SETTINGS_AUTO_LOGIN = "Автовход";
 static const char *SETTINGS_RESPAWN_BASE = "Респавн на базе";
+static const char *SETTINGS_VIP_PREFIX = "VIP приписка";
 static const char *SETTINGS_LOGOUT = "Выйти из аккаунта";
 
 static const char *SHOP_BASE_PAGE = "База";
@@ -36,6 +37,11 @@ static const char *SHOP_WEAPON_VACUUM_PAGE = "Пылесос";
 static const char *SHOP_WEAPON_SWAPPER_PAGE = "Сваппер";
 static const char *SHOP_WEAPON_HELI_PAGE = "Вертолётик";
 static const char *SHOP_WEAPON_GORGONE_PAGE = "Горгона";
+static const char *SHOP_DONATE_PAGE = "Донат";
+static const char *SHOP_DONATE_VIP_PAGE = "VIP";
+static const char *SHOP_DONATE_BUY_MODERATOR = "Купить модерку - 500 рублей";
+static const char *SHOP_DONATE_BUY_DOOR_KEY = "Купить Door Key - 25 рублей";
+static const char *SHOP_DONATE_BUY_VIP = "Купить VIP - 150 RUB";
 static const char *SHOP_BUY = "Купить";
 static const char *INVENTORY_BASE_SHOTGUN = "Дробовик базы";
 static const char *INVENTORY_BASE_GRENADE = "Гранатомёт базы";
@@ -44,6 +50,7 @@ static const char *INVENTORY_WEAPON_VACUUM = "Пылесос";
 static const char *INVENTORY_WEAPON_SWAPPER = "Сваппер";
 static const char *INVENTORY_WEAPON_HELI = "Вертолётик";
 static const char *INVENTORY_WEAPON_GORGONE = "Горгона";
+static const char *INVENTORY_DOOR_KEY = "Door Key";
 
 static const char *ADMIN_VANISH = "Vanish";
 static const char *MAIN_MENU_PAGE = "Главное меню";
@@ -354,6 +361,8 @@ void CBrainTeeVoteMenu::PrepareSettings(int ClientId)
 	{
 		AddVoteCheckBox(SETTINGS_AUTO_LOGIN, pAcc->m_AutoLogin);
 		AddVoteCheckBox(SETTINGS_RESPAWN_BASE, pAcc->m_RespawnMode == 1);
+		if(pAcc->m_Vip)
+			AddVoteCheckBox(SETTINGS_VIP_PREFIX, pAcc->m_VipPrefixEnabled);
 		AddVoteSeparator();
 		AddVoteText(SETTINGS_LOGOUT);
 	}
@@ -648,11 +657,60 @@ void CBrainTeeVoteMenu::PrepareShop(int ClientId)
 		AddVoteText(SHOP_HAMMER_CRIT_POWER_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
 		return;
 	}
+	if(SubPage == SUB_SHOP_DONATE)
+	{
+		const SBrainTeeAccount *pAcc = pManager->Accounts()->GetByClient(ClientId);
+		char aBuf[VOTE_DESC_LENGTH];
+		AddVoteSubheader("Донат");
+		str_format(aBuf, sizeof(aBuf), "Ваши рубли: %d", pAcc ? pAcc->m_Rubles : 0);
+		AddVoteText(aBuf);
+		str_format(aBuf, sizeof(aBuf), "VIP: %s", pAcc && pAcc->m_Vip ? "активен" : "нет");
+		AddVoteText(aBuf);
+		AddVoteSeparator();
+		AddVoteText("-----------------------------");
+		AddVoteText("Чтобы купить рубли пишите в Telegram:");
+		AddVoteText("@goder041202 либо @ATH_Studio или @larryones");
+		AddVoteText("-----------------------------");
+		AddVoteSeparator();
+		AddVoteText(SHOP_DONATE_VIP_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
+		AddVoteText(SHOP_DONATE_BUY_MODERATOR, EBrainTeeVotePrefix::ARROWHEAD);
+		AddVoteText(SHOP_DONATE_BUY_DOOR_KEY, EBrainTeeVotePrefix::ARROWHEAD);
+		AddVoteSeparator();
+		AddVoteText("Как открыть дверь Door Key:");
+		AddVoteText("Активируйте жетон в инвентаре.");
+		AddVoteText("Подойдите к двери базы противника и ударьте по двери молотком.");
+		return;
+	}
+	if(SubPage == SUB_SHOP_DONATE_VIP)
+	{
+		const SBrainTeeAccount *pAcc = pManager->Accounts()->GetByClient(ClientId);
+		char aBuf[VOTE_DESC_LENGTH];
+		AddVoteSubheader("VIP");
+		str_format(aBuf, sizeof(aBuf), "Ваши рубли: %d", pAcc ? pAcc->m_Rubles : 0);
+		AddVoteText(aBuf);
+		str_format(aBuf, sizeof(aBuf), "Статус: %s", pAcc && pAcc->m_Vip ? "VIP активен" : "не куплен");
+		AddVoteText(aBuf);
+		AddVoteSeparator();
+		AddVoteText("-----------------------------");
+		AddVoteText("VIP дает:");
+		AddVoteText("x2 принос денег от braintee на базе");
+		AddVoteText("100% денег при продаже braintee");
+		AddVoteText("+60 секунд к таймеру закрытия двери базы");
+		AddVoteText("-----------------------------");
+		AddVoteSeparator();
+		if(pAcc && pAcc->m_Vip)
+			AddVoteText("VIP уже активен");
+		else
+			AddVoteText(SHOP_DONATE_BUY_VIP, EBrainTeeVotePrefix::ARROWHEAD);
+		return;
+	}
+
 
 	AddVoteSubheader("магазин");
 	AddVoteText(SHOP_BASE_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
 	AddVoteText(SHOP_WEAPONS_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
 	AddVoteText(SHOP_STATS_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
+	AddVoteText(SHOP_DONATE_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
 }
 
 void CBrainTeeVoteMenu::PrepareInventory(int ClientId)
@@ -763,6 +821,13 @@ void CBrainTeeVoteMenu::PrepareInventory(int ClientId)
 	if(pManager->HasCustomWeapon(ClientId, "gorgone"))
 	{
 		AddVoteCheckBox(INVENTORY_WEAPON_GORGONE, pAcc->m_WeaponGorgoneEnabled);
+		AnyWeapon = true;
+	}
+	if(pAcc->m_DoorTokens > 0)
+	{
+		AddVoteCheckBox(INVENTORY_DOOR_KEY, pAcc->m_DoorTokenEnabled);
+		str_format(aBuf, sizeof(aBuf), "Door Key tokens: %d", pAcc->m_DoorTokens);
+		AddVoteText(aBuf);
 		AnyWeapon = true;
 	}
 	if(!AnyWeapon)
@@ -933,6 +998,17 @@ bool CBrainTeeVoteMenu::IsCustomVoteOption(const CNetMsg_Cl_CallVote *pMsg, int 
 			m_pGameContext->SendChatTarget(ClientId, Mode == 1 ? "Respawn: base" : "Respawn: map spawn");
 			return true;
 		}
+		if(VoteOptionMatches(pVote, SETTINGS_VIP_PREFIX))
+		{
+			const bool Enabled = !pAcc->m_VipPrefixEnabled;
+			if(pAccounts->SetVipPrefixEnabled(pAcc->m_aLogin, Enabled))
+			{
+				m_pGameContext->SendChatTarget(ClientId, Enabled ? "VIP prefix enabled" : "VIP prefix disabled");
+			}
+			else
+				m_pGameContext->SendChatTarget(ClientId, "VIP required");
+			return true;
+		}
 		if(VoteOptionMatches(pVote, SETTINGS_LOGOUT))
 		{
 			m_pGameContext->BrainTeeManager()->OnPlayerLogout(ClientId);
@@ -1006,6 +1082,37 @@ bool CBrainTeeVoteMenu::IsCustomVoteOption(const CNetMsg_Cl_CallVote *pMsg, int 
 			SetShopSubPage(ClientId, SUB_SHOP_WEAPON_GORGONE);
 			return true;
 		}
+		if(IsOption(pVote, SHOP_DONATE_PAGE))
+		{
+			SetShopSubPage(ClientId, SUB_SHOP_DONATE);
+			return true;
+		}
+		if(IsOption(pVote, SHOP_DONATE_VIP_PAGE))
+		{
+			SetShopSubPage(ClientId, SUB_SHOP_DONATE_VIP);
+			return true;
+		}
+		if(IsOption(pVote, SHOP_DONATE_BUY_MODERATOR))
+		{
+			std::string Error;
+			const bool Bought = pManager->BuyModeratorWithRubles(ClientId, Error);
+			m_pGameContext->SendChatTarget(ClientId, Bought ? "Модерка куплена" : Error.c_str());
+			return true;
+		}
+		if(IsOption(pVote, SHOP_DONATE_BUY_VIP))
+		{
+			std::string Error;
+			const bool Bought = pManager->BuyVipWithRubles(ClientId, Error);
+			m_pGameContext->SendChatTarget(ClientId, Bought ? "VIP куплен" : Error.c_str());
+			return true;
+		}
+		if(IsOption(pVote, SHOP_DONATE_BUY_DOOR_KEY))
+		{
+			std::string Error;
+			const bool Bought = pManager->BuyDoorTokenWithRubles(ClientId, Error);
+			m_pGameContext->SendChatTarget(ClientId, Bought ? "Door Key куплен" : Error.c_str());
+			return true;
+		}
 		if(IsOption(pVote, SHOP_BUY))
 		{
 			std::string Error;
@@ -1068,6 +1175,8 @@ bool CBrainTeeVoteMenu::IsCustomVoteOption(const CNetMsg_Cl_CallVote *pMsg, int 
 			Changed = pManager->ToggleCustomWeaponEnabled(ClientId, "heli", Error);
 		else if(VoteOptionMatches(pVote, INVENTORY_WEAPON_GORGONE))
 			Changed = pManager->ToggleCustomWeaponEnabled(ClientId, "gorgone", Error);
+		else if(VoteOptionMatches(pVote, INVENTORY_DOOR_KEY) && pAcc)
+			Changed = pAccounts->SetDoorTokenEnabled(pAcc->m_aLogin, !pAcc->m_DoorTokenEnabled);
 		else if(pAcc)
 		{
 			for(const SBrainTeeSavedSlot &Slot : pAcc->m_SavedBaseBrainTees)

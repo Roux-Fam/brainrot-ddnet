@@ -1949,7 +1949,15 @@ set(COPY_FILES
 if(TARGET_OS STREQUAL "emscripten")
   list(APPEND COPY_FILES other/emscripten/index.html)
 endif()
-file(COPY ${COPY_FILES} DESTINATION .)
+set(EXISTING_COPY_FILES)
+foreach(COPY_FILE ${COPY_FILES})
+  if(EXISTS "${COPY_FILE}")
+    list(APPEND EXISTING_COPY_FILES "${COPY_FILE}")
+  else()
+    message(WARNING "Skipping missing runtime copy file: ${COPY_FILE}")
+  endif()
+endforeach()
+file(COPY ${EXISTING_COPY_FILES} DESTINATION .)
 
 set(COPY_DIRS ${SDL2_COPY_DIRS})
 file(COPY ${COPY_DIRS} DESTINATION .)
@@ -3244,6 +3252,7 @@ add_custom_command(OUTPUT ${PROJECT_BINARY_DIR}/src/generated/checksum.cpp
 )
 
 file(MAKE_DIRECTORY ${PROJECT_BINARY_DIR}/data/braintee)
+file(MAKE_DIRECTORY ${PROJECT_BINARY_DIR}/data/maps)
 add_custom_command(
 	OUTPUT ${PROJECT_BINARY_DIR}/data/braintee/braintee.cfg.example
 	COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -3258,10 +3267,18 @@ add_custom_command(
 		${PROJECT_BINARY_DIR}/data/braintee/braintees.json
 	DEPENDS ${PROJECT_SOURCE_DIR}/data/braintee/braintees.json
 )
+add_custom_command(
+	OUTPUT ${PROJECT_BINARY_DIR}/data/maps/steal\ a\ braintee.map
+	COMMAND ${CMAKE_COMMAND} -E copy_if_different
+		${PROJECT_SOURCE_DIR}/maps/steal\ a\ braintee.map
+		${PROJECT_BINARY_DIR}/data/maps/steal\ a\ braintee.map
+	DEPENDS ${PROJECT_SOURCE_DIR}/maps/steal\ a\ braintee.map
+)
 add_custom_target(braintee_data_sync ALL
 	DEPENDS
 		${PROJECT_BINARY_DIR}/data/braintee/braintee.cfg.example
 		${PROJECT_BINARY_DIR}/data/braintee/braintees.json
+		${PROJECT_BINARY_DIR}/data/maps/steal\ a\ braintee.map
 )
 
 ########################################################################

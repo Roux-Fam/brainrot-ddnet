@@ -4132,11 +4132,135 @@ void CGameContext::ConBrainTeeGiveMoney(IConsole::IResult *pResult, void *pUserD
 {
 	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
 	if(pResult->NumArguments() < 2)
+	{
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "usage: braintee_money_give <login> <amount>");
 		return;
-	const int ClientId = pResult->GetVictim();
+	}
+	const char *pLogin = pResult->GetString(0);
 	const int Amount = pResult->GetInteger(1);
-	if(pSelf->BrainTeeManager()->GiveMoney(ClientId, Amount))
+	if(pSelf->BrainTeeManager()->Accounts()->AddBalance(pLogin, Amount))
 		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "money given");
+	else
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "account not found");
+}
+
+void CGameContext::ConBrainTeeSetMoney(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	if(pResult->NumArguments() < 2)
+	{
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "usage: braintee_set_money <login> <amount>");
+		return;
+	}
+	const char *pLogin = pResult->GetString(0);
+	const int Amount = pResult->GetInteger(1);
+	if(pSelf->BrainTeeManager()->Accounts()->SetBalance(pLogin, Amount))
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "money set");
+	else
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "account not found");
+}
+
+void CGameContext::ConBrainTeeGiveRubles(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	if(pResult->NumArguments() < 2)
+	{
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "usage: braintee_give_rubles <login> <amount>");
+		return;
+	}
+	const char *pLogin = pResult->GetString(0);
+	const int Amount = pResult->GetInteger(1);
+	if(pSelf->BrainTeeManager()->Accounts()->AddRubles(pLogin, Amount))
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "rubles given");
+	else
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "account not found");
+}
+
+void CGameContext::ConBrainTeeSetRubles(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	if(pResult->NumArguments() < 2)
+	{
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "usage: braintee_set_rubles <login> <amount>");
+		return;
+	}
+	const char *pLogin = pResult->GetString(0);
+	const int Amount = pResult->GetInteger(1);
+	if(pSelf->BrainTeeManager()->Accounts()->SetRubles(pLogin, Amount))
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "rubles set");
+	else
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "account not found");
+}
+
+void CGameContext::ConBrainTeeGiveDoorTokens(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	if(pResult->NumArguments() < 2)
+	{
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "usage: braintee_give_door_tokens <login> <amount>");
+		return;
+	}
+	const char *pLogin = pResult->GetString(0);
+	const int Amount = pResult->GetInteger(1);
+	if(pSelf->BrainTeeManager()->Accounts()->AddDoorTokens(pLogin, Amount))
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "door tokens given");
+	else
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "account not found");
+}
+
+void CGameContext::ConBrainTeeGiveModerator(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	if(pResult->NumArguments() < 1)
+	{
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "usage: braintee_give_moderator <login>");
+		return;
+	}
+	const char *pLogin = pResult->GetString(0);
+	CBrainTeeAccountManager *pAccounts = pSelf->BrainTeeManager()->Accounts();
+	if(!pAccounts->SetRconRole(pLogin, EBrainTeeAccountRole::MODERATOR))
+	{
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "account not found");
+		return;
+	}
+	const int TargetId = pAccounts->FindClientByLogin(pLogin);
+	if(TargetId >= 0)
+		pSelf->BrainTeeManager()->OnPlayerLoggedIn(TargetId, pLogin);
+	pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "moderator granted");
+}
+
+void CGameContext::ConBrainTeeStatus(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	const int ClientId = pResult->m_ClientId;
+	if(ClientId >= 0 && pSelf->Server()->GetAuthedState(ClientId) < AUTHED_MOD)
+	{
+		pSelf->SendChatTarget(ClientId, "Moderator access required");
+		return;
+	}
+
+	bool HasPlayers = false;
+	char aBuf[128];
+	for(int i = 0; i < MAX_CLIENTS; i++)
+	{
+		if(!pSelf->m_apPlayers[i] || pSelf->Server()->ClientSlotEmpty(i))
+			continue;
+
+		HasPlayers = true;
+		str_format(aBuf, sizeof(aBuf), "%s = %d", pSelf->Server()->ClientName(i), i);
+		if(ClientId >= 0)
+			pSelf->SendChatTarget(ClientId, aBuf);
+		else
+			pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", aBuf);
+	}
+
+	if(!HasPlayers)
+	{
+		if(ClientId >= 0)
+			pSelf->SendChatTarget(ClientId, "No players online");
+		else
+			pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "no players online");
+	}
 }
 
 void CGameContext::ConBrainTeeSetBase(IConsole::IResult *pResult, void *pUserData)
@@ -4290,7 +4414,7 @@ void CGameContext::ConBrainTeeMoney(IConsole::IResult *pResult, void *pUserData)
 	}
 
 	char aBuf[128];
-	str_format(aBuf, sizeof(aBuf), "Balance: %d", pAcc->m_Balance);
+	str_format(aBuf, sizeof(aBuf), "Balance: %d | Rubles: %d | Door tokens: %d | VIP: %s", pAcc->m_Balance, pAcc->m_Rubles, pAcc->m_DoorTokens, pAcc->m_Vip ? "yes" : "no");
 	pSelf->SendChatTarget(ClientId, aBuf);
 }
 
@@ -4547,7 +4671,14 @@ void CGameContext::OnConsoleInit()
 	Console()->Register("braintee_spawn_id", "r[id] ?f[x] ?f[y]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeSpawnId, this, "Spawn braintee by id");
 	Console()->Register("braintee_hard_spawn", "?f[x] ?f[y]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeHardSpawn, this, "Hard spawner roll at position");
 	Console()->Register("braintee_admin_spawn", "r[id] ?f[x] ?f[y]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeAdminSpawn, this, "Admin spawner spawn by id");
-	Console()->Register("braintee_give_money", "v[id] i[amount]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeGiveMoney, this, "Give money to logged-in player");
+	Console()->Register("braintee_money_give", "s[login] i[amount]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeGiveMoney, this, "Give money to BrainTee account");
+	Console()->Register("braintee_give_money", "s[login] i[amount]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeGiveMoney, this, "Give money to BrainTee account");
+	Console()->Register("braintee_set_money", "s[login] i[amount]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeSetMoney, this, "Set BrainTee account money");
+	Console()->Register("braintee_give_rubles", "s[login] i[amount]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeGiveRubles, this, "Give rubles to BrainTee account");
+	Console()->Register("braintee_set_rubles", "s[login] i[amount]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeSetRubles, this, "Set BrainTee account rubles");
+	Console()->Register("braintee_give_door_tokens", "s[login] i[amount]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeGiveDoorTokens, this, "Give enemy-door tokens to BrainTee account");
+	Console()->Register("braintee_give_moderator", "s[login]", CFGFLAG_SERVER, ConBrainTeeGiveModerator, this, "Grant moderator role to BrainTee account");
+	Console()->Register("status", "?r[player name or id]", CFGFLAG_SERVER, ConBrainTeeStatus, this, "Show BrainTee account status");
 	Console()->Register("braintee_set_base", "v[id] i[base_id]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeSetBase, this, "Assign base to player");
 	Console()->Register("braintee_role", "s[login] s[none|moderator|headadmin]", CFGFLAG_SERVER, ConBrainTeeRole, this, "Set persistent RCON role for a BrainTee account");
 	Console()->Register("braintee_reload", "", CFGFLAG_SERVER, ConBrainTeeReload, this, "Reload braintee definitions from file");
@@ -4771,8 +4902,8 @@ void CGameContext::RegisterChatCommands()
 
 	Console()->Register("register", "s[login] s[password]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeRegister, this, "Register a BrainTee account");
 	Console()->Register("login", "s[login] s[password]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeLogin, this, "Login to BrainTee account");
-	Console()->Register("pay", "s[login] i[amount]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeePay, this, "Pay another player");
 	Console()->Register("money", "", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeMoney, this, "Show your balance");
+	Console()->Register("status", "?r[player name or id]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeStatus, this, "Show BrainTee account status");
 	Console()->Register("team_add", "r[player name]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeTeamAdd, this, "Invite player to your team");
 	Console()->Register("team_accept", "?r[player name]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeTeamAccept, this, "Accept team invite");
 	Console()->Register("team_decline", "?r[player name]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeTeamDecline, this, "Decline team invite");

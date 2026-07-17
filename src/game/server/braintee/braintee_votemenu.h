@@ -39,6 +39,8 @@ enum EBrainTeeShopSubPage
 	SUB_SHOP_WEAPON_SWAPPER,
 	SUB_SHOP_WEAPON_HELI,
 	SUB_SHOP_WEAPON_GORGONE,
+	SUB_SHOP_DONATE,
+	SUB_SHOP_DONATE_VIP,
 };
 
 enum class EBrainTeeVotePrefix
@@ -81,6 +83,7 @@ class CBrainTeeVoteMenu
 		int m_SelectedBrainTeeSlot = -1;
 		int m_RespawnMode = 0;
 		bool m_AutoLogin = false;
+		bool m_DoorTokenEnabled = false;
 		bool m_Vanish = false;
 		bool m_WasInMenu = false;
 	};

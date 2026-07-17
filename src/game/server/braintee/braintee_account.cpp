@@ -195,6 +195,20 @@ bool CBrainTeeAccountManager::LoadFromDisk()
 			if(pBalance && pBalance->type == json_integer)
 				Acc.m_Balance = (int)json_int_get(pBalance);
 
+			const json_value *pRubles = json_object_get(pObj, "rubles");
+			if(pRubles && pRubles->type == json_integer)
+				Acc.m_Rubles = std::max(0, (int)json_int_get(pRubles));
+
+			const json_value *pVip = json_object_get(pObj, "vip");
+			if(pVip && (pVip->type == json_boolean || pVip->type == json_integer))
+				Acc.m_Vip = JsonBool(pVip);
+
+			const json_value *pVipPrefixEnabled = json_object_get(pObj, "vip_prefix_enabled");
+			if(pVipPrefixEnabled && (pVipPrefixEnabled->type == json_boolean || pVipPrefixEnabled->type == json_integer))
+				Acc.m_VipPrefixEnabled = JsonBool(pVipPrefixEnabled);
+			if(!Acc.m_Vip)
+				Acc.m_VipPrefixEnabled = false;
+
 			const json_value *pBaseId = json_object_get(pObj, "base_id");
 			if(pBaseId && pBaseId->type == json_integer)
 				Acc.m_BaseId = (int)json_int_get(pBaseId);
@@ -318,6 +332,16 @@ bool CBrainTeeAccountManager::LoadFromDisk()
 			const json_value *pAutoLogin = json_object_get(pObj, "auto_login");
 			if(pAutoLogin && (pAutoLogin->type == json_boolean || pAutoLogin->type == json_integer))
 				Acc.m_AutoLogin = JsonBool(pAutoLogin, true);
+
+			const json_value *pDoorTokens = json_object_get(pObj, "door_tokens");
+			if(pDoorTokens && pDoorTokens->type == json_integer)
+				Acc.m_DoorTokens = std::max(0, (int)json_int_get(pDoorTokens));
+
+			const json_value *pDoorTokenEnabled = json_object_get(pObj, "door_token_enabled");
+			if(pDoorTokenEnabled && (pDoorTokenEnabled->type == json_boolean || pDoorTokenEnabled->type == json_integer))
+				Acc.m_DoorTokenEnabled = JsonBool(pDoorTokenEnabled);
+			if(Acc.m_DoorTokens <= 0)
+				Acc.m_DoorTokenEnabled = false;
 
 			const json_value *pRconRole = json_object_get(pObj, "rcon_role");
 			if(pRconRole && pRconRole->type == json_string)
@@ -471,8 +495,8 @@ bool CBrainTeeAccountManager::SaveToDisk() const
 		EscapeAccountJson(aTeamLeader, sizeof(aTeamLeader), Acc.m_aTeamLeaderLogin);
 		char aBuf[4096];
 		str_format(aBuf, sizeof(aBuf),
-			"%s    {\"login\":\"%s\",\"password_hash\":\"%s\",\"balance\":%d,\"base_id\":%d,\"owns_base\":%s,\"base_timer_upgrade\":%d,\"hammer_strength_upgrade\":%d,\"hammer_crit_chance_upgrade\":%d,\"hammer_crit_power_upgrade\":%d,\"hammer_strength_until\":%lld,\"hammer_crit_chance_until\":%lld,\"hammer_crit_power_until\":%lld,\"base_shotgun_purchased\":%s,\"base_grenade_purchased\":%s,\"base_laser_purchased\":%s,\"base_shotgun_uses\":%d,\"base_grenade_uses\":%d,\"base_laser_uses\":%d,\"base_shotgun_enabled\":%s,\"base_grenade_enabled\":%s,\"base_laser_enabled\":%s,\"weapon_vacuum_until\":%lld,\"weapon_swapper_until\":%lld,\"weapon_heli_until\":%lld,\"weapon_gorgone_until\":%lld,\"weapon_vacuum_enabled\":%s,\"weapon_swapper_enabled\":%s,\"weapon_heli_enabled\":%s,\"weapon_gorgone_enabled\":%s,\"respawn_mode\":%d,\"auto_login\":%s,\"rcon_role\":\"%s\",\"vanish\":%s,\"auth_ip\":\"%s\",\"timeout_code\":\"%s\",\"team_leader\":\"%s\",\"members\":[",
-			First ? "" : ",\n", aLogin, aPasswordHash, Acc.m_Balance, Acc.m_BaseId, Acc.m_OwnsBase ? "true" : "false",
+			"%s    {\"login\":\"%s\",\"password_hash\":\"%s\",\"balance\":%d,\"rubles\":%d,\"vip\":%s,\"vip_prefix_enabled\":%s,\"base_id\":%d,\"owns_base\":%s,\"base_timer_upgrade\":%d,\"hammer_strength_upgrade\":%d,\"hammer_crit_chance_upgrade\":%d,\"hammer_crit_power_upgrade\":%d,\"hammer_strength_until\":%lld,\"hammer_crit_chance_until\":%lld,\"hammer_crit_power_until\":%lld,\"base_shotgun_purchased\":%s,\"base_grenade_purchased\":%s,\"base_laser_purchased\":%s,\"base_shotgun_uses\":%d,\"base_grenade_uses\":%d,\"base_laser_uses\":%d,\"base_shotgun_enabled\":%s,\"base_grenade_enabled\":%s,\"base_laser_enabled\":%s,\"weapon_vacuum_until\":%lld,\"weapon_swapper_until\":%lld,\"weapon_heli_until\":%lld,\"weapon_gorgone_until\":%lld,\"weapon_vacuum_enabled\":%s,\"weapon_swapper_enabled\":%s,\"weapon_heli_enabled\":%s,\"weapon_gorgone_enabled\":%s,\"respawn_mode\":%d,\"auto_login\":%s,\"door_tokens\":%d,\"door_token_enabled\":%s,\"rcon_role\":\"%s\",\"vanish\":%s,\"auth_ip\":\"%s\",\"timeout_code\":\"%s\",\"team_leader\":\"%s\",\"members\":[",
+			First ? "" : ",\n", aLogin, aPasswordHash, Acc.m_Balance, Acc.m_Rubles, Acc.m_Vip ? "true" : "false", Acc.m_VipPrefixEnabled ? "true" : "false", Acc.m_BaseId, Acc.m_OwnsBase ? "true" : "false",
 			Acc.m_BaseTimerUpgradeLevel, Acc.m_HammerStrengthUpgradeLevel, Acc.m_HammerCritChanceUpgradeLevel, Acc.m_HammerCritPowerUpgradeLevel,
 			(long long)Acc.m_HammerStrengthUntil, (long long)Acc.m_HammerCritChanceUntil, (long long)Acc.m_HammerCritPowerUntil,
 			Acc.m_BaseShotgunPurchased ? "true" : "false", Acc.m_BaseGrenadePurchased ? "true" : "false", Acc.m_BaseLaserPurchased ? "true" : "false",
@@ -480,7 +504,7 @@ bool CBrainTeeAccountManager::SaveToDisk() const
 			Acc.m_BaseShotgunEnabled ? "true" : "false", Acc.m_BaseGrenadeEnabled ? "true" : "false", Acc.m_BaseLaserEnabled ? "true" : "false",
 			(long long)Acc.m_WeaponVacuumUntil, (long long)Acc.m_WeaponSwapperUntil, (long long)Acc.m_WeaponHeliUntil, (long long)Acc.m_WeaponGorgoneUntil,
 			Acc.m_WeaponVacuumEnabled ? "true" : "false", Acc.m_WeaponSwapperEnabled ? "true" : "false", Acc.m_WeaponHeliEnabled ? "true" : "false", Acc.m_WeaponGorgoneEnabled ? "true" : "false",
-			Acc.m_RespawnMode, Acc.m_AutoLogin ? "true" : "false", AccountRoleName(Acc.m_RconRole), Acc.m_Vanish ? "true" : "false",
+			Acc.m_RespawnMode, Acc.m_AutoLogin ? "true" : "false", Acc.m_DoorTokens, Acc.m_DoorTokenEnabled ? "true" : "false", AccountRoleName(Acc.m_RconRole), Acc.m_Vanish ? "true" : "false",
 			aAuthIp, aTimeoutCode, aTeamLeader);
 		io_write(File, aBuf, str_length(aBuf));
 		First = false;
@@ -729,6 +753,16 @@ bool CBrainTeeAccountManager::AddBalance(const char *pLogin, int Amount)
 	return true;
 }
 
+bool CBrainTeeAccountManager::SetBalance(const char *pLogin, int Amount)
+{
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
+	if(!pAcc)
+		return false;
+	pAcc->m_Balance = std::max(0, Amount);
+	SaveToDisk();
+	return true;
+}
+
 bool CBrainTeeAccountManager::SpendBalance(const char *pLogin, int Amount)
 {
 	if(Amount < 0)
@@ -739,6 +773,94 @@ bool CBrainTeeAccountManager::SpendBalance(const char *pLogin, int Amount)
 		return false;
 
 	pAcc->m_Balance -= Amount;
+	SaveToDisk();
+	return true;
+}
+
+bool CBrainTeeAccountManager::AddRubles(const char *pLogin, int Amount)
+{
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
+	if(!pAcc)
+		return false;
+	pAcc->m_Rubles = std::max(0, pAcc->m_Rubles + Amount);
+	SaveToDisk();
+	return true;
+}
+
+bool CBrainTeeAccountManager::SetRubles(const char *pLogin, int Amount)
+{
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
+	if(!pAcc)
+		return false;
+	pAcc->m_Rubles = std::max(0, Amount);
+	SaveToDisk();
+	return true;
+}
+
+bool CBrainTeeAccountManager::SpendRubles(const char *pLogin, int Amount)
+{
+	if(Amount < 0)
+		return false;
+
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
+	if(!pAcc || pAcc->m_Rubles < Amount)
+		return false;
+
+	pAcc->m_Rubles -= Amount;
+	SaveToDisk();
+	return true;
+}
+
+bool CBrainTeeAccountManager::SetVip(const char *pLogin, bool Enabled)
+{
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
+	if(!pAcc)
+		return false;
+	pAcc->m_Vip = Enabled;
+	if(!Enabled)
+		pAcc->m_VipPrefixEnabled = false;
+	SaveToDisk();
+	return true;
+}
+
+bool CBrainTeeAccountManager::SetVipPrefixEnabled(const char *pLogin, bool Enabled)
+{
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
+	if(!pAcc || !pAcc->m_Vip)
+		return false;
+	pAcc->m_VipPrefixEnabled = Enabled;
+	SaveToDisk();
+	return true;
+}
+
+bool CBrainTeeAccountManager::AddDoorTokens(const char *pLogin, int Amount)
+{
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
+	if(!pAcc)
+		return false;
+	pAcc->m_DoorTokens = std::max(0, pAcc->m_DoorTokens + Amount);
+	SaveToDisk();
+	return true;
+}
+
+bool CBrainTeeAccountManager::SpendDoorToken(const char *pLogin)
+{
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
+	if(!pAcc || pAcc->m_DoorTokens <= 0)
+		return false;
+	pAcc->m_DoorTokens--;
+	if(pAcc->m_DoorTokens <= 0)
+		pAcc->m_DoorTokenEnabled = false;
+	SaveToDisk();
+	return true;
+}
+
+bool CBrainTeeAccountManager::SetDoorTokenEnabled(const char *pLogin, bool Enabled)
+{
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
+	if(!pAcc)
+		return false;
+	pAcc->m_DoorTokenEnabled = Enabled && pAcc->m_DoorTokens > 0;
 	SaveToDisk();
 	return true;
 }

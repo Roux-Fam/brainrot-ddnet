@@ -34,6 +34,9 @@ struct SBrainTeeAccount
 	char m_aLogin[64] = "";
 	char m_aPasswordHash[128] = "";
 	int m_Balance = 0;
+	int m_Rubles = 0;
+	bool m_Vip = false;
+	bool m_VipPrefixEnabled = false;
 	int m_BaseId = -1;
 	bool m_OwnsBase = false;
 	int m_BaseTimerUpgradeLevel = 0;
@@ -62,6 +65,8 @@ struct SBrainTeeAccount
 	bool m_WeaponGorgoneEnabled = true;
 	int m_RespawnMode = 0;
 	bool m_AutoLogin = true;
+	int m_DoorTokens = 0;
+	bool m_DoorTokenEnabled = false;
 	EBrainTeeAccountRole m_RconRole = EBrainTeeAccountRole::NONE;
 	bool m_Vanish = false;
 	int m_SessionClientId = -1;
@@ -107,7 +112,16 @@ public:
 	bool IsLoggedIn(int ClientId) const;
 	int Balance(int ClientId) const;
 	bool AddBalance(const char *pLogin, int Amount);
+	bool SetBalance(const char *pLogin, int Amount);
 	bool SpendBalance(const char *pLogin, int Amount);
+	bool AddRubles(const char *pLogin, int Amount);
+	bool SetRubles(const char *pLogin, int Amount);
+	bool SpendRubles(const char *pLogin, int Amount);
+	bool SetVip(const char *pLogin, bool Enabled);
+	bool SetVipPrefixEnabled(const char *pLogin, bool Enabled);
+	bool AddDoorTokens(const char *pLogin, int Amount);
+	bool SpendDoorToken(const char *pLogin);
+	bool SetDoorTokenEnabled(const char *pLogin, bool Enabled);
 	bool Transfer(const char *pFromLogin, const char *pToLogin, int Amount, std::string &ErrorOut);
 	bool SetBase(const char *pLogin, int BaseId);
 	bool ClearBaseOwnership(const char *pLogin);

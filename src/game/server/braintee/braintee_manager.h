@@ -158,6 +158,9 @@ public:
 	bool BuyBaseGrenade(int ClientId, std::string &ErrorOut);
 	bool BuyBaseLaser(int ClientId, std::string &ErrorOut);
 	bool BuyCustomWeapon(int ClientId, const char *pWeapon, std::string &ErrorOut);
+	bool BuyModeratorWithRubles(int ClientId, std::string &ErrorOut);
+	bool BuyDoorTokenWithRubles(int ClientId, std::string &ErrorOut);
+	bool BuyVipWithRubles(int ClientId, std::string &ErrorOut);
 	bool ToggleBaseShotgunEnabled(int ClientId, std::string &ErrorOut);
 	bool ToggleBaseGrenadeEnabled(int ClientId, std::string &ErrorOut);
 	bool ToggleBaseLaserEnabled(int ClientId, std::string &ErrorOut);
@@ -179,6 +182,7 @@ public:
 	void OnPlayerHooked(int ClientId, int HookedId);
 	void OnPlayerHammerHit(CCharacter *pPlayer, CBrainTeeEntity *pEntity);
 	void OnButtonHammerHit(CCharacter *pPlayer, int BaseId);
+	void OnDoorHammerHit(CCharacter *pPlayer, int BaseId);
 
 	static bool IsVirtualClientId(int ClientId) { return ClientId >= VIRTUAL_CLIENT_ID_FIRST && ClientId < MAX_CLIENTS; }
 

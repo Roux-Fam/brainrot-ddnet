@@ -48,6 +48,10 @@ static constexpr int BRAINTEE_WEAPON_VACUUM_COST = 90000;
 static constexpr int BRAINTEE_WEAPON_SWAPPER_COST = 140000;
 static constexpr int BRAINTEE_WEAPON_HELI_COST = 350000;
 static constexpr int BRAINTEE_WEAPON_GORGONE_COST = 220000;
+static constexpr int BRAINTEE_DONATE_MODERATOR_RUBLES = 500;
+static constexpr int BRAINTEE_DONATE_DOOR_TOKEN_RUBLES = 25;
+static constexpr int BRAINTEE_DONATE_VIP_RUBLES = 150;
+static constexpr int BRAINTEE_VIP_DOOR_BONUS_SECONDS = 60;
 
 static int BrainTeeClampUpgradeLevel(int Level)
 {
@@ -751,7 +755,9 @@ void CBrainTeeManager::ProcessIncome()
 		if(BaseAt != pEntity->BaseId() || !m_Bases.IsOwner(BaseAt, pEntity->OwnerLogin()))
 			continue;
 
-		pEntity->AddStoredIncome(pEntity->EffectiveIncome());
+		const SBrainTeeAccount *pOwner = m_Accounts.GetByLogin(pEntity->OwnerLogin());
+		const int Income = pEntity->EffectiveIncome() * (pOwner && pOwner->m_Vip ? 2 : 1);
+		pEntity->AddStoredIncome(Income);
 	}
 }
 
@@ -763,7 +769,8 @@ void CBrainTeeManager::SellBrainTee(CBrainTeeEntity *pEntity, const char *pBaseO
 		return;
 
 	const int Stored = pEntity->StoredBalance();
-	const int SellPrice = (int)(pEntity->EffectiveCost() * 0.7f);
+	const SBrainTeeAccount *pOwner = m_Accounts.GetByLogin(pBaseOwnerLogin);
+	const int SellPrice = pOwner && pOwner->m_Vip ? pEntity->EffectiveCost() : (int)(pEntity->EffectiveCost() * 0.7f);
 	const int Payout = SellPrice + Stored;
 
 	int NotifyId = NotifyClientId;
@@ -1495,7 +1502,7 @@ void CBrainTeeManager::OnButtonHammerHit(CCharacter *pPlayer, int BaseId)
 
 	if(!m_Bases.CanUseBase(BaseId, pAcc->m_aLogin))
 	{
-		m_pGameContext->SendChatTarget(ClientId, "Кнопка только для владельца и команды базы");
+		m_pGameContext->SendChatTarget(ClientId, "Button is only for base owner and team");
 		return;
 	}
 
@@ -1525,6 +1532,52 @@ void CBrainTeeManager::OnButtonHammerHit(CCharacter *pPlayer, int BaseId)
 		m_pGameContext->SendChatTarget(ClientId, "Дверь закрыта на 30 секунд");
 	else
 		m_pGameContext->SendChatTarget(ClientId, "Дверь открыта");
+}
+
+
+void CBrainTeeManager::OnDoorHammerHit(CCharacter *pPlayer, int BaseId)
+{
+	if(!m_pGameContext || !pPlayer || BaseId < 0)
+		return;
+
+	const int ClientId = pPlayer->GetPlayer()->GetCid();
+	const SBrainTeeBase *pBase = m_Bases.GetBase(BaseId);
+	if(!pBase || !pBase->m_HasDoor)
+		return;
+
+	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
+	if(!pAcc)
+	{
+		m_pGameContext->SendChatTarget(ClientId, "Login first: /register and /login");
+		return;
+	}
+
+	if(m_Bases.CanUseBase(BaseId, pAcc->m_aLogin))
+		return;
+
+	if(!pBase->m_DoorClosed)
+	{
+		m_pGameContext->SendChatTarget(ClientId, "Enemy door is already open");
+		return;
+	}
+	if(!pAcc->m_DoorTokenEnabled)
+	{
+		m_pGameContext->SendChatTarget(ClientId, "Enable Door Key in inventory first");
+		return;
+	}
+	if(!m_Accounts.SpendDoorToken(pAcc->m_aLogin))
+	{
+		m_pGameContext->SendChatTarget(ClientId, "You need a Door Key token");
+		return;
+	}
+	m_Accounts.SetDoorTokenEnabled(pAcc->m_aLogin, false);
+
+	m_Bases.SetDoorClosed(BaseId, false);
+	const vec2 DoorPos = m_Bases.DoorCenter(BaseId);
+	const CClientMask EventMask = m_pGameContext->m_pController->GetMaskForPlayerWorldEvent(ClientId);
+	m_pGameContext->CreateHammerHit(DoorPos, EventMask);
+	m_pGameContext->CreateSound(DoorPos, SOUND_HAMMER_FIRE, EventMask);
+	m_pGameContext->SendChatTarget(ClientId, "Door Key used: enemy door opened");
 }
 
 void CBrainTeeManager::OnPlayerHooked(int ClientId, int HookedId)
@@ -1795,7 +1848,7 @@ int64_t CBrainTeeManager::HammerCritPowerUntil(int ClientId) const
 int CBrainTeeManager::BaseDoorCloseSecondsForLogin(const char *pOwnerLogin) const
 {
 	const SBrainTeeAccount *pAcc = m_Accounts.GetByLogin(pOwnerLogin);
-	return BaseDoorCloseSecondsForLevel(pAcc ? pAcc->m_BaseTimerUpgradeLevel : 0);
+	return BaseDoorCloseSecondsForLevel(pAcc ? pAcc->m_BaseTimerUpgradeLevel : 0) + (pAcc && pAcc->m_Vip ? BRAINTEE_VIP_DOOR_BONUS_SECONDS : 0);
 }
 
 float CBrainTeeManager::HammerStrengthMultiplier(int ClientId) const
@@ -2082,6 +2135,84 @@ bool CBrainTeeManager::BuyCustomWeapon(int ClientId, const char *pWeapon, std::s
 		ErrorOut = "Не удалось сохранить покупку";
 		return false;
 	}
+	return true;
+}
+
+bool CBrainTeeManager::BuyModeratorWithRubles(int ClientId, std::string &ErrorOut)
+{
+	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
+	if(!pAcc)
+	{
+		ErrorOut = "Login first";
+		return false;
+	}
+	if(pAcc->m_RconRole != EBrainTeeAccountRole::NONE)
+	{
+		ErrorOut = "You already have moderator/admin access";
+		return false;
+	}
+	if(!m_Accounts.SpendRubles(pAcc->m_aLogin, BRAINTEE_DONATE_MODERATOR_RUBLES))
+	{
+		ErrorOut = "Not enough rubles";
+		return false;
+	}
+	if(!m_Accounts.SetRconRole(pAcc->m_aLogin, EBrainTeeAccountRole::MODERATOR))
+	{
+		m_Accounts.AddRubles(pAcc->m_aLogin, BRAINTEE_DONATE_MODERATOR_RUBLES);
+		ErrorOut = "Failed to grant moderator";
+		return false;
+	}
+	OnPlayerLoggedIn(ClientId, pAcc->m_aLogin);
+	return true;
+}
+
+bool CBrainTeeManager::BuyDoorTokenWithRubles(int ClientId, std::string &ErrorOut)
+{
+	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
+	if(!pAcc)
+	{
+		ErrorOut = "Login first";
+		return false;
+	}
+	if(!m_Accounts.SpendRubles(pAcc->m_aLogin, BRAINTEE_DONATE_DOOR_TOKEN_RUBLES))
+	{
+		ErrorOut = "Not enough rubles";
+		return false;
+	}
+	if(!m_Accounts.AddDoorTokens(pAcc->m_aLogin, 1))
+	{
+		m_Accounts.AddRubles(pAcc->m_aLogin, BRAINTEE_DONATE_DOOR_TOKEN_RUBLES);
+		ErrorOut = "Failed to grant Door Key";
+		return false;
+	}
+	return true;
+}
+
+bool CBrainTeeManager::BuyVipWithRubles(int ClientId, std::string &ErrorOut)
+{
+	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
+	if(!pAcc)
+	{
+		ErrorOut = "Login first";
+		return false;
+	}
+	if(pAcc->m_Vip)
+	{
+		ErrorOut = "VIP already active";
+		return false;
+	}
+	if(!m_Accounts.SpendRubles(pAcc->m_aLogin, BRAINTEE_DONATE_VIP_RUBLES))
+	{
+		ErrorOut = "Not enough rubles";
+		return false;
+	}
+	if(!m_Accounts.SetVip(pAcc->m_aLogin, true))
+	{
+		m_Accounts.AddRubles(pAcc->m_aLogin, BRAINTEE_DONATE_VIP_RUBLES);
+		ErrorOut = "Failed to grant VIP";
+		return false;
+	}
+	m_Accounts.SetVipPrefixEnabled(pAcc->m_aLogin, true);
 	return true;
 }
 

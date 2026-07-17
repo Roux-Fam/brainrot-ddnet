@@ -936,6 +936,24 @@ int CBrainTeeBaseManager::FindBaseIdAtButton(vec2 Pos) const
 	return -1;
 }
 
+int CBrainTeeBaseManager::FindBaseIdAtDoor(vec2 Pos) const
+{
+	for(const SBrainTeeBase &Base : m_vBases)
+	{
+		if(!Base.m_HasDoor || Base.m_DoorColumnX < 0 || Base.m_DoorTopTileY < 0)
+			continue;
+
+		const float DoorX = Base.m_DoorColumnX * 32.0f + 16.0f;
+		const float MinX = DoorX - 32.0f;
+		const float MaxX = DoorX + 32.0f;
+		const float MinY = Base.m_DoorBlockMinY - 32.0f;
+		const float MaxY = Base.m_DoorBlockMaxY + 32.0f;
+		if(Pos.x >= MinX && Pos.x <= MaxX && Pos.y >= MinY && Pos.y <= MaxY)
+			return Base.m_BaseId;
+	}
+	return -1;
+}
+
 int CBrainTeeBaseManager::FindBaseIdAtSell(vec2 Pos) const
 {
 	for(const SBrainTeeBase &Base : m_vBases)

@@ -71,6 +71,7 @@ public:
 	SBrainTeeBase *GetBase(int BaseId);
 	int SlotIndexAt(int BaseId, vec2 Pos) const;
 	int FindBaseIdAtButton(vec2 Pos) const;
+	int FindBaseIdAtDoor(vec2 Pos) const;
 	int FindBaseIdAtSell(vec2 Pos) const;
 	int FindNearestBaseId(int TileX, int TileY, int MaxDist) const;
 	void AssignOrphanBaseTiles();
