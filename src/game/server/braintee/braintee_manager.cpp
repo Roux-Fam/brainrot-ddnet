@@ -51,6 +51,7 @@ static constexpr int BRAINTEE_WEAPON_GORGONE_COST = 220000;
 static constexpr int BRAINTEE_DONATE_MODERATOR_RUBLES = 500;
 static constexpr int BRAINTEE_DONATE_DOOR_TOKEN_RUBLES = 25;
 static constexpr int BRAINTEE_DONATE_VIP_RUBLES = 150;
+static constexpr int BRAINTEE_SERVER_LUCK_SECONDS = 15 * 60;
 static constexpr int BRAINTEE_VIP_DOOR_BONUS_SECONDS = 60;
 
 static int BrainTeeClampUpgradeLevel(int Level)
@@ -2245,6 +2246,66 @@ bool CBrainTeeManager::BuyVipWithRubles(int ClientId, std::string &ErrorOut)
 	return true;
 }
 
+int CBrainTeeManager::ServerLuckRublesCost(int Multiplier) const
+{
+	switch(Multiplier)
+	{
+	case 2: return 50;
+	case 3: return 75;
+	case 4: return 100;
+	case 5: return 150;
+	case 6: return 200;
+	default: return 0;
+	}
+}
+
+bool CBrainTeeManager::ActivateServerLuck(int Multiplier, int Minutes)
+{
+	if(Multiplier < 1 || Minutes <= 0)
+		return false;
+
+	m_LuckMultiplier = Multiplier;
+	m_LuckUntil = time_timestamp() + (int64_t)Minutes * 60;
+	m_Spawner.SetLuckMultiplier(m_LuckMultiplier);
+	return true;
+}
+
+int CBrainTeeManager::ServerLuckMultiplier() const
+{
+	return BrainTeeIsActiveUntil(m_LuckUntil) ? m_LuckMultiplier : 1;
+}
+
+int64_t CBrainTeeManager::ServerLuckUntil() const
+{
+	return BrainTeeIsActiveUntil(m_LuckUntil) ? m_LuckUntil : 0;
+}
+
+bool CBrainTeeManager::BuyServerLuckWithRubles(int ClientId, int Multiplier, std::string &ErrorOut)
+{
+	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
+	if(!pAcc)
+	{
+		ErrorOut = "Login first";
+		return false;
+	}
+
+	const int Cost = ServerLuckRublesCost(Multiplier);
+	if(!Cost)
+	{
+		ErrorOut = "Unknown luck tier";
+		return false;
+	}
+
+	if(!m_Accounts.SpendRubles(pAcc->m_aLogin, Cost))
+	{
+		ErrorOut = "Not enough rubles";
+		return false;
+	}
+
+	ActivateServerLuck(Multiplier, BRAINTEE_SERVER_LUCK_SECONDS / 60);
+	return true;
+}
+
 bool CBrainTeeManager::ToggleBaseShotgunEnabled(int ClientId, std::string &ErrorOut)
 {
 	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
@@ -2580,6 +2641,21 @@ void CBrainTeeManager::ProcessPeriodicPersist()
 	}
 }
 
+void CBrainTeeManager::ProcessServerLuck()
+{
+	if(!BrainTeeIsActiveUntil(m_LuckUntil))
+	{
+		if(m_LuckMultiplier != 1)
+		{
+			m_LuckMultiplier = 1;
+			m_Spawner.SetLuckMultiplier(1);
+		}
+		return;
+	}
+
+	m_Spawner.SetLuckMultiplier(m_LuckMultiplier);
+}
+
 void CBrainTeeManager::ProcessHoverInfo()
 {
 	if(!m_pGameContext)
@@ -2659,6 +2735,7 @@ bool CBrainTeeManager::SetBaseForClient(int ClientId, int BaseId)
 
 void CBrainTeeManager::Tick()
 {
+	ProcessServerLuck();
 	m_Bases.Tick();
 	ProcessSessionIntegrity();
 	ProcessHookDenials();

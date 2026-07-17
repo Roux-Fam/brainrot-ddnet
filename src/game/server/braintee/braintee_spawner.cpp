@@ -5,6 +5,7 @@
 #include <game/prng.h>
 
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 static constexpr int BRAINTEE_MUTATION_CHANCE_PERCENT = 1;
@@ -13,6 +14,11 @@ void CBrainTeeSpawner::Init(const CBrainTeeRegistry *pRegistry, CPrng *pPrng)
 {
 	m_pRegistry = pRegistry;
 	m_pPrng = pPrng;
+}
+
+void CBrainTeeSpawner::SetLuckMultiplier(int Multiplier)
+{
+	m_LuckMultiplier = std::max(1, Multiplier);
 }
 
 static EBrainTeeMutation PickMutation(CPrng *pPrng)
@@ -29,6 +35,19 @@ static EBrainTeeMutation PickMutation(CPrng *pPrng)
 	if(Roll == 1)
 		return EBrainTeeMutation::RADIATION;
 	return EBrainTeeMutation::FIRE;
+}
+
+static int ApplyLuckWeight(int Weight, EBrainTeeRarity Rarity, int LuckMultiplier)
+{
+	if(Weight <= 0 || LuckMultiplier <= 1)
+		return Weight;
+	if(Rarity == EBrainTeeRarity::BASIC || Rarity == EBrainTeeRarity::COMMON)
+		return Weight;
+
+	const int RarityIndex = (int)Rarity;
+	const float Power = 0.5f + 0.35f * std::max(0, RarityIndex - (int)EBrainTeeRarity::COMMON);
+	const double Boosted = (double)Weight * std::pow((double)LuckMultiplier, Power);
+	return (int)std::clamp(Boosted, 1.0, 2000000000.0);
 }
 
 bool CBrainTeeSpawner::PickDefinition(SBrainTeeDefinition &DefOut, EBrainTeeMutation &MutationOut) const
@@ -48,7 +67,7 @@ bool CBrainTeeSpawner::PickDefinition(SBrainTeeDefinition &DefOut, EBrainTeeMuta
 		if(Def.m_SpawnChancePercent <= 0)
 			continue;
 
-		const int Weight = Def.m_SpawnChancePercent * m_pRegistry->Weights().GetWeight(Def.m_Rarity);
+		const int Weight = ApplyLuckWeight(Def.m_SpawnChancePercent * m_pRegistry->Weights().GetWeight(Def.m_Rarity), Def.m_Rarity, m_LuckMultiplier);
 		if(Weight <= 0)
 			continue;
 		TotalWeight += Weight;
@@ -92,7 +111,7 @@ bool CBrainTeeSpawner::PickHardDefinition(SBrainTeeDefinition &DefOut, EBrainTee
 		const SBrainTeeDefinition &Def = Definitions[i];
 		if(!Def.m_HardSpawn || Def.m_SpawnChancePercent <= 0)
 			continue;
-		const int Weight = Def.m_SpawnChancePercent * m_pRegistry->Weights().GetWeight(Def.m_Rarity);
+		const int Weight = ApplyLuckWeight(Def.m_SpawnChancePercent * m_pRegistry->Weights().GetWeight(Def.m_Rarity), Def.m_Rarity, m_LuckMultiplier);
 		if(Weight <= 0)
 			continue;
 		TotalWeight += Weight;

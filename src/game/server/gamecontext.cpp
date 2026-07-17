@@ -4310,6 +4310,29 @@ void CGameContext::ConBrainTeeRole(IConsole::IResult *pResult, void *pUserData)
 	pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", aBuf);
 }
 
+void CGameContext::ConBrainTeeAdminAbuseLuckyServer(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	if(pResult->NumArguments() < 2)
+	{
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "usage: braintee_adminabuse_lucky_server <multiplier> <minutes>");
+		return;
+	}
+
+	const int Multiplier = pResult->GetInteger(0);
+	const int Minutes = pResult->GetInteger(1);
+	if(!pSelf->BrainTeeManager()->ActivateServerLuck(Multiplier, Minutes))
+	{
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "failed to activate server luck");
+		return;
+	}
+
+	char aBuf[128];
+	str_format(aBuf, sizeof(aBuf), "server luck x%d activated for %d minute(s)", Multiplier, Minutes);
+	pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", aBuf);
+	pSelf->SendChat(-1, TEAM_ALL, aBuf);
+}
+
 void CGameContext::ConBrainTeeReload(IConsole::IResult *pResult, void *pUserData)
 {
 	(void)pResult;
@@ -4681,6 +4704,7 @@ void CGameContext::OnConsoleInit()
 	Console()->Register("status", "?r[player name or id]", CFGFLAG_SERVER, ConBrainTeeStatus, this, "Show BrainTee account status");
 	Console()->Register("braintee_set_base", "v[id] i[base_id]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeSetBase, this, "Assign base to player");
 	Console()->Register("braintee_role", "s[login] s[none|moderator|headadmin]", CFGFLAG_SERVER, ConBrainTeeRole, this, "Set persistent RCON role for a BrainTee account");
+	Console()->Register("braintee_adminabuse_lucky_server", "i[multiplier] i[minutes]", CFGFLAG_SERVER, ConBrainTeeAdminAbuseLuckyServer, this, "Activate server luck multiplier");
 	Console()->Register("braintee_reload", "", CFGFLAG_SERVER, ConBrainTeeReload, this, "Reload braintee definitions from file");
 	Console()->Register("heli_companion", "v[id]", CFGFLAG_SERVER, ConHeliCompanion, this, "Give helicopter companion to player");
 	Console()->Register("unheli_companion", "v[id]", CFGFLAG_SERVER, ConUnHeliCompanion, this, "Remove helicopter companion from player");

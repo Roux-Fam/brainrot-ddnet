@@ -52,6 +52,8 @@ class CBrainTeeManager
 	int m_LastIncomeTick = 0;
 	int m_LastGlobalHardRollTick = 0;
 	int m_LastPersistTick = 0;
+	int m_LuckMultiplier = 1;
+	int64_t m_LuckUntil = 0;
 
 	std::vector<SBrainTeeSavedSlot> CollectBaseBrainTees(int BaseId, const char *pOwnerLogin) const;
 	void PersistBaseInventory(const char *pOwnerLogin);
@@ -59,6 +61,7 @@ class CBrainTeeManager
 	void LoadBaseBrainTees(const char *pOwnerLogin, int BaseId);
 	bool SpawnSavedBrainTee(const SBrainTeeSavedSlot &Slot, int BaseId, const char *pOwnerLogin);
 	void ProcessPeriodicPersist();
+	void ProcessServerLuck();
 
 	int FindDefinitionIndex(const SBrainTeeDefinition &Def) const;
 	int AllocateVirtualClientId();
@@ -162,6 +165,11 @@ public:
 	bool BuyModeratorWithRubles(int ClientId, std::string &ErrorOut);
 	bool BuyDoorTokenWithRubles(int ClientId, std::string &ErrorOut);
 	bool BuyVipWithRubles(int ClientId, std::string &ErrorOut);
+	bool BuyServerLuckWithRubles(int ClientId, int Multiplier, std::string &ErrorOut);
+	bool ActivateServerLuck(int Multiplier, int Minutes);
+	int ServerLuckMultiplier() const;
+	int64_t ServerLuckUntil() const;
+	int ServerLuckRublesCost(int Multiplier) const;
 	bool ToggleBaseShotgunEnabled(int ClientId, std::string &ErrorOut);
 	bool ToggleBaseGrenadeEnabled(int ClientId, std::string &ErrorOut);
 	bool ToggleBaseLaserEnabled(int ClientId, std::string &ErrorOut);

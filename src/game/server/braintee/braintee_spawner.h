@@ -10,9 +10,11 @@ class CBrainTeeSpawner
 {
 	const CBrainTeeRegistry *m_pRegistry = nullptr;
 	CPrng *m_pPrng = nullptr;
+	int m_LuckMultiplier = 1;
 
 public:
 	void Init(const CBrainTeeRegistry *pRegistry, CPrng *pPrng);
+	void SetLuckMultiplier(int Multiplier);
 
 	bool PickDefinition(SBrainTeeDefinition &DefOut, EBrainTeeMutation &MutationOut) const;
 	bool PickHardDefinition(SBrainTeeDefinition &DefOut, EBrainTeeMutation &MutationOut) const;

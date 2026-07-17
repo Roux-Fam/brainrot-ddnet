@@ -38,9 +38,15 @@ static const char *SHOP_WEAPON_HELI_PAGE = "Вертолётик";
 static const char *SHOP_WEAPON_GORGONE_PAGE = "Горгона";
 static const char *SHOP_DONATE_PAGE = "Донат";
 static const char *SHOP_DONATE_VIP_PAGE = "VIP";
+static const char *SHOP_DONATE_LUCK_PAGE = "Удача сервера";
 static const char *SHOP_DONATE_BUY_MODERATOR = "Купить модерку - 500 рублей";
 static const char *SHOP_DONATE_BUY_DOOR_KEY = "Купить Door Key - 25 рублей";
 static const char *SHOP_DONATE_BUY_VIP = "Купить VIP - 150 RUB";
+static const char *SHOP_DONATE_BUY_LUCK_X2 = "Купить удачу x2 - 50 рублей";
+static const char *SHOP_DONATE_BUY_LUCK_X3 = "Купить удачу x3 - 75 рублей";
+static const char *SHOP_DONATE_BUY_LUCK_X4 = "Купить удачу x4 - 100 рублей";
+static const char *SHOP_DONATE_BUY_LUCK_X5 = "Купить удачу x5 - 150 рублей";
+static const char *SHOP_DONATE_BUY_LUCK_X6 = "Купить удачу x6 - 200 рублей";
 static const char *SHOP_BUY = "Купить";
 static const char *INVENTORY_BASE_SHOTGUN = "Дробовик базы";
 static const char *INVENTORY_BASE_GRENADE = "Гранатомёт базы";
@@ -53,6 +59,7 @@ static const char *INVENTORY_DOOR_KEY = "Door Key";
 
 static const char *ADMIN_VANISH = "Vanish";
 static const char *MAIN_MENU_PAGE = "Главное меню";
+static const char *SERVER_INFO_PAGE = "Информация о сервере";
 static const char *BACKPAGE = "Назад";
 
 static const char *SkipVoteMenuPrefixes(const char *pDesc)
@@ -178,6 +185,8 @@ void CBrainTeeVoteMenu::SetPage(int ClientId, int Page)
 		return;
 	BrainTeeDbg("VoteMenu SetPage: client %d %d -> %d", ClientId, m_aClientData[ClientId].m_Page, Page);
 	m_aClientData[ClientId].m_Page = Page;
+	if(Page != PAGE_MAIN)
+		m_aClientData[ClientId].m_ShowServerInfo = false;
 	if(Page != PAGE_INVENTORY)
 		m_aClientData[ClientId].m_SelectedBrainTeeSlot = -1;
 }
@@ -311,6 +320,14 @@ void CBrainTeeVoteMenu::SendVotes(int ClientId, const std::vector<std::string> &
 
 void CBrainTeeVoteMenu::PrepareMainMenu(int ClientId)
 {
+	if(m_aClientData[ClientId].m_ShowServerInfo)
+	{
+		PrepareServerInfo(ClientId);
+		AddVoteSeparator();
+		AddVoteText(BACKPAGE, EBrainTeeVotePrefix::ARROWHEAD);
+		return;
+	}
+
 	CBrainTeeAccountManager *pAccounts = m_pGameContext->BrainTeeManager()->Accounts();
 	const SBrainTeeAccount *pAcc = pAccounts->GetByClient(ClientId);
 	IServer *pServer = m_pGameContext->Server();
@@ -347,6 +364,31 @@ void CBrainTeeVoteMenu::PrepareMainMenu(int ClientId)
 		char aPage[VOTE_DESC_LENGTH];
 		str_copy(aPage, m_aPages[i]);
 		AddVoteText(aPage, EBrainTeeVotePrefix::ARROWHEAD);
+	}
+	AddVoteText(SERVER_INFO_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
+}
+
+void CBrainTeeVoteMenu::PrepareServerInfo(int ClientId)
+{
+	CBrainTeeManager *pManager = m_pGameContext->BrainTeeManager();
+	char aBuf[VOTE_DESC_LENGTH];
+
+	AddVoteSubheader("Информация о сервере");
+	const int Luck = pManager->ServerLuckMultiplier();
+	if(Luck > 1)
+	{
+		char aLeft[32];
+		FormatRemainingTime(pManager->ServerLuckUntil(), aLeft, sizeof(aLeft));
+		str_format(aBuf, sizeof(aBuf), "Удача сервера: x%d", Luck);
+		AddVoteText(aBuf);
+		str_format(aBuf, sizeof(aBuf), "Осталось: %s", aLeft);
+		AddVoteText(aBuf);
+		AddVoteText("Брейнроты спавнятся чаще на редких шансах.");
+	}
+	else
+	{
+		AddVoteText("Удача сервера: нет");
+		AddVoteText("Купить можно в Донат > Удача сервера.");
 	}
 }
 
@@ -670,6 +712,7 @@ void CBrainTeeVoteMenu::PrepareShop(int ClientId)
 		AddVoteText("-----------------------------");
 		AddVoteSeparator();
 		AddVoteText(SHOP_DONATE_VIP_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
+		AddVoteText(SHOP_DONATE_LUCK_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
 		AddVoteText(SHOP_DONATE_BUY_MODERATOR, EBrainTeeVotePrefix::ARROWHEAD);
 		AddVoteText(SHOP_DONATE_BUY_DOOR_KEY, EBrainTeeVotePrefix::ARROWHEAD);
 		AddVoteSeparator();
@@ -699,6 +742,26 @@ void CBrainTeeVoteMenu::PrepareShop(int ClientId)
 			AddVoteText("VIP уже активен");
 		else
 			AddVoteText(SHOP_DONATE_BUY_VIP, EBrainTeeVotePrefix::ARROWHEAD);
+		return;
+	}
+	if(SubPage == SUB_SHOP_DONATE_LUCK)
+	{
+		const SBrainTeeAccount *pAcc = pManager->Accounts()->GetByClient(ClientId);
+		char aBuf[VOTE_DESC_LENGTH];
+		AddVoteSubheader("Удача сервера");
+		str_format(aBuf, sizeof(aBuf), "Ваши рубли: %d", pAcc ? pAcc->m_Rubles : 0);
+		AddVoteText(aBuf);
+		str_format(aBuf, sizeof(aBuf), "Сейчас: x%d", pManager->ServerLuckMultiplier());
+		AddVoteText(aBuf);
+		AddVoteSeparator();
+		AddVoteText("Удача сервера повышает шансы на более редкие брейнроты.");
+		AddVoteText("Покупка действует 15 минут.");
+		AddVoteSeparator();
+		AddVoteText(SHOP_DONATE_BUY_LUCK_X2, EBrainTeeVotePrefix::ARROWHEAD);
+		AddVoteText(SHOP_DONATE_BUY_LUCK_X3, EBrainTeeVotePrefix::ARROWHEAD);
+		AddVoteText(SHOP_DONATE_BUY_LUCK_X4, EBrainTeeVotePrefix::ARROWHEAD);
+		AddVoteText(SHOP_DONATE_BUY_LUCK_X5, EBrainTeeVotePrefix::ARROWHEAD);
+		AddVoteText(SHOP_DONATE_BUY_LUCK_X6, EBrainTeeVotePrefix::ARROWHEAD);
 		return;
 	}
 
@@ -940,6 +1003,12 @@ bool CBrainTeeVoteMenu::IsCustomVoteOption(const CNetMsg_Cl_CallVote *pMsg, int 
 		return true;
 	}
 
+	if(Page == PAGE_MAIN && m_aClientData[ClientId].m_ShowServerInfo && IsOption(pVote, BACKPAGE))
+	{
+		m_aClientData[ClientId].m_ShowServerInfo = false;
+		return true;
+	}
+
 	if(IsOption(pVote, BACKPAGE) && Page == PAGE_SHOP)
 	{
 		const int SubPage = GetShopSubPage(ClientId);
@@ -958,6 +1027,11 @@ bool CBrainTeeVoteMenu::IsCustomVoteOption(const CNetMsg_Cl_CallVote *pMsg, int 
 			SetShopSubPage(ClientId, SUB_SHOP_WEAPONS);
 			return true;
 		}
+		if(SubPage == SUB_SHOP_DONATE_VIP || SubPage == SUB_SHOP_DONATE_LUCK)
+		{
+			SetShopSubPage(ClientId, SUB_SHOP_DONATE);
+			return true;
+		}
 		if(SubPage != SUB_SHOP_MENU)
 		{
 			SetShopSubPage(ClientId, SUB_SHOP_MENU);
@@ -973,6 +1047,7 @@ bool CBrainTeeVoteMenu::IsCustomVoteOption(const CNetMsg_Cl_CallVote *pMsg, int 
 
 	if(IsOption(pVote, MAIN_MENU_PAGE) || IsOption(pVote, BACKPAGE))
 	{
+		m_aClientData[ClientId].m_ShowServerInfo = false;
 		SetPage(ClientId, PAGE_MAIN);
 		return true;
 	}
@@ -1000,6 +1075,14 @@ bool CBrainTeeVoteMenu::IsCustomVoteOption(const CNetMsg_Cl_CallVote *pMsg, int 
 			m_pGameContext->BrainTeeManager()->OnPlayerLogout(ClientId);
 			m_pGameContext->SendChatTarget(ClientId, "Logged out");
 			SetPage(ClientId, PAGE_MAIN);
+			return true;
+		}
+	}
+	else if(Page == PAGE_MAIN)
+	{
+		if(IsOption(pVote, SERVER_INFO_PAGE))
+		{
+			m_aClientData[ClientId].m_ShowServerInfo = true;
 			return true;
 		}
 	}
@@ -1078,6 +1161,11 @@ bool CBrainTeeVoteMenu::IsCustomVoteOption(const CNetMsg_Cl_CallVote *pMsg, int 
 			SetShopSubPage(ClientId, SUB_SHOP_DONATE_VIP);
 			return true;
 		}
+		if(IsOption(pVote, SHOP_DONATE_LUCK_PAGE))
+		{
+			SetShopSubPage(ClientId, SUB_SHOP_DONATE_LUCK);
+			return true;
+		}
 		if(IsOption(pVote, SHOP_DONATE_BUY_MODERATOR))
 		{
 			std::string Error;
@@ -1097,6 +1185,19 @@ bool CBrainTeeVoteMenu::IsCustomVoteOption(const CNetMsg_Cl_CallVote *pMsg, int 
 			std::string Error;
 			const bool Bought = pManager->BuyDoorTokenWithRubles(ClientId, Error);
 			m_pGameContext->SendChatTarget(ClientId, Bought ? "Door Key куплен" : Error.c_str());
+			return true;
+		}
+		if(IsOption(pVote, SHOP_DONATE_BUY_LUCK_X2) || IsOption(pVote, SHOP_DONATE_BUY_LUCK_X3) || IsOption(pVote, SHOP_DONATE_BUY_LUCK_X4) || IsOption(pVote, SHOP_DONATE_BUY_LUCK_X5) || IsOption(pVote, SHOP_DONATE_BUY_LUCK_X6))
+		{
+			const int Multiplier = IsOption(pVote, SHOP_DONATE_BUY_LUCK_X2) ? 2 :
+					       IsOption(pVote, SHOP_DONATE_BUY_LUCK_X3) ? 3 :
+					       IsOption(pVote, SHOP_DONATE_BUY_LUCK_X4) ? 4 :
+					       IsOption(pVote, SHOP_DONATE_BUY_LUCK_X5) ? 5 : 6;
+			std::string Error;
+			const bool Bought = pManager->BuyServerLuckWithRubles(ClientId, Multiplier, Error);
+			char aBuf[VOTE_DESC_LENGTH];
+			str_format(aBuf, sizeof(aBuf), "Удача сервера x%d куплена на 15 минут", Multiplier);
+			m_pGameContext->SendChatTarget(ClientId, Bought ? aBuf : Error.c_str());
 			return true;
 		}
 		if(IsOption(pVote, SHOP_BUY))

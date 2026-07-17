@@ -41,6 +41,7 @@ enum EBrainTeeShopSubPage
 	SUB_SHOP_WEAPON_GORGONE,
 	SUB_SHOP_DONATE,
 	SUB_SHOP_DONATE_VIP,
+	SUB_SHOP_DONATE_LUCK,
 };
 
 enum class EBrainTeeVotePrefix
@@ -86,6 +87,7 @@ class CBrainTeeVoteMenu
 		bool m_DoorTokenEnabled = false;
 		bool m_Vanish = false;
 		bool m_WasInMenu = false;
+		bool m_ShowServerInfo = false;
 	};
 
 	CGameContext *m_pGameContext = nullptr;
@@ -105,6 +107,7 @@ class CBrainTeeVoteMenu
 	void SendVotes(int ClientId, const std::vector<std::string> &vDescriptions);
 
 	void PrepareMainMenu(int ClientId);
+	void PrepareServerInfo(int ClientId);
 	void PrepareSettings(int ClientId);
 	void PrepareShop(int ClientId);
 	void PrepareInventory(int ClientId);
