@@ -38,7 +38,7 @@ static const char *SHOP_WEAPON_HELI_PAGE = "Вертолётик";
 static const char *SHOP_WEAPON_GORGONE_PAGE = "Горгона";
 static const char *SHOP_DONATE_PAGE = "Донат";
 static const char *SHOP_DONATE_VIP_PAGE = "VIP";
-static const char *SHOP_DONATE_LUCK_PAGE = "Удача сервера";
+static const char *SHOP_DONATE_LUCK_PAGE = "Удача";
 static const char *SHOP_DONATE_BUY_MODERATOR = "Купить модерку - 500 рублей";
 static const char *SHOP_DONATE_BUY_DOOR_KEY = "Купить Door Key - 25 рублей";
 static const char *SHOP_DONATE_BUY_VIP = "Купить VIP - 150 RUB";
@@ -59,7 +59,7 @@ static const char *INVENTORY_DOOR_KEY = "Door Key";
 
 static const char *ADMIN_VANISH = "Vanish";
 static const char *MAIN_MENU_PAGE = "Главное меню";
-static const char *SERVER_INFO_PAGE = "Информация о сервере";
+static const char *SERVER_INFO_PAGE = "Инфо сервера";
 static const char *BACKPAGE = "Назад";
 
 static const char *SkipVoteMenuPrefixes(const char *pDesc)
@@ -130,18 +130,23 @@ static void FormatRemainingTime(int64_t Until, char *pBuf, int BufSize)
 	const int64_t Left = Until - time_timestamp();
 	if(Left <= 0)
 	{
-		str_copy(pBuf, "истекло", BufSize);
+		str_copy(pBuf, "0s", BufSize);
 		return;
 	}
 
 	const int64_t Days = Left / (24 * 60 * 60);
 	const int64_t Hours = (Left / (60 * 60)) % 24;
+	const int64_t Minutes = (Left / 60) % 60;
+	const int64_t Seconds = Left % 60;
 	if(Days > 0)
-		str_format(pBuf, BufSize, "%lldд %lldч", (long long)Days, (long long)Hours);
+		str_format(pBuf, BufSize, "%lldd %lldh", (long long)Days, (long long)Hours);
+	else if(Hours > 0)
+		str_format(pBuf, BufSize, "%lldh %lldm", (long long)Hours, (long long)Minutes);
+	else if(Minutes > 0)
+		str_format(pBuf, BufSize, "%lldm %llds", (long long)Minutes, (long long)Seconds);
 	else
-		str_format(pBuf, BufSize, "%lldч", (long long)((Left + 60 * 60 - 1) / (60 * 60)));
+		str_format(pBuf, BufSize, "%llds", (long long)Seconds);
 }
-
 static const char *MutationName(EBrainTeeMutation Mutation)
 {
 	switch(Mutation)
@@ -373,22 +378,23 @@ void CBrainTeeVoteMenu::PrepareServerInfo(int ClientId)
 	CBrainTeeManager *pManager = m_pGameContext->BrainTeeManager();
 	char aBuf[VOTE_DESC_LENGTH];
 
-	AddVoteSubheader("Информация о сервере");
+	AddVoteSubheader("Инфо сервера");
 	const int Luck = pManager->ServerLuckMultiplier();
 	if(Luck > 1)
 	{
 		char aLeft[32];
 		FormatRemainingTime(pManager->ServerLuckUntil(), aLeft, sizeof(aLeft));
-		str_format(aBuf, sizeof(aBuf), "Удача сервера: x%d", Luck);
+		str_format(aBuf, sizeof(aBuf), "Удача: x%d", Luck);
 		AddVoteText(aBuf);
-		str_format(aBuf, sizeof(aBuf), "Осталось: %s", aLeft);
+		str_format(aBuf, sizeof(aBuf), "Таймер: %s", aLeft);
 		AddVoteText(aBuf);
-		AddVoteText("Брейнроты спавнятся чаще на редких шансах.");
+		AddVoteText("Редкие брейнроты чаще.");
+		AddVoteText("Действует на весь сервер.");
 	}
 	else
 	{
-		AddVoteText("Удача сервера: нет");
-		AddVoteText("Купить можно в Донат > Удача сервера.");
+		AddVoteText("Удача: нет");
+		AddVoteText("Купить: Донат > Удача");
 	}
 }
 
@@ -748,14 +754,21 @@ void CBrainTeeVoteMenu::PrepareShop(int ClientId)
 	{
 		const SBrainTeeAccount *pAcc = pManager->Accounts()->GetByClient(ClientId);
 		char aBuf[VOTE_DESC_LENGTH];
-		AddVoteSubheader("Удача сервера");
+		AddVoteSubheader("Удача");
 		str_format(aBuf, sizeof(aBuf), "Ваши рубли: %d", pAcc ? pAcc->m_Rubles : 0);
 		AddVoteText(aBuf);
 		str_format(aBuf, sizeof(aBuf), "Сейчас: x%d", pManager->ServerLuckMultiplier());
 		AddVoteText(aBuf);
+		if(pManager->ServerLuckMultiplier() > 1)
+		{
+			char aLeft[32];
+			FormatRemainingTime(pManager->ServerLuckUntil(), aLeft, sizeof(aLeft));
+			str_format(aBuf, sizeof(aBuf), "Таймер: %s", aLeft);
+			AddVoteText(aBuf);
+		}
 		AddVoteSeparator();
-		AddVoteText("Удача сервера повышает шансы на более редкие брейнроты.");
-		AddVoteText("Покупка действует 15 минут.");
+		AddVoteText("Редкие брейнроты чаще.");
+		AddVoteText("На весь сервер. 15 минут.");
 		AddVoteSeparator();
 		AddVoteText(SHOP_DONATE_BUY_LUCK_X2, EBrainTeeVotePrefix::ARROWHEAD);
 		AddVoteText(SHOP_DONATE_BUY_LUCK_X3, EBrainTeeVotePrefix::ARROWHEAD);
