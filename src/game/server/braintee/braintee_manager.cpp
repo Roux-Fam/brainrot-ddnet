@@ -72,11 +72,11 @@ static const char *BrainTeeMutationLabel(EBrainTeeMutation Mutation)
 {
 	switch(Mutation)
 	{
-	case EBrainTeeMutation::RAINBOW: return "Rainbow";
-	case EBrainTeeMutation::RADIATION: return "Radiation";
-	case EBrainTeeMutation::FIRE: return "Fire";
+	case EBrainTeeMutation::RAINBOW: return "Радужная";
+	case EBrainTeeMutation::RADIATION: return "Радиация";
+	case EBrainTeeMutation::FIRE: return "Огненная";
 	case EBrainTeeMutation::NONE:
-	default: return "None";
+	default: return "Нет";
 	}
 }
 
@@ -890,7 +890,14 @@ void CBrainTeeManager::ProcessHoverInfo()
 	{
 		CCharacter *pChr = m_pGameContext->GetPlayerChar(ClientId);
 		if(!pChr)
+		{
+			if(m_aHoverBroadcastActive[ClientId])
+			{
+				m_pGameContext->SendBroadcast("", ClientId, false);
+				m_aHoverBroadcastActive[ClientId] = false;
+			}
 			continue;
+		}
 
 		const CNetObj_PlayerInput &Input = pChr->LatestInput();
 		vec2 CursorPos = pChr->m_Pos + vec2(Input.m_TargetX, Input.m_TargetY);
@@ -909,7 +916,14 @@ void CBrainTeeManager::ProcessHoverInfo()
 		}
 
 		if(!pBest)
+		{
+			if(m_aHoverBroadcastActive[ClientId])
+			{
+				m_pGameContext->SendBroadcast("", ClientId, false);
+				m_aHoverBroadcastActive[ClientId] = false;
+			}
 			continue;
+		}
 
 		char aMoney[32];
 		char aCost[32];
@@ -919,10 +933,11 @@ void CBrainTeeManager::ProcessHoverInfo()
 		str_format(aStored, sizeof(aStored), "%d", pBest->StoredBalance());
 
 		char aBuf[256];
-		str_format(aBuf, sizeof(aBuf), "%s | rarity: %s | mutation: %s | income: %s/s | price: %s | stored: %s",
+		str_format(aBuf, sizeof(aBuf), "%s | Редкость: %s | Мутация: %s | Доход: %s/сек | Цена: %s | Накоплено: %s",
 			pBest->Definition().m_aName, BrainTeeRarityToString(pBest->Definition().m_Rarity),
 			BrainTeeMutationLabel(pBest->Mutation()), aMoney, aCost, aStored);
 		m_pGameContext->SendBroadcast(aBuf, ClientId, false);
+		m_aHoverBroadcastActive[ClientId] = true;
 	}
 }
 
@@ -1677,6 +1692,8 @@ void CBrainTeeManager::OnPlayerLogout(int ClientId)
 
 void CBrainTeeManager::OnPlayerDisconnect(int ClientId)
 {
+	if(ClientId >= 0 && ClientId < SERVER_MAX_CLIENTS)
+		m_aHoverBroadcastActive[ClientId] = false;
 	OnPlayerLogout(ClientId);
 }
 

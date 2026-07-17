@@ -49,6 +49,7 @@ class CBrainTeeManager
 	int m_MapTileWidth = 0;
 	int m_MapTileHeight = 0;
 	bool m_aVirtualClientIdsUsed[VIRTUAL_CLIENT_ID_COUNT] = {};
+	bool m_aHoverBroadcastActive[SERVER_MAX_CLIENTS] = {};
 	int m_LastIncomeTick = 0;
 	int m_LastGlobalHardRollTick = 0;
 	int m_LastPersistTick = 0;
