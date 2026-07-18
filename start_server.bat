@@ -6,7 +6,7 @@ echo.
 echo Build server:  build_server.bat
 echo Do NOT run plain ninja from PowerShell - it rebuilds the client, not the server.
 echo.
-"%~dp0build\DDNet-Server.exe"
+"%~dp0build-msvc\DDNet-Server.exe" -f "%~dp0myServerconfig.cfg"
 if errorlevel 1 (
 	echo.
 	echo Server exited with error %errorlevel%.

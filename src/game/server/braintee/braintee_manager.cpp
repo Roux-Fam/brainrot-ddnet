@@ -2707,13 +2707,12 @@ void CBrainTeeManager::ProcessHoverInfo()
 
 		char aBuf[512];
 		str_format(aBuf, sizeof(aBuf),
-			"    BrainTee\n"
-			"    Название: %s\n"
-			"    Редкость: %s\n"
-			"    Мутация: %s\n"
-			"    Доход: %d/сек\n"
-			"    Цена: %d\n"
-			"    Накоплено: %d",
+			"BrainTee\n"
+			"%s\n"
+			"Редкость: %s\n"
+			"Мутация: %s\n"
+			"Доход: %d/сек | Цена: %d\n"
+			"Накоплено: %d",
 			pBest->Definition().m_aName,
 			BrainTeeRarityNameRu(pBest->Definition().m_Rarity),
 			BrainTeeMutationNameRu(pBest->Mutation()),

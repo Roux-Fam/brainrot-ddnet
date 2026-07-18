@@ -714,7 +714,8 @@ void CBrainTeeVoteMenu::PrepareShop(int ClientId)
 		AddVoteSeparator();
 		AddVoteText("-----------------------------");
 		AddVoteText("Чтобы купить рубли пишите в Telegram:");
-		AddVoteText("@goder041202 либо @ATH_Studio или @larryones");
+		AddVoteText("@goder041202 или @larryones");
+		AddVoteText("После оплаты напишите ник и что покупаете.");
 		AddVoteText("-----------------------------");
 		AddVoteSeparator();
 		AddVoteText(SHOP_DONATE_VIP_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
@@ -1488,6 +1489,8 @@ void CBrainTeeVoteMenu::OnTick()
 	if(!m_pGameContext || !m_pGameContext->BrainTeeManager()->Registry().IsLoaded())
 		return;
 
+	const int CurrentTick = m_pGameContext->Server()->Tick();
+	const int RefreshTicks = std::max(1, m_pGameContext->Server()->TickSpeed());
 	for(int ClientId = 0; ClientId < MAX_CLIENTS; ClientId++)
 	{
 		if(m_pGameContext->Server()->ClientSlotEmpty(ClientId) || !m_pGameContext->m_apPlayers[ClientId] || !m_pGameContext->Server()->ClientIngame(ClientId))
@@ -1504,7 +1507,16 @@ void CBrainTeeVoteMenu::OnTick()
 		m_aClientData[ClientId].m_WasInMenu = InMenu;
 
 		if(!InMenu)
+		{
+			m_aClientData[ClientId].m_LastRefreshTick = 0;
 			continue;
+		}
+
 		UpdatePages(ClientId);
+		if(CurrentTick - m_aClientData[ClientId].m_LastRefreshTick >= RefreshTicks)
+		{
+			m_aClientData[ClientId].m_LastRefreshTick = CurrentTick;
+			m_pGameContext->ClearVotes(ClientId);
+		}
 	}
 }

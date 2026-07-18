@@ -88,6 +88,7 @@ class CBrainTeeVoteMenu
 		bool m_Vanish = false;
 		bool m_WasInMenu = false;
 		bool m_ShowServerInfo = false;
+		int m_LastRefreshTick = 0;
 	};
 
 	CGameContext *m_pGameContext = nullptr;
