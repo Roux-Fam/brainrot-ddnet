@@ -774,7 +774,7 @@ static bool TryReadMapDoorEntity(CGameContext *pGameServer, int TileX, int TileY
 
 	CCollision *pCollision = pGameServer->Collision();
 	const int Index = pCollision->Entity(TileX, TileY, LAYER_GAME);
-	if(Index - ENTITY_OFFSET != ENTITY_DOOR)
+	if(Index != ENTITY_DOOR)
 		return false;
 
 	Pos = vec2(TileX * 32.0f + 16.0f, TileY * 32.0f + 16.0f);
@@ -790,7 +790,7 @@ static bool TryReadMapDoorEntity(CGameContext *pGameServer, int TileX, int TileY
 
 	for(int i = 0; i < 8; i++)
 	{
-		const int Side = aSides[i] - ENTITY_OFFSET;
+		const int Side = aSides[i];
 		if(Side >= ENTITY_LASER_SHORT && Side <= ENTITY_LASER_LONG)
 		{
 			Rotation = pi / 4.0f * (float)i;

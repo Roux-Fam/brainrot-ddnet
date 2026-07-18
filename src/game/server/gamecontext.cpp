@@ -5231,6 +5231,10 @@ void CGameContext::CreateAllEntities(bool Initial)
 				{
 					m_BrainTeeManager.OnGameTile(GameIndex, vec2(x * 32.0f + 16.0f, y * 32.0f + 16.0f));
 				}
+				else if(GameIndex >= ENTITY_OFFSET + ENTITY_WEAPON_SHOTGUN && GameIndex <= ENTITY_OFFSET + ENTITY_WEAPON_LASER)
+				{
+					continue;
+				}
 				else if(GameIndex >= ENTITY_OFFSET)
 				{
 					m_pController->OnEntity(GameIndex - ENTITY_OFFSET, x, y, LAYER_GAME, pTiles[Index].m_Flags, Initial);
