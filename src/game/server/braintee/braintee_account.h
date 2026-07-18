@@ -59,10 +59,12 @@ struct SBrainTeeAccount
 	int64_t m_WeaponSwapperUntil = 0;
 	int64_t m_WeaponHeliUntil = 0;
 	int64_t m_WeaponGorgoneUntil = 0;
+	int64_t m_WeaponTelekinesisUntil = 0;
 	bool m_WeaponVacuumEnabled = true;
 	bool m_WeaponSwapperEnabled = true;
 	bool m_WeaponHeliEnabled = true;
 	bool m_WeaponGorgoneEnabled = true;
+	bool m_WeaponTelekinesisEnabled = true;
 	int m_RespawnMode = 0;
 	bool m_AutoLogin = true;
 	int m_DoorTokens = 0;
@@ -147,10 +149,12 @@ public:
 	bool SetWeaponSwapperUntil(const char *pLogin, int64_t Until);
 	bool SetWeaponHeliUntil(const char *pLogin, int64_t Until);
 	bool SetWeaponGorgoneUntil(const char *pLogin, int64_t Until);
+	bool SetWeaponTelekinesisUntil(const char *pLogin, int64_t Until);
 	bool SetWeaponVacuumEnabled(const char *pLogin, bool Enabled);
 	bool SetWeaponSwapperEnabled(const char *pLogin, bool Enabled);
 	bool SetWeaponHeliEnabled(const char *pLogin, bool Enabled);
 	bool SetWeaponGorgoneEnabled(const char *pLogin, bool Enabled);
+	bool SetWeaponTelekinesisEnabled(const char *pLogin, bool Enabled);
 	bool SetRespawnMode(const char *pLogin, int Mode);
 	bool SetAutoLogin(const char *pLogin, bool Enabled);
 	bool SetRconRole(const char *pLogin, EBrainTeeAccountRole Role);

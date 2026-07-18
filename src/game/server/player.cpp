@@ -364,9 +364,14 @@ void CPlayer::Snap(int SnappingClient)
 {
 	if(!Server()->ClientIngame(m_ClientId))
 		return;
-	if(m_ClientId != SnappingClient && GameServer()->BrainTeeManager()->Accounts()->IsVanished(m_ClientId) &&
-		(SnappingClient < 0 || Server()->GetAuthedState(SnappingClient) < AUTHED_MOD))
-		return;
+	if(m_ClientId != SnappingClient && GameServer()->BrainTeeManager()->Accounts()->IsVanished(m_ClientId))
+	{
+		const SBrainTeeAccount *pViewerAcc = SnappingClient >= 0 ? GameServer()->BrainTeeManager()->Accounts()->GetByClient(SnappingClient) : nullptr;
+		const bool ViewerIsHeadAdmin = SnappingClient >= 0 && (Server()->GetAuthedState(SnappingClient) == AUTHED_ADMIN ||
+									(pViewerAcc && pViewerAcc->m_RconRole == EBrainTeeAccountRole::HEADADMIN));
+		if(!ViewerIsHeadAdmin)
+			return;
+	}
 
 	int TranslatedId = m_ClientId;
 	if(!Server()->Translate(TranslatedId, SnappingClient))

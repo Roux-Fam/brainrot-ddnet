@@ -58,8 +58,9 @@ public:
 
 	bool IsGrounded();
 
-	void SetWeapon(int W, int LaserMode = -1, int NinjaMode = -1, int HammerMode = -1);
+	void SetWeapon(int W, int LaserMode = -1, int NinjaMode = -1, int HammerMode = -1, int GunMode = -1);
 	void SyncLaserWeaponGot();
+	void SyncGunWeaponGot();
 	void SetJetpack(bool Active);
 	void SetEndlessJump(bool Active);
 	void SetJumps(int Jumps);
@@ -77,6 +78,7 @@ public:
 	void HandleNinja();
 	void HandleJetpack();
 	void HandleVacuumWeapon();
+	void HandleTelekinesisWeapon();
 
 	void OnPredictedInput(const CNetObj_PlayerInput *pNewInput);
 	void OnDirectInput(const CNetObj_PlayerInput *pNewInput);
@@ -99,6 +101,7 @@ public:
 	void GiveWeapon(int Weapon, bool Remove = false);
 	void GiveVacuumWeapon(bool Remove = false);
 	void GiveGorgoneWeapon(bool Remove = false);
+	void GiveTelekinesisWeapon(bool Remove = false);
 	void GiveSwapHammerWeapon(bool Remove = false);
 	void EnsureHeliCompanion();
 	void RemoveHeliCompanion();
@@ -107,6 +110,8 @@ public:
 	bool IsVacuumActive() const { return m_VacuumWeaponOwned && m_Core.m_ActiveWeapon == WEAPON_GRENADE && m_VacuumWeaponMode; }
 	bool HasGorgoneWeapon() const { return m_GorgoneWeaponOwned; }
 	bool IsGorgoneActive() const { return m_GorgoneWeaponOwned && m_Core.m_ActiveWeapon == WEAPON_NINJA && m_GorgoneWeaponMode && m_Core.m_Ninja.m_ActivationTick == 0; }
+	bool HasTelekinesisWeapon() const { return m_TelekinesisWeaponOwned; }
+	bool IsTelekinesisActive() const { return m_TelekinesisWeaponOwned && m_Core.m_ActiveWeapon == WEAPON_GUN && m_TelekinesisWeaponMode; }
 	bool HasSwapHammerWeapon() const { return m_SwapHammerWeaponOwned; }
 	bool IsSwapHammerActive() const { return m_SwapHammerWeaponOwned && m_Core.m_ActiveWeapon == WEAPON_HAMMER && m_SwapHammerWeaponMode; }
 	void GiveNinja();
@@ -153,6 +158,7 @@ private:
 	bool m_QueuedHammerMode = false;
 	bool m_QueuedVacuumMode = false;
 	bool m_QueuedNinjaMode = false;
+	bool m_QueuedGunMode = false;
 
 	int m_ReloadTimer;
 	int m_AttackTick;
@@ -268,14 +274,17 @@ public:
 	int m_WeaponChangeTick;
 
 	bool m_VacuumWeaponOwned = false;
+	bool m_GunWeaponOwned = false;
 	bool m_GrenadeWeaponOwned = false;
 	bool m_LaserWeaponOwned = false;
 	bool m_GorgoneWeaponOwned = false;
+	bool m_TelekinesisWeaponOwned = false;
 	bool m_SwapHammerWeaponOwned = false;
 	bool m_aBaseAutoWeapons[NUM_WEAPONS] = {};
 	bool m_SwapHammerWeaponMode = false;
 	bool m_VacuumWeaponMode = false;
 	bool m_GorgoneWeaponMode = false;
+	bool m_TelekinesisWeaponMode = false;
 	bool m_VacuumLaunched = false;
 	int m_VacuumLauncherId = -1;
 	int m_VacuumLaunchStartTick = -1;
@@ -292,6 +301,11 @@ public:
 	vec2 m_VacuumAimDirection = vec2(1.0f, 0.0f);
 	int m_GorgoneCooldownUntilTick = -1;
 	int m_GorgoneCooldownNoticeTick = -1;
+	int m_TelekinesisCooldownUntilTick = -1;
+	int m_TelekinesisCooldownNoticeTick = -1;
+	int m_TelekinesisVictimId = -1;
+	vec2 m_TelekinesisLastCursorPos = vec2(0.0f, 0.0f);
+	bool m_TelekinesisHasCursorPos = false;
 	int m_SwapHammerCooldownUntilTick = -1;
 	int m_SwapHammerCooldownNoticeTick = -1;
 	int m_SlowEffectUntilTick = -1;
@@ -307,6 +321,8 @@ public:
 	std::array<std::optional<int>, SWAP_HAMMER_MARKER_POINTS> m_aSwapHammerMarkerSnapIds{};
 
 	void ProcessVacuumSuction(vec2 Direction);
+	CCharacter *FindTelekinesisTarget(vec2 CursorPos);
+	void ReleaseTelekinesisVictim();
 	CCharacter *FindSwapHammerTarget(vec2 Direction, bool RequireCastRange);
 	void SnapSwapHammerMarker(int SnappingClient);
 	void ResetVacuumHeldState(CCharacter *pHolder, bool NudgeAway);

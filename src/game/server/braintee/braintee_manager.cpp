@@ -48,6 +48,7 @@ static constexpr int BRAINTEE_WEAPON_VACUUM_COST = 90000;
 static constexpr int BRAINTEE_WEAPON_SWAPPER_COST = 140000;
 static constexpr int BRAINTEE_WEAPON_HELI_COST = 350000;
 static constexpr int BRAINTEE_WEAPON_GORGONE_COST = 220000;
+static constexpr int BRAINTEE_WEAPON_TELEKINESIS_COST = 260000;
 static constexpr int BRAINTEE_DONATE_MODERATOR_RUBLES = 500;
 static constexpr int BRAINTEE_DONATE_DOOR_TOKEN_RUBLES = 25;
 static constexpr int BRAINTEE_DONATE_VIP_RUBLES = 150;
@@ -1817,6 +1818,8 @@ int CBrainTeeManager::CustomWeaponCost(const char *pWeapon) const
 		return BRAINTEE_WEAPON_HELI_COST;
 	if(str_comp_nocase(pWeapon, "gorgone") == 0)
 		return BRAINTEE_WEAPON_GORGONE_COST;
+	if(str_comp_nocase(pWeapon, "telekinesis") == 0)
+		return BRAINTEE_WEAPON_TELEKINESIS_COST;
 	return -1;
 }
 
@@ -1833,6 +1836,8 @@ int64_t CBrainTeeManager::CustomWeaponUntil(int ClientId, const char *pWeapon) c
 		return pAcc->m_WeaponHeliUntil;
 	if(str_comp_nocase(pWeapon, "gorgone") == 0)
 		return pAcc->m_WeaponGorgoneUntil;
+	if(str_comp_nocase(pWeapon, "telekinesis") == 0)
+		return pAcc->m_WeaponTelekinesisUntil;
 	return 0;
 }
 
@@ -1854,6 +1859,8 @@ bool CBrainTeeManager::CustomWeaponEnabled(int ClientId, const char *pWeapon) co
 		return pAcc->m_WeaponHeliEnabled;
 	if(str_comp_nocase(pWeapon, "gorgone") == 0)
 		return pAcc->m_WeaponGorgoneEnabled;
+	if(str_comp_nocase(pWeapon, "telekinesis") == 0)
+		return pAcc->m_WeaponTelekinesisEnabled;
 	return false;
 }
 
@@ -2158,6 +2165,11 @@ bool CBrainTeeManager::BuyCustomWeapon(int ClientId, const char *pWeapon, std::s
 		Saved = m_Accounts.SetWeaponGorgoneUntil(pAcc->m_aLogin, NewUntil);
 		m_Accounts.SetWeaponGorgoneEnabled(pAcc->m_aLogin, true);
 	}
+	else if(str_comp_nocase(pWeapon, "telekinesis") == 0)
+	{
+		Saved = m_Accounts.SetWeaponTelekinesisUntil(pAcc->m_aLogin, NewUntil);
+		m_Accounts.SetWeaponTelekinesisEnabled(pAcc->m_aLogin, true);
+	}
 
 	if(!Saved)
 	{
@@ -2376,6 +2388,8 @@ bool CBrainTeeManager::ToggleCustomWeaponEnabled(int ClientId, const char *pWeap
 		return m_Accounts.SetWeaponHeliEnabled(pAcc->m_aLogin, !pAcc->m_WeaponHeliEnabled);
 	if(str_comp_nocase(pWeapon, "gorgone") == 0)
 		return m_Accounts.SetWeaponGorgoneEnabled(pAcc->m_aLogin, !pAcc->m_WeaponGorgoneEnabled);
+	if(str_comp_nocase(pWeapon, "telekinesis") == 0)
+		return m_Accounts.SetWeaponTelekinesisEnabled(pAcc->m_aLogin, !pAcc->m_WeaponTelekinesisEnabled);
 
 	ErrorOut = "Неизвестное оружие";
 	return false;
@@ -2434,10 +2448,12 @@ void CBrainTeeManager::UpdateBaseWeaponLoadout(int ClientId)
 	const bool CanUseSwapper = BrainTeeIsActiveUntil(pAcc->m_WeaponSwapperUntil) && pAcc->m_WeaponSwapperEnabled;
 	const bool CanUseHeli = BrainTeeIsActiveUntil(pAcc->m_WeaponHeliUntil) && pAcc->m_WeaponHeliEnabled;
 	const bool CanUseGorgone = BrainTeeIsActiveUntil(pAcc->m_WeaponGorgoneUntil) && pAcc->m_WeaponGorgoneEnabled;
+	const bool CanUseTelekinesis = BrainTeeIsActiveUntil(pAcc->m_WeaponTelekinesisUntil) && pAcc->m_WeaponTelekinesisEnabled;
 	const bool WantVacuum = InAccessibleBase && CanUseVacuum;
 	const bool WantSwapper = InAccessibleBase && CanUseSwapper;
 	const bool WantHeli = InAccessibleBase && CanUseHeli;
 	const bool WantGorgone = InAccessibleBase && CanUseGorgone;
+	const bool WantTelekinesis = InAccessibleBase && CanUseTelekinesis;
 
 	if(WantVacuum && !pChr->HasVacuumWeapon())
 		pChr->GiveVacuumWeapon(false);
@@ -2453,6 +2469,11 @@ void CBrainTeeManager::UpdateBaseWeaponLoadout(int ClientId)
 		pChr->GiveGorgoneWeapon(false);
 	else if(!CanUseGorgone && pChr->HasGorgoneWeapon())
 		pChr->GiveGorgoneWeapon(true);
+
+	if(WantTelekinesis && !pChr->HasTelekinesisWeapon())
+		pChr->GiveTelekinesisWeapon(false);
+	else if(!CanUseTelekinesis && pChr->HasTelekinesisWeapon())
+		pChr->GiveTelekinesisWeapon(true);
 
 	CPlayer *pPlayer = m_pGameContext->m_apPlayers[ClientId];
 	if(pPlayer)

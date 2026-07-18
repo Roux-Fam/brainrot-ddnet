@@ -3581,6 +3581,23 @@ void CGameContext::ConBroadcast(IConsole::IResult *pResult, void *pUserData)
 	pSelf->SendBroadcast(aBuf, -1);
 }
 
+void CGameContext::ConAdminAbuseBroadcast(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = (CGameContext *)pUserData;
+
+	const char *pSender = "SERVER";
+	if(pResult->m_ClientId >= 0)
+		pSender = pSelf->Server()->ClientName(pResult->m_ClientId);
+
+	char aMessage[1024];
+	str_copy(aMessage, pResult->GetString(0));
+	UnescapeNewlines(aMessage);
+
+	char aBuf[1024 + 64];
+	str_format(aBuf, sizeof(aBuf), "%s: %s", pSender, aMessage);
+	pSelf->SendBroadcast(aBuf, -1, true);
+}
+
 void CGameContext::ConSay(IConsole::IResult *pResult, void *pUserData)
 {
 	CGameContext *pSelf = (CGameContext *)pUserData;
@@ -4685,6 +4702,7 @@ void CGameContext::OnConsoleInit()
 	Console()->Register("server_alert", "r[message]", CFGFLAG_SERVER, ConServerAlert, this, "Send a server alert message to all players");
 	Console()->Register("mod_alert", "v[id] r[message]", CFGFLAG_SERVER, ConModAlert, this, "Send a moderator alert message to player");
 	Console()->Register("broadcast", "r[message]", CFGFLAG_SERVER, ConBroadcast, this, "Broadcast message");
+	Console()->Register("adminabuse_broadcast", "r[message]", CFGFLAG_SERVER, ConAdminAbuseBroadcast, this, "Broadcast an admin abuse event message");
 	Console()->Register("say", "r[message]", CFGFLAG_SERVER, ConSay, this, "Say in chat");
 	Console()->Register("set_team", "i[id] i[team-id] ?i[delay in minutes]", CFGFLAG_SERVER, ConSetTeam, this, "Set team for a player (spectators = -1, game = 0)");
 	Console()->Register("set_team_all", "i[team-id]", CFGFLAG_SERVER, ConSetTeamAll, this, "Set team for all players (spectators = -1, game = 0)");
@@ -4742,6 +4760,8 @@ void CGameContext::RegisterDDRaceCommands()
 	Console()->Register("grenade", "", CFGFLAG_SERVER | CMDFLAG_TEST, ConGrenade, this, "Gives a grenade launcher to you");
 	Console()->Register("vacuum", "", CFGFLAG_SERVER | CMDFLAG_TEST, ConVacuum, this, "Gives a vacuum weapon to you");
 	Console()->Register("unvacuum", "", CFGFLAG_SERVER | CMDFLAG_TEST, ConUnVacuum, this, "Removes the vacuum weapon from you");
+	Console()->Register("telekinesis", "", CFGFLAG_SERVER | CMDFLAG_TEST, ConTelekinesis, this, "Gives a telekinesis weapon to you");
+	Console()->Register("untelekinesis", "", CFGFLAG_SERVER | CMDFLAG_TEST, ConUnTelekinesis, this, "Removes the telekinesis weapon from you");
 	Console()->Register("gorgone", "", CFGFLAG_SERVER | CMDFLAG_TEST, ConFrostNinja, this, "Gives a gorgone weapon to you");
 	Console()->Register("ungorgone", "", CFGFLAG_SERVER | CMDFLAG_TEST, ConUnFrostNinja, this, "Removes the gorgone weapon from you");
 	Console()->Register("swaphammer", "", CFGFLAG_SERVER | CMDFLAG_TEST, ConSwapHammer, this, "Gives a swap hammer weapon to you");

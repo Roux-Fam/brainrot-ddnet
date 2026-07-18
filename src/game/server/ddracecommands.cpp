@@ -293,6 +293,26 @@ void CGameContext::ConUnVacuum(IConsole::IResult *pResult, void *pUserData)
 	pChr->m_DDRaceState = ERaceState::CHEATED;
 }
 
+void CGameContext::ConTelekinesis(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = (CGameContext *)pUserData;
+	CCharacter *pChr = pSelf->GetPlayerChar(pResult->m_ClientId);
+	if(!pChr)
+		return;
+	pChr->GiveTelekinesisWeapon(false);
+	pChr->m_DDRaceState = ERaceState::CHEATED;
+}
+
+void CGameContext::ConUnTelekinesis(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = (CGameContext *)pUserData;
+	CCharacter *pChr = pSelf->GetPlayerChar(pResult->m_ClientId);
+	if(!pChr)
+		return;
+	pChr->GiveTelekinesisWeapon(true);
+	pChr->m_DDRaceState = ERaceState::CHEATED;
+}
+
 void CGameContext::ConFrostNinja(IConsole::IResult *pResult, void *pUserData)
 {
 	CGameContext *pSelf = (CGameContext *)pUserData;
@@ -552,11 +572,12 @@ void CGameContext::ConToCheckTeleporter(IConsole::IResult *pResult, void *pUserD
 void CGameContext::ConTeleport(IConsole::IResult *pResult, void *pUserData)
 {
 	CGameContext *pSelf = (CGameContext *)pUserData;
-	if(!CheckClientId(pResult->m_ClientId))
+	const bool FromConsole = pResult->m_ClientId == -1;
+	if(!FromConsole && !CheckClientId(pResult->m_ClientId))
 		return;
 	int Tele = pResult->NumArguments() == 2 ? pResult->GetInteger(0) : pResult->m_ClientId;
 	int TeleTo = pResult->NumArguments() ? pResult->GetInteger(pResult->NumArguments() - 1) : pResult->m_ClientId;
-	int AuthLevel = pSelf->Server()->GetAuthedState(pResult->m_ClientId);
+	int AuthLevel = FromConsole ? g_Config.m_SvTeleOthersAuthLevel : pSelf->Server()->GetAuthedState(pResult->m_ClientId);
 
 	if(Tele != pResult->m_ClientId && AuthLevel < g_Config.m_SvTeleOthersAuthLevel)
 	{
@@ -565,21 +586,29 @@ void CGameContext::ConTeleport(IConsole::IResult *pResult, void *pUserData)
 	}
 
 	CCharacter *pChr = pSelf->GetPlayerChar(Tele);
-	CPlayer *pPlayer = pSelf->m_apPlayers[pResult->m_ClientId];
+	CPlayer *pPlayer = FromConsole ? nullptr : pSelf->m_apPlayers[pResult->m_ClientId];
+	CCharacter *pTeleToChr = pSelf->GetPlayerChar(TeleTo);
 
-	if(pChr && pPlayer && pSelf->GetPlayerChar(TeleTo))
+	if(pChr && (pPlayer || FromConsole) && pTeleToChr)
 	{
+		CClientMask Mask = pChr->TeamMask();
 		// default to view pos when character is not available
-		vec2 Pos = pPlayer->m_ViewPos;
-		if(pResult->NumArguments() == 0 && !pPlayer->IsPaused() && pChr->IsAlive())
+		vec2 Pos = FromConsole ? pTeleToChr->GetPos() : pPlayer->m_ViewPos;
+		if(!FromConsole && pResult->NumArguments() == 0 && !pPlayer->IsPaused() && pChr->IsAlive())
 		{
 			vec2 Target = vec2(pChr->Core()->m_Input.m_TargetX, pChr->Core()->m_Input.m_TargetY);
 			Pos = pPlayer->m_CameraInfo.ConvertTargetToWorld(pChr->GetPos(), Target);
 		}
+		if(pResult->NumArguments() == 2 && FromConsole)
+			Pos = pTeleToChr->GetPos();
 		pSelf->Teleport(pChr, Pos);
 		pChr->ResetJumps();
 		pChr->Unfreeze();
 		pChr->SetVelocity(vec2(0, 0));
+		pSelf->CreateBirthdayEffect(Pos, Mask);
+		pSelf->CreateSound(Pos, SOUND_PICKUP_HEALTH, Mask);
+		if(CPlayer *pTelePlayer = pSelf->m_apPlayers[Tele])
+			pTelePlayer->m_LastTeleTee.Save(pChr);
 	}
 }
 

@@ -91,6 +91,7 @@ generated
 target
 
 /build*
+!/build_server_ubuntu.sh
 /integration_test/*
 /source_date_epoch
 

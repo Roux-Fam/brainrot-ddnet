@@ -308,6 +308,9 @@ bool CBrainTeeAccountManager::LoadFromDisk()
 			const json_value *pWeaponGorgoneUntil = json_object_get(pObj, "weapon_gorgone_until");
 			if(pWeaponGorgoneUntil && pWeaponGorgoneUntil->type == json_integer)
 				Acc.m_WeaponGorgoneUntil = (int64_t)json_int_get(pWeaponGorgoneUntil);
+			const json_value *pWeaponTelekinesisUntil = json_object_get(pObj, "weapon_telekinesis_until");
+			if(pWeaponTelekinesisUntil && pWeaponTelekinesisUntil->type == json_integer)
+				Acc.m_WeaponTelekinesisUntil = (int64_t)json_int_get(pWeaponTelekinesisUntil);
 
 			const json_value *pWeaponVacuumEnabled = json_object_get(pObj, "weapon_vacuum_enabled");
 			if(pWeaponVacuumEnabled && (pWeaponVacuumEnabled->type == json_boolean || pWeaponVacuumEnabled->type == json_integer))
@@ -324,6 +327,9 @@ bool CBrainTeeAccountManager::LoadFromDisk()
 			const json_value *pWeaponGorgoneEnabled = json_object_get(pObj, "weapon_gorgone_enabled");
 			if(pWeaponGorgoneEnabled && (pWeaponGorgoneEnabled->type == json_boolean || pWeaponGorgoneEnabled->type == json_integer))
 				Acc.m_WeaponGorgoneEnabled = JsonBool(pWeaponGorgoneEnabled, true);
+			const json_value *pWeaponTelekinesisEnabled = json_object_get(pObj, "weapon_telekinesis_enabled");
+			if(pWeaponTelekinesisEnabled && (pWeaponTelekinesisEnabled->type == json_boolean || pWeaponTelekinesisEnabled->type == json_integer))
+				Acc.m_WeaponTelekinesisEnabled = JsonBool(pWeaponTelekinesisEnabled, true);
 
 			const json_value *pRespawn = json_object_get(pObj, "respawn_mode");
 			if(pRespawn && pRespawn->type == json_integer)
@@ -495,15 +501,15 @@ bool CBrainTeeAccountManager::SaveToDisk() const
 		EscapeAccountJson(aTeamLeader, sizeof(aTeamLeader), Acc.m_aTeamLeaderLogin);
 		char aBuf[4096];
 		str_format(aBuf, sizeof(aBuf),
-			"%s    {\"login\":\"%s\",\"password_hash\":\"%s\",\"balance\":%d,\"rubles\":%d,\"vip\":%s,\"vip_prefix_enabled\":%s,\"base_id\":%d,\"owns_base\":%s,\"base_timer_upgrade\":%d,\"hammer_strength_upgrade\":%d,\"hammer_crit_chance_upgrade\":%d,\"hammer_crit_power_upgrade\":%d,\"hammer_strength_until\":%lld,\"hammer_crit_chance_until\":%lld,\"hammer_crit_power_until\":%lld,\"base_shotgun_purchased\":%s,\"base_grenade_purchased\":%s,\"base_laser_purchased\":%s,\"base_shotgun_uses\":%d,\"base_grenade_uses\":%d,\"base_laser_uses\":%d,\"base_shotgun_enabled\":%s,\"base_grenade_enabled\":%s,\"base_laser_enabled\":%s,\"weapon_vacuum_until\":%lld,\"weapon_swapper_until\":%lld,\"weapon_heli_until\":%lld,\"weapon_gorgone_until\":%lld,\"weapon_vacuum_enabled\":%s,\"weapon_swapper_enabled\":%s,\"weapon_heli_enabled\":%s,\"weapon_gorgone_enabled\":%s,\"respawn_mode\":%d,\"auto_login\":%s,\"door_tokens\":%d,\"door_token_enabled\":%s,\"rcon_role\":\"%s\",\"vanish\":%s,\"auth_ip\":\"%s\",\"timeout_code\":\"%s\",\"team_leader\":\"%s\",\"members\":[",
+			"%s    {\"login\":\"%s\",\"password_hash\":\"%s\",\"balance\":%d,\"rubles\":%d,\"vip\":%s,\"vip_prefix_enabled\":%s,\"base_id\":%d,\"owns_base\":%s,\"base_timer_upgrade\":%d,\"hammer_strength_upgrade\":%d,\"hammer_crit_chance_upgrade\":%d,\"hammer_crit_power_upgrade\":%d,\"hammer_strength_until\":%lld,\"hammer_crit_chance_until\":%lld,\"hammer_crit_power_until\":%lld,\"base_shotgun_purchased\":%s,\"base_grenade_purchased\":%s,\"base_laser_purchased\":%s,\"base_shotgun_uses\":%d,\"base_grenade_uses\":%d,\"base_laser_uses\":%d,\"base_shotgun_enabled\":%s,\"base_grenade_enabled\":%s,\"base_laser_enabled\":%s,\"weapon_vacuum_until\":%lld,\"weapon_swapper_until\":%lld,\"weapon_heli_until\":%lld,\"weapon_gorgone_until\":%lld,\"weapon_telekinesis_until\":%lld,\"weapon_vacuum_enabled\":%s,\"weapon_swapper_enabled\":%s,\"weapon_heli_enabled\":%s,\"weapon_gorgone_enabled\":%s,\"weapon_telekinesis_enabled\":%s,\"respawn_mode\":%d,\"auto_login\":%s,\"door_tokens\":%d,\"door_token_enabled\":%s,\"rcon_role\":\"%s\",\"vanish\":%s,\"auth_ip\":\"%s\",\"timeout_code\":\"%s\",\"team_leader\":\"%s\",\"members\":[",
 			First ? "" : ",\n", aLogin, aPasswordHash, Acc.m_Balance, Acc.m_Rubles, Acc.m_Vip ? "true" : "false", Acc.m_VipPrefixEnabled ? "true" : "false", Acc.m_BaseId, Acc.m_OwnsBase ? "true" : "false",
 			Acc.m_BaseTimerUpgradeLevel, Acc.m_HammerStrengthUpgradeLevel, Acc.m_HammerCritChanceUpgradeLevel, Acc.m_HammerCritPowerUpgradeLevel,
 			(long long)Acc.m_HammerStrengthUntil, (long long)Acc.m_HammerCritChanceUntil, (long long)Acc.m_HammerCritPowerUntil,
 			Acc.m_BaseShotgunPurchased ? "true" : "false", Acc.m_BaseGrenadePurchased ? "true" : "false", Acc.m_BaseLaserPurchased ? "true" : "false",
 			Acc.m_BaseShotgunUses, Acc.m_BaseGrenadeUses, Acc.m_BaseLaserUses,
 			Acc.m_BaseShotgunEnabled ? "true" : "false", Acc.m_BaseGrenadeEnabled ? "true" : "false", Acc.m_BaseLaserEnabled ? "true" : "false",
-			(long long)Acc.m_WeaponVacuumUntil, (long long)Acc.m_WeaponSwapperUntil, (long long)Acc.m_WeaponHeliUntil, (long long)Acc.m_WeaponGorgoneUntil,
-			Acc.m_WeaponVacuumEnabled ? "true" : "false", Acc.m_WeaponSwapperEnabled ? "true" : "false", Acc.m_WeaponHeliEnabled ? "true" : "false", Acc.m_WeaponGorgoneEnabled ? "true" : "false",
+			(long long)Acc.m_WeaponVacuumUntil, (long long)Acc.m_WeaponSwapperUntil, (long long)Acc.m_WeaponHeliUntil, (long long)Acc.m_WeaponGorgoneUntil, (long long)Acc.m_WeaponTelekinesisUntil,
+			Acc.m_WeaponVacuumEnabled ? "true" : "false", Acc.m_WeaponSwapperEnabled ? "true" : "false", Acc.m_WeaponHeliEnabled ? "true" : "false", Acc.m_WeaponGorgoneEnabled ? "true" : "false", Acc.m_WeaponTelekinesisEnabled ? "true" : "false",
 			Acc.m_RespawnMode, Acc.m_AutoLogin ? "true" : "false", Acc.m_DoorTokens, Acc.m_DoorTokenEnabled ? "true" : "false", AccountRoleName(Acc.m_RconRole), Acc.m_Vanish ? "true" : "false",
 			aAuthIp, aTimeoutCode, aTeamLeader);
 		io_write(File, aBuf, str_length(aBuf));
@@ -1139,6 +1145,16 @@ bool CBrainTeeAccountManager::SetWeaponGorgoneUntil(const char *pLogin, int64_t 
 	return true;
 }
 
+bool CBrainTeeAccountManager::SetWeaponTelekinesisUntil(const char *pLogin, int64_t Until)
+{
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
+	if(!pAcc)
+		return false;
+	pAcc->m_WeaponTelekinesisUntil = std::max<int64_t>(0, Until);
+	SaveToDisk();
+	return true;
+}
+
 bool CBrainTeeAccountManager::SetWeaponVacuumEnabled(const char *pLogin, bool Enabled)
 {
 	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
@@ -1175,6 +1191,16 @@ bool CBrainTeeAccountManager::SetWeaponGorgoneEnabled(const char *pLogin, bool E
 	if(!pAcc)
 		return false;
 	pAcc->m_WeaponGorgoneEnabled = Enabled;
+	SaveToDisk();
+	return true;
+}
+
+bool CBrainTeeAccountManager::SetWeaponTelekinesisEnabled(const char *pLogin, bool Enabled)
+{
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
+	if(!pAcc)
+		return false;
+	pAcc->m_WeaponTelekinesisEnabled = Enabled;
 	SaveToDisk();
 	return true;
 }
@@ -1219,7 +1245,7 @@ bool CBrainTeeAccountManager::SetRconRole(const char *pLogin, EBrainTeeAccountRo
 bool CBrainTeeAccountManager::SetVanish(const char *pLogin, bool Enabled)
 {
 	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
-	if(!pAcc || pAcc->m_RconRole == EBrainTeeAccountRole::NONE)
+	if(!pAcc)
 		return false;
 	pAcc->m_Vanish = Enabled;
 	SaveToDisk();
@@ -1229,7 +1255,7 @@ bool CBrainTeeAccountManager::SetVanish(const char *pLogin, bool Enabled)
 bool CBrainTeeAccountManager::IsVanished(int ClientId) const
 {
 	const SBrainTeeAccount *pAcc = GetByClient(ClientId);
-	return pAcc && pAcc->m_RconRole != EBrainTeeAccountRole::NONE && pAcc->m_Vanish;
+	return pAcc && pAcc->m_Vanish;
 }
 
 bool CBrainTeeAccountManager::AddTeamMember(const char *pOwnerLogin, const char *pMemberLogin, std::string &ErrorOut)

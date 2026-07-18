@@ -209,16 +209,20 @@ bool CCharacter::Spawn(CPlayer *pPlayer, vec2 Pos)
 	m_QueuedHammerMode = false;
 	m_QueuedVacuumMode = false;
 	m_QueuedNinjaMode = false;
+	m_QueuedGunMode = false;
 	mem_zero(m_aBaseAutoWeapons, sizeof(m_aBaseAutoWeapons));
 	m_VacuumVictimId = -1;
 	m_VacuumWeaponOwned = false;
+	m_GunWeaponOwned = true;
 	m_GrenadeWeaponOwned = false;
 	m_LaserWeaponOwned = false;
 	m_GorgoneWeaponOwned = false;
+	m_TelekinesisWeaponOwned = false;
 	m_SwapHammerWeaponOwned = false;
 	m_SwapHammerWeaponMode = false;
 	m_VacuumWeaponMode = false;
 	m_GorgoneWeaponMode = false;
+	m_TelekinesisWeaponMode = false;
 	m_VacuumLaunched = false;
 	m_VacuumLauncherId = -1;
 	m_VacuumLaunchStartTick = -1;
@@ -234,6 +238,11 @@ bool CCharacter::Spawn(CPlayer *pPlayer, vec2 Pos)
 	m_VacuumAimDirection = vec2(1.0f, 0.0f);
 	m_GorgoneCooldownUntilTick = -1;
 	m_GorgoneCooldownNoticeTick = -1;
+	m_TelekinesisCooldownUntilTick = -1;
+	m_TelekinesisCooldownNoticeTick = -1;
+	m_TelekinesisVictimId = -1;
+	m_TelekinesisHasCursorPos = false;
+	SyncGunWeaponGot();
 	m_SwapHammerCooldownUntilTick = -1;
 	m_SwapHammerCooldownNoticeTick = -1;
 	m_SlowEffectUntilTick = -1;
@@ -340,6 +349,7 @@ void CCharacter::Destroy()
 	}
 	ReleaseVacuumVictim(false);
 	ReleaseVacuumPullEffects();
+	ReleaseTelekinesisVictim();
 	m_VacuumLaunched = false;
 	m_VacuumLauncherId = -1;
 	m_VacuumLaunchStartTick = -1;
@@ -371,6 +381,12 @@ void CCharacter::RemoveHeliCompanion()
 void CCharacter::SyncLaserWeaponGot()
 {
 	m_Core.m_aWeapons[WEAPON_LASER].m_Got = m_LaserWeaponOwned;
+}
+
+void CCharacter::SyncGunWeaponGot()
+{
+	m_Core.m_aWeapons[WEAPON_GUN].m_Got = m_GunWeaponOwned || m_TelekinesisWeaponOwned;
+	m_Core.m_aWeapons[WEAPON_GUN].m_Ammo = m_Core.m_aWeapons[WEAPON_GUN].m_Got ? -1 : 0;
 }
 
 void CCharacter::SyncGrenadeWeaponGot()
@@ -406,7 +422,7 @@ void CCharacter::StartSwapHammerCooldown()
 	m_SwapHammerCooldownUntilTick = Server()->Tick() + SwapHammerWeapon::COOLDOWN_SECONDS * Server()->TickSpeed();
 }
 
-void CCharacter::SetWeapon(int W, int LaserMode, int NinjaMode, int HammerMode)
+void CCharacter::SetWeapon(int W, int LaserMode, int NinjaMode, int HammerMode, int GunMode)
 {
 	bool ModeChanged = false;
 
@@ -427,6 +443,12 @@ void CCharacter::SetWeapon(int W, int LaserMode, int NinjaMode, int HammerMode)
 		const bool NewGorgoneMode = NinjaMode != 0;
 		ModeChanged = ModeChanged || m_GorgoneWeaponMode != NewGorgoneMode;
 		m_GorgoneWeaponMode = NewGorgoneMode;
+	}
+	if(GunMode >= 0 && W == WEAPON_GUN)
+	{
+		const bool NewTelekinesisMode = GunMode != 0;
+		ModeChanged = ModeChanged || m_TelekinesisWeaponMode != NewTelekinesisMode;
+		m_TelekinesisWeaponMode = NewTelekinesisMode;
 	}
 
 	if(W == m_Core.m_ActiveWeapon && !ModeChanged)
@@ -450,6 +472,13 @@ void CCharacter::SetWeapon(int W, int LaserMode, int NinjaMode, int HammerMode)
 		else if(!m_GorgoneWeaponOwned)
 			m_GorgoneWeaponMode = false;
 	}
+	else if(W == WEAPON_GUN && GunMode < 0)
+	{
+		if(m_TelekinesisWeaponOwned && !m_GunWeaponOwned)
+			m_TelekinesisWeaponMode = true;
+		else if(!m_TelekinesisWeaponOwned)
+			m_TelekinesisWeaponMode = false;
+	}
 
 	m_LastWeapon = m_Core.m_ActiveWeapon;
 	m_QueuedWeapon = -1;
@@ -468,6 +497,8 @@ void CCharacter::SetWeapon(int W, int LaserMode, int NinjaMode, int HammerMode)
 		m_VacuumCaptureStartTick = -1;
 		m_VacuumParticleCount = 0;
 	}
+	if(W != WEAPON_GUN || !m_TelekinesisWeaponMode)
+		ReleaseTelekinesisVictim();
 
 	m_Core.m_ActiveWeapon = W;
 	GameServer()->CreateSound(m_Pos, SOUND_WEAPON_SWITCH, TeamMask());
@@ -479,6 +510,8 @@ void CCharacter::SetWeapon(int W, int LaserMode, int NinjaMode, int HammerMode)
 
 	else if(W == WEAPON_HAMMER && m_SwapHammerWeaponMode)
 		GameServer()->SendBroadcast("swap hammer                                                                                                                                                                    ", m_pPlayer->GetCid());
+	else if(W == WEAPON_GUN && m_TelekinesisWeaponMode)
+		GameServer()->SendBroadcast("Telekinesis                                                                                                                                                                    ", m_pPlayer->GetCid());
 
 	int NewCustomBroadcastState = 0;
 	if(W == WEAPON_GRENADE && m_VacuumWeaponMode)
@@ -487,6 +520,8 @@ void CCharacter::SetWeapon(int W, int LaserMode, int NinjaMode, int HammerMode)
 		NewCustomBroadcastState = 2;
 	else if(W == WEAPON_HAMMER && m_SwapHammerWeaponMode)
 		NewCustomBroadcastState = 3;
+	else if(W == WEAPON_GUN && m_TelekinesisWeaponMode)
+		NewCustomBroadcastState = 4;
 	if(NewCustomBroadcastState != 0)
 		m_CustomWeaponBroadcastState = NewCustomBroadcastState;
 	else if(m_CustomWeaponBroadcastState != 0)
@@ -765,22 +800,31 @@ void CCharacter::DoWeaponSwitch()
 		if(m_QueuedNinjaMode && !m_GorgoneWeaponOwned)
 			return;
 	}
+	else if(m_QueuedWeapon == WEAPON_GUN)
+	{
+		if(m_QueuedGunMode && !m_TelekinesisWeaponOwned)
+			return;
+		if(!m_QueuedGunMode && !m_GunWeaponOwned)
+			return;
+	}
 	else if(!m_Core.m_aWeapons[m_QueuedWeapon].m_Got)
 		return;
 
 	const int HammerMode = m_QueuedWeapon == WEAPON_HAMMER ? (m_QueuedHammerMode ? 1 : 0) : -1;
 	const int LaserMode = m_QueuedWeapon == WEAPON_GRENADE ? (m_QueuedVacuumMode ? 1 : 0) : -1;
 	const int NinjaMode = m_QueuedWeapon == WEAPON_NINJA ? (m_QueuedNinjaMode ? 1 : 0) : -1;
-	SetWeapon(m_QueuedWeapon, LaserMode, NinjaMode, HammerMode);
+	const int GunMode = m_QueuedWeapon == WEAPON_GUN ? (m_QueuedGunMode ? 1 : 0) : -1;
+	SetWeapon(m_QueuedWeapon, LaserMode, NinjaMode, HammerMode, GunMode);
 }
 
 void CCharacter::HandleWeaponSwitch()
 {
-	static constexpr int MAX_OWNED_WEAPON_SLOTS = NUM_WEAPONS + 3;
+	static constexpr int MAX_OWNED_WEAPON_SLOTS = NUM_WEAPONS + 4;
 	int aOwnedWeapons[MAX_OWNED_WEAPON_SLOTS];
 	bool aOwnedHammerMode[MAX_OWNED_WEAPON_SLOTS];
 	bool aOwnedVacuumMode[MAX_OWNED_WEAPON_SLOTS];
 	bool aOwnedNinjaMode[MAX_OWNED_WEAPON_SLOTS];
+	bool aOwnedGunMode[MAX_OWNED_WEAPON_SLOTS];
 	int NumOwned = 0;
 
 	for(int i = 0; i < NUM_WEAPONS; i++)
@@ -794,7 +838,8 @@ void CCharacter::HandleWeaponSwitch()
 				aOwnedWeapons[NumOwned] = i;
 				aOwnedHammerMode[NumOwned] = false;
 				aOwnedVacuumMode[NumOwned] = false;
-				aOwnedNinjaMode[NumOwned++] = false;
+				aOwnedNinjaMode[NumOwned] = false;
+				aOwnedGunMode[NumOwned++] = false;
 			}
 			if(m_SwapHammerWeaponOwned)
 			{
@@ -803,7 +848,31 @@ void CCharacter::HandleWeaponSwitch()
 				aOwnedWeapons[NumOwned] = WEAPON_HAMMER;
 				aOwnedHammerMode[NumOwned] = true;
 				aOwnedVacuumMode[NumOwned] = false;
-				aOwnedNinjaMode[NumOwned++] = false;
+				aOwnedNinjaMode[NumOwned] = false;
+				aOwnedGunMode[NumOwned++] = false;
+			}
+		}
+		else if(i == WEAPON_GUN)
+		{
+			if(m_GunWeaponOwned)
+			{
+				if(NumOwned >= MAX_OWNED_WEAPON_SLOTS)
+					break;
+				aOwnedWeapons[NumOwned] = WEAPON_GUN;
+				aOwnedHammerMode[NumOwned] = false;
+				aOwnedVacuumMode[NumOwned] = false;
+				aOwnedNinjaMode[NumOwned] = false;
+				aOwnedGunMode[NumOwned++] = false;
+			}
+			if(m_TelekinesisWeaponOwned)
+			{
+				if(NumOwned >= MAX_OWNED_WEAPON_SLOTS)
+					break;
+				aOwnedWeapons[NumOwned] = WEAPON_GUN;
+				aOwnedHammerMode[NumOwned] = false;
+				aOwnedVacuumMode[NumOwned] = false;
+				aOwnedNinjaMode[NumOwned] = false;
+				aOwnedGunMode[NumOwned++] = true;
 			}
 		}
 		else if(i == WEAPON_GRENADE)
@@ -814,8 +883,9 @@ void CCharacter::HandleWeaponSwitch()
 					break;
 				aOwnedWeapons[NumOwned] = WEAPON_GRENADE;
 				aOwnedHammerMode[NumOwned] = false;
-				aOwnedVacuumMode[NumOwned++] = false;
-				aOwnedNinjaMode[NumOwned - 1] = false;
+				aOwnedVacuumMode[NumOwned] = false;
+				aOwnedNinjaMode[NumOwned] = false;
+				aOwnedGunMode[NumOwned++] = false;
 			}
 			if(m_VacuumWeaponOwned)
 			{
@@ -823,8 +893,9 @@ void CCharacter::HandleWeaponSwitch()
 					break;
 				aOwnedWeapons[NumOwned] = WEAPON_GRENADE;
 				aOwnedHammerMode[NumOwned] = false;
-				aOwnedVacuumMode[NumOwned++] = true;
-				aOwnedNinjaMode[NumOwned - 1] = false;
+				aOwnedVacuumMode[NumOwned] = true;
+				aOwnedNinjaMode[NumOwned] = false;
+				aOwnedGunMode[NumOwned++] = false;
 			}
 		}
 		else if(i == WEAPON_NINJA)
@@ -836,7 +907,8 @@ void CCharacter::HandleWeaponSwitch()
 				aOwnedWeapons[NumOwned] = WEAPON_NINJA;
 				aOwnedHammerMode[NumOwned] = false;
 				aOwnedVacuumMode[NumOwned] = false;
-				aOwnedNinjaMode[NumOwned++] = true;
+				aOwnedNinjaMode[NumOwned] = true;
+				aOwnedGunMode[NumOwned++] = false;
 			}
 		}
 		else if(m_Core.m_aWeapons[i].m_Got)
@@ -846,7 +918,8 @@ void CCharacter::HandleWeaponSwitch()
 			aOwnedWeapons[NumOwned] = i;
 			aOwnedHammerMode[NumOwned] = false;
 			aOwnedVacuumMode[NumOwned] = false;
-			aOwnedNinjaMode[NumOwned++] = false;
+			aOwnedNinjaMode[NumOwned] = false;
+			aOwnedGunMode[NumOwned++] = false;
 		}
 	}
 
@@ -857,6 +930,7 @@ void CCharacter::HandleWeaponSwitch()
 	bool WantedHammerMode = m_QueuedWeapon != -1 ? m_QueuedHammerMode : m_SwapHammerWeaponMode;
 	bool WantedVacuumMode = m_QueuedWeapon != -1 ? m_QueuedVacuumMode : m_VacuumWeaponMode;
 	bool WantedNinjaMode = m_QueuedWeapon != -1 ? m_QueuedNinjaMode : m_GorgoneWeaponMode;
+	bool WantedGunMode = m_QueuedWeapon != -1 ? m_QueuedGunMode : m_TelekinesisWeaponMode;
 
 	int CurrentIdx = 0;
 	for(int i = 0; i < NumOwned; i++)
@@ -864,7 +938,8 @@ void CCharacter::HandleWeaponSwitch()
 		if(aOwnedWeapons[i] == WantedWeapon &&
 			(aOwnedWeapons[i] != WEAPON_HAMMER || aOwnedHammerMode[i] == WantedHammerMode) &&
 			(aOwnedWeapons[i] != WEAPON_GRENADE || aOwnedVacuumMode[i] == WantedVacuumMode) &&
-			(aOwnedWeapons[i] != WEAPON_NINJA || aOwnedNinjaMode[i] == WantedNinjaMode))
+			(aOwnedWeapons[i] != WEAPON_NINJA || aOwnedNinjaMode[i] == WantedNinjaMode) &&
+			(aOwnedWeapons[i] != WEAPON_GUN || aOwnedGunMode[i] == WantedGunMode))
 		{
 			CurrentIdx = i;
 			break;
@@ -891,6 +966,13 @@ void CCharacter::HandleWeaponSwitch()
 		WantedWeapon = m_Input.m_WantedWeapon - 1;
 		if(WantedWeapon == WEAPON_HAMMER)
 			WantedHammerMode = false;
+		if(WantedWeapon == WEAPON_GUN)
+		{
+			if(m_GunWeaponOwned)
+				WantedGunMode = false;
+			else if(m_TelekinesisWeaponOwned)
+				WantedGunMode = true;
+		}
 		if(WantedWeapon == WEAPON_GRENADE)
 		{
 			if(m_GrenadeWeaponOwned)
@@ -907,22 +989,26 @@ void CCharacter::HandleWeaponSwitch()
 		WantedHammerMode = aOwnedHammerMode[CurrentIdx];
 		WantedVacuumMode = aOwnedVacuumMode[CurrentIdx];
 		WantedNinjaMode = aOwnedNinjaMode[CurrentIdx];
+		WantedGunMode = aOwnedGunMode[CurrentIdx];
 	}
 
 	const bool SameHammerMode = WantedWeapon != WEAPON_HAMMER || WantedHammerMode == m_SwapHammerWeaponMode;
 	const bool SameLaserMode = WantedWeapon != WEAPON_GRENADE || WantedVacuumMode == m_VacuumWeaponMode;
 	const bool SameNinjaMode = WantedWeapon != WEAPON_NINJA || WantedNinjaMode == m_GorgoneWeaponMode;
+	const bool SameGunMode = WantedWeapon != WEAPON_GUN || WantedGunMode == m_TelekinesisWeaponMode;
 	const bool CanSelect = WantedWeapon >= 0 && WantedWeapon < NUM_WEAPONS &&
 		(WantedWeapon == WEAPON_HAMMER ? (!WantedHammerMode || m_SwapHammerWeaponOwned) :
+			WantedWeapon == WEAPON_GUN ? (WantedGunMode ? m_TelekinesisWeaponOwned : m_GunWeaponOwned) :
 			WantedWeapon == WEAPON_GRENADE ? (WantedVacuumMode ? m_VacuumWeaponOwned : m_GrenadeWeaponOwned) :
 			WantedWeapon == WEAPON_NINJA ? WantedNinjaMode && m_GorgoneWeaponOwned :
 			m_Core.m_aWeapons[WantedWeapon].m_Got);
-	if(CanSelect && (WantedWeapon != m_Core.m_ActiveWeapon || !SameHammerMode || !SameLaserMode || !SameNinjaMode))
+	if(CanSelect && (WantedWeapon != m_Core.m_ActiveWeapon || !SameHammerMode || !SameLaserMode || !SameNinjaMode || !SameGunMode))
 	{
 		m_QueuedWeapon = WantedWeapon;
 		m_QueuedHammerMode = WantedHammerMode;
 		m_QueuedVacuumMode = WantedVacuumMode;
 		m_QueuedNinjaMode = WantedNinjaMode;
+		m_QueuedGunMode = WantedGunMode;
 	}
 
 	DoWeaponSwitch();
@@ -992,6 +1078,72 @@ void CCharacter::SnapSwapHammerMarker(int SnappingClient)
 	}
 }
 
+CCharacter *CCharacter::FindTelekinesisTarget(vec2 CursorPos)
+{
+	CEntity *apEnts[MAX_CLIENTS];
+	const int Num = GameWorld()->FindEntities(CursorPos, 80.0f, apEnts, MAX_CLIENTS, CGameWorld::ENTTYPE_CHARACTER);
+	CCharacter *pBest = nullptr;
+	float BestDistance = 80.0f;
+	for(int i = 0; i < Num; i++)
+	{
+		auto *pTarget = static_cast<CCharacter *>(apEnts[i]);
+		if(!pTarget || !pTarget->IsAlive() || pTarget == this)
+			continue;
+		if(pTarget->m_Core.m_Super || pTarget->m_Core.m_Invincible)
+			continue;
+
+		const float Dist = distance(pTarget->m_Pos, CursorPos);
+		if(Dist < BestDistance)
+		{
+			BestDistance = Dist;
+			pBest = pTarget;
+		}
+	}
+	return pBest;
+}
+
+void CCharacter::ReleaseTelekinesisVictim()
+{
+	if(m_TelekinesisVictimId < 0)
+		return;
+
+	CCharacter *pVictim = GameServer()->GetPlayerChar(m_TelekinesisVictimId);
+	if(pVictim)
+	{
+		GameServer()->CreateSound(pVictim->m_Pos, SOUND_WEAPON_SPAWN, pVictim->TeamMask());
+	}
+	m_TelekinesisVictimId = -1;
+	m_TelekinesisHasCursorPos = false;
+}
+
+void CCharacter::HandleTelekinesisWeapon()
+{
+	if(!IsTelekinesisActive())
+	{
+		ReleaseTelekinesisVictim();
+		return;
+	}
+	if(m_TelekinesisVictimId < 0)
+		return;
+
+	CCharacter *pVictim = GameServer()->GetPlayerChar(m_TelekinesisVictimId);
+	if(!pVictim || !pVictim->IsAlive() || pVictim == this)
+	{
+		m_TelekinesisVictimId = -1;
+		m_TelekinesisHasCursorPos = false;
+		return;
+	}
+
+	const vec2 CursorPos = m_pPlayer->m_CameraInfo.ConvertTargetToWorld(m_Pos, vec2(m_LatestInput.m_TargetX, m_LatestInput.m_TargetY));
+	m_TelekinesisLastCursorPos = CursorPos;
+	m_TelekinesisHasCursorPos = true;
+
+	pVictim->ReleaseHook();
+	pVictim->Unfreeze();
+	pVictim->SetPosition(CursorPos);
+	pVictim->ResetVelocity();
+}
+
 void CCharacter::FireWeapon()
 {
 	if(m_ReloadTimer != 0)
@@ -1006,6 +1158,7 @@ void CCharacter::FireWeapon()
 	DoWeaponSwitch();
 	vec2 MouseTarget = vec2(m_LatestInput.m_TargetX, m_LatestInput.m_TargetY);
 	vec2 Direction = normalize(MouseTarget);
+	vec2 CursorWorld = m_pPlayer->m_CameraInfo.ConvertTargetToWorld(m_Pos, MouseTarget);
 
 	bool FullAuto = false;
 	if((m_Core.m_ActiveWeapon == WEAPON_GRENADE && !IsVacuumActive()) || m_Core.m_ActiveWeapon == WEAPON_SHOTGUN || m_Core.m_ActiveWeapon == WEAPON_LASER)
@@ -1254,6 +1407,24 @@ void CCharacter::FireWeapon()
 
 	case WEAPON_GUN:
 	{
+		if(IsTelekinesisActive())
+		{
+			if(m_TelekinesisVictimId >= 0)
+			{
+				ReleaseTelekinesisVictim();
+			}
+			else if(CCharacter *pTarget = FindTelekinesisTarget(CursorWorld))
+			{
+				m_TelekinesisVictimId = pTarget->GetPlayer()->GetCid();
+				m_TelekinesisLastCursorPos = CursorWorld;
+				m_TelekinesisHasCursorPos = true;
+				GameServer()->CreateSound(pTarget->m_Pos, SOUND_WEAPON_SPAWN, pTarget->TeamMask());
+			}
+			GameServer()->CreateSound(m_Pos, SOUND_GUN_FIRE, TeamMask());
+			m_ReloadTimer = std::max(1, Server()->TickSpeed() / 8);
+			break;
+		}
+
 		if(!m_Core.m_Jetpack || !m_pPlayer->m_NinjaJetpack || m_Core.m_HasTelegunGun)
 		{
 			int Lifetime = (int)(Server()->TickSpeed() * GetTuning(m_TuneZone)->m_GunLifetime);
@@ -1371,6 +1542,7 @@ void CCharacter::HandleWeapons()
 	HandleNinja();
 	HandleJetpack();
 	HandleVacuumWeapon();
+	HandleTelekinesisWeapon();
 	if(IsVacuumActive())
 		return;
 
@@ -1432,6 +1604,33 @@ void CCharacter::GiveGorgoneWeapon(bool Remove)
 	SyncNinjaWeaponGot();
 	if(m_Core.m_ActiveWeapon != WEAPON_NINJA || !m_GorgoneWeaponMode || m_Core.m_Ninja.m_ActivationTick != 0)
 		SetWeapon(WEAPON_NINJA, -1, 1);
+}
+
+void CCharacter::GiveTelekinesisWeapon(bool Remove)
+{
+	if(Remove)
+	{
+		m_TelekinesisWeaponOwned = false;
+		m_TelekinesisWeaponMode = false;
+		m_TelekinesisCooldownUntilTick = -1;
+		m_TelekinesisCooldownNoticeTick = -1;
+		ReleaseTelekinesisVictim();
+		SyncGunWeaponGot();
+		if(GetActiveWeapon() == WEAPON_GUN)
+		{
+			if(m_GunWeaponOwned)
+				SetWeapon(WEAPON_GUN, -1, -1, -1, 0);
+			else
+				SetWeapon(WEAPON_HAMMER);
+		}
+		return;
+	}
+
+	m_TelekinesisWeaponOwned = true;
+	m_TelekinesisWeaponMode = true;
+	m_TelekinesisCooldownNoticeTick = -1;
+	SyncGunWeaponGot();
+	SetWeapon(WEAPON_GUN, -1, -1, -1, 1);
 }
 
 void CCharacter::GiveSwapHammerWeapon(bool Remove)
@@ -2033,9 +2232,14 @@ bool CCharacter::IsSnappingCharacterInView(int SnappingClientId)
 
 void CCharacter::Snap(int SnappingClient)
 {
-	if(m_pPlayer->GetCid() != SnappingClient && GameServer()->BrainTeeManager()->Accounts()->IsVanished(m_pPlayer->GetCid()) &&
-		(SnappingClient < 0 || Server()->GetAuthedState(SnappingClient) < AUTHED_MOD))
-		return;
+	if(m_pPlayer->GetCid() != SnappingClient && GameServer()->BrainTeeManager()->Accounts()->IsVanished(m_pPlayer->GetCid()))
+	{
+		const SBrainTeeAccount *pViewerAcc = SnappingClient >= 0 ? GameServer()->BrainTeeManager()->Accounts()->GetByClient(SnappingClient) : nullptr;
+		const bool ViewerIsHeadAdmin = SnappingClient >= 0 && (Server()->GetAuthedState(SnappingClient) == AUTHED_ADMIN ||
+									(pViewerAcc && pViewerAcc->m_RconRole == EBrainTeeAccountRole::HEADADMIN));
+		if(!ViewerIsHeadAdmin)
+			return;
+	}
 
 	int Id = m_pPlayer->GetCid();
 
@@ -3243,6 +3447,20 @@ void CCharacter::GiveWeapon(int Weapon, bool Remove)
 		}
 		return;
 	}
+	if(Weapon == WEAPON_GUN)
+	{
+		if(Remove)
+		{
+			if(GetActiveWeapon() == WEAPON_GUN && !m_TelekinesisWeaponMode)
+				SetActiveWeapon(WEAPON_HAMMER);
+		}
+		else
+		{
+			m_GunWeaponOwned = true;
+			SyncGunWeaponGot();
+		}
+		return;
+	}
 	if(Weapon == WEAPON_GRENADE)
 	{
 		if(Remove)
@@ -3291,9 +3509,13 @@ void CCharacter::ResetPickups()
 	m_SwapHammerWeaponOwned = false;
 	m_SwapHammerWeaponMode = false;
 	m_VacuumWeaponOwned = false;
+	m_GunWeaponOwned = true;
 	m_GrenadeWeaponOwned = false;
 	m_LaserWeaponOwned = false;
 	m_GorgoneWeaponOwned = false;
+	m_TelekinesisWeaponOwned = false;
+	m_TelekinesisWeaponMode = false;
+	m_TelekinesisVictimId = -1;
 	m_GorgoneWeaponMode = false;
 	m_GorgoneCooldownUntilTick = -1;
 	m_GorgoneCooldownNoticeTick = -1;
@@ -3307,6 +3529,7 @@ void CCharacter::ResetPickups()
 		if(m_Core.m_ActiveWeapon == i)
 			m_Core.m_ActiveWeapon = WEAPON_GUN;
 	}
+	SyncGunWeaponGot();
 	SyncNinjaWeaponGot();
 }
 
@@ -3439,6 +3662,7 @@ CClientMask CCharacter::TeamMask()
 void CCharacter::SetPosition(const vec2 &Position)
 {
 	m_Core.m_Pos = Position;
+	m_Pos = Position;
 }
 
 void CCharacter::Move(vec2 RelPos)

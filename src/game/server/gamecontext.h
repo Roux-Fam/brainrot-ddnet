@@ -161,6 +161,7 @@ class CGameContext : public IGameServer
 	static void ConServerAlert(IConsole::IResult *pResult, void *pUserData);
 	static void ConModAlert(IConsole::IResult *pResult, void *pUserData);
 	static void ConBroadcast(IConsole::IResult *pResult, void *pUserData);
+	static void ConAdminAbuseBroadcast(IConsole::IResult *pResult, void *pUserData);
 	static void ConSay(IConsole::IResult *pResult, void *pUserData);
 	static void ConSetTeam(IConsole::IResult *pResult, void *pUserData);
 	static void ConSetTeamAll(IConsole::IResult *pResult, void *pUserData);
@@ -464,6 +465,8 @@ private:
 	static void ConGrenade(IConsole::IResult *pResult, void *pUserData);
 	static void ConVacuum(IConsole::IResult *pResult, void *pUserData);
 	static void ConUnVacuum(IConsole::IResult *pResult, void *pUserData);
+	static void ConTelekinesis(IConsole::IResult *pResult, void *pUserData);
+	static void ConUnTelekinesis(IConsole::IResult *pResult, void *pUserData);
 	static void ConFrostNinja(IConsole::IResult *pResult, void *pUserData);
 	static void ConUnFrostNinja(IConsole::IResult *pResult, void *pUserData);
 	static void ConSwapHammer(IConsole::IResult *pResult, void *pUserData);

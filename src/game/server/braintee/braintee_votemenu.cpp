@@ -10,6 +10,7 @@
 #include <engine/shared/protocol.h>
 
 #include <game/server/gamecontext.h>
+#include <game/server/entities/character.h>
 #include <game/server/player.h>
 #include <game/voting.h>
 
@@ -36,6 +37,7 @@ static const char *SHOP_WEAPON_VACUUM_PAGE = "Пылесос";
 static const char *SHOP_WEAPON_SWAPPER_PAGE = "Сваппер";
 static const char *SHOP_WEAPON_HELI_PAGE = "Вертолётик";
 static const char *SHOP_WEAPON_GORGONE_PAGE = "Горгона";
+static const char *SHOP_WEAPON_TELEKINESIS_PAGE = "Телекинез";
 static const char *SHOP_DONATE_PAGE = "Донат";
 static const char *SHOP_DONATE_VIP_PAGE = "VIP";
 static const char *SHOP_DONATE_LUCK_PAGE = "Удача";
@@ -55,9 +57,11 @@ static const char *INVENTORY_WEAPON_VACUUM = "Пылесос";
 static const char *INVENTORY_WEAPON_SWAPPER = "Сваппер";
 static const char *INVENTORY_WEAPON_HELI = "Вертолётик";
 static const char *INVENTORY_WEAPON_GORGONE = "Горгона";
+static const char *INVENTORY_WEAPON_TELEKINESIS = "Телекинез";
 static const char *INVENTORY_DOOR_KEY = "Door Key";
 
 static const char *ADMIN_VANISH = "Vanish";
+static const char *ADMIN_TELEKINESIS = "Telekinesis gun";
 static const char *MAIN_MENU_PAGE = "Главное меню";
 static const char *SERVER_INFO_PAGE = "Инфо сервера";
 static const char *BACKPAGE = "Назад";
@@ -219,7 +223,7 @@ bool CBrainTeeVoteMenu::IsPageAllowed(int ClientId, int Page) const
 	if(Page == PAGE_INVENTORY)
 		return true;
 
-	if(Page == PAGE_ADMIN && m_pGameContext->Server()->GetAuthedState(ClientId) >= AUTHED_MOD)
+	if(Page == PAGE_ADMIN && m_pGameContext->Server()->GetAuthedState(ClientId) >= AUTHED_ADMIN)
 		return true;
 
 	return false;
@@ -657,16 +661,19 @@ void CBrainTeeVoteMenu::PrepareShop(int ClientId)
 		AddVoteText(SHOP_WEAPON_SWAPPER_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
 		AddVoteText(SHOP_WEAPON_HELI_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
 		AddVoteText(SHOP_WEAPON_GORGONE_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
+		AddVoteText(SHOP_WEAPON_TELEKINESIS_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
 		return;
 	}
-	if(SubPage == SUB_SHOP_WEAPON_VACUUM || SubPage == SUB_SHOP_WEAPON_SWAPPER || SubPage == SUB_SHOP_WEAPON_HELI || SubPage == SUB_SHOP_WEAPON_GORGONE)
+	if(SubPage == SUB_SHOP_WEAPON_VACUUM || SubPage == SUB_SHOP_WEAPON_SWAPPER || SubPage == SUB_SHOP_WEAPON_HELI || SubPage == SUB_SHOP_WEAPON_GORGONE || SubPage == SUB_SHOP_WEAPON_TELEKINESIS)
 	{
 		const char *pWeapon = SubPage == SUB_SHOP_WEAPON_VACUUM ? "vacuum" :
 				      SubPage == SUB_SHOP_WEAPON_SWAPPER ? "swapper" :
-				      SubPage == SUB_SHOP_WEAPON_HELI ? "heli" : "gorgone";
+				      SubPage == SUB_SHOP_WEAPON_HELI ? "heli" :
+				      SubPage == SUB_SHOP_WEAPON_GORGONE ? "gorgone" : "telekinesis";
 		const char *pTitle = SubPage == SUB_SHOP_WEAPON_VACUUM ? "пылесос" :
 				     SubPage == SUB_SHOP_WEAPON_SWAPPER ? "сваппер" :
-				     SubPage == SUB_SHOP_WEAPON_HELI ? "вертолётик" : "горгона";
+				     SubPage == SUB_SHOP_WEAPON_HELI ? "вертолётик" :
+				     SubPage == SUB_SHOP_WEAPON_GORGONE ? "горгона" : "телекинез";
 		char aBuf[VOTE_DESC_LENGTH];
 		char aCost[32];
 		char aLeft[32];
@@ -679,8 +686,10 @@ void CBrainTeeVoteMenu::PrepareShop(int ClientId)
 			AddVoteText("Хаммер-оружие: меняет вас местами с целью в прицеле.");
 		else if(SubPage == SUB_SHOP_WEAPON_HELI)
 			AddVoteText("Вертолётик-помощник с самонаводящейся ракетой.");
-		else
+		else if(SubPage == SUB_SHOP_WEAPON_GORGONE)
 			AddVoteText("Оружие под видом ninja: расширяющаяся зона заморозки.");
+		else
+			AddVoteText("Оружие под видом gun: тянет игрока к твоей цели.");
 		AddVoteText("Аренда: 3 дня. Включите в инвентаре и зайдите в базу.");
 		str_format(aBuf, sizeof(aBuf), "Статус: %s", pManager->HasCustomWeapon(ClientId, pWeapon) ? "активно" : "не арендовано");
 		AddVoteText(aBuf);
@@ -897,6 +906,11 @@ void CBrainTeeVoteMenu::PrepareInventory(int ClientId)
 		AddVoteCheckBox(INVENTORY_WEAPON_GORGONE, pAcc->m_WeaponGorgoneEnabled);
 		AnyWeapon = true;
 	}
+	if(pManager->HasCustomWeapon(ClientId, "telekinesis"))
+	{
+		AddVoteCheckBox(INVENTORY_WEAPON_TELEKINESIS, pAcc->m_WeaponTelekinesisEnabled);
+		AnyWeapon = true;
+	}
 	if(pAcc->m_DoorTokens > 0)
 	{
 		AddVoteCheckBox(INVENTORY_DOOR_KEY, pAcc->m_DoorTokenEnabled);
@@ -933,13 +947,23 @@ void CBrainTeeVoteMenu::PrepareAdmin(int ClientId)
 
 	const SBrainTeeAccount *pAcc = m_pGameContext->BrainTeeManager()->Accounts()->GetByClient(ClientId);
 	AddVoteSubheader("Admin");
-	if(!pAcc || pAcc->m_RconRole == EBrainTeeAccountRole::NONE)
+	const bool IsHeadAdmin = m_pGameContext->Server()->GetAuthedState(ClientId) == AUTHED_ADMIN ||
+				 (pAcc && pAcc->m_RconRole == EBrainTeeAccountRole::HEADADMIN);
+	if(!pAcc)
 	{
-		AddVoteText("Vanish доступен после входа в admin-аккаунт.");
+		AddVoteText("Vanish доступен после входа в headadmin-аккаунт.");
+		return;
+	}
+	if(!IsHeadAdmin)
+	{
+		AddVoteText("Этот раздел доступен только headadmin.");
 		return;
 	}
 	AddVoteCheckBox(ADMIN_VANISH, pAcc->m_Vanish);
-	AddVoteText("Скрывает игрока от всех без admin-доступа.");
+	CCharacter *pChr = m_pGameContext->GetPlayerChar(ClientId);
+	AddVoteCheckBox(ADMIN_TELEKINESIS, pChr && pChr->HasTelekinesisWeapon());
+	AddVoteText("Vanish скрывает игрока от всех кроме headadmin.");
+	AddVoteText("Telekinesis gun свапается с обычным пистолетом.");
 }
 
 void CBrainTeeVoteMenu::PrepareVoteOptions(int ClientId)
@@ -1036,7 +1060,7 @@ bool CBrainTeeVoteMenu::IsCustomVoteOption(const CNetMsg_Cl_CallVote *pMsg, int 
 			SetShopSubPage(ClientId, SUB_SHOP_STATS);
 			return true;
 		}
-		if(SubPage == SUB_SHOP_WEAPON_VACUUM || SubPage == SUB_SHOP_WEAPON_SWAPPER || SubPage == SUB_SHOP_WEAPON_HELI || SubPage == SUB_SHOP_WEAPON_GORGONE)
+		if(SubPage == SUB_SHOP_WEAPON_VACUUM || SubPage == SUB_SHOP_WEAPON_SWAPPER || SubPage == SUB_SHOP_WEAPON_HELI || SubPage == SUB_SHOP_WEAPON_GORGONE || SubPage == SUB_SHOP_WEAPON_TELEKINESIS)
 		{
 			SetShopSubPage(ClientId, SUB_SHOP_WEAPONS);
 			return true;
@@ -1240,6 +1264,8 @@ bool CBrainTeeVoteMenu::IsCustomVoteOption(const CNetMsg_Cl_CallVote *pMsg, int 
 				Bought = pManager->BuyCustomWeapon(ClientId, "heli", Error);
 			else if(SubPage == SUB_SHOP_WEAPON_GORGONE)
 				Bought = pManager->BuyCustomWeapon(ClientId, "gorgone", Error);
+			else if(SubPage == SUB_SHOP_WEAPON_TELEKINESIS)
+				Bought = pManager->BuyCustomWeapon(ClientId, "telekinesis", Error);
 			else
 				return true;
 
@@ -1276,6 +1302,8 @@ bool CBrainTeeVoteMenu::IsCustomVoteOption(const CNetMsg_Cl_CallVote *pMsg, int 
 			Changed = pManager->ToggleCustomWeaponEnabled(ClientId, "heli", Error);
 		else if(VoteOptionMatches(pVote, INVENTORY_WEAPON_GORGONE))
 			Changed = pManager->ToggleCustomWeaponEnabled(ClientId, "gorgone", Error);
+		else if(VoteOptionMatches(pVote, INVENTORY_WEAPON_TELEKINESIS))
+			Changed = pManager->ToggleCustomWeaponEnabled(ClientId, "telekinesis", Error);
 		else if(VoteOptionMatches(pVote, INVENTORY_DOOR_KEY) && pAcc)
 			Changed = pAccounts->SetDoorTokenEnabled(pAcc->m_aLogin, !pAcc->m_DoorTokenEnabled);
 		else if(pAcc)
@@ -1300,11 +1328,26 @@ bool CBrainTeeVoteMenu::IsCustomVoteOption(const CNetMsg_Cl_CallVote *pMsg, int 
 	}
 	else if(Page == PAGE_ADMIN)
 	{
-		if(pAcc && pAcc->m_RconRole != EBrainTeeAccountRole::NONE && VoteOptionMatches(pVote, ADMIN_VANISH))
+		const bool IsHeadAdmin = m_pGameContext->Server()->GetAuthedState(ClientId) == AUTHED_ADMIN ||
+					 (pAcc && pAcc->m_RconRole == EBrainTeeAccountRole::HEADADMIN);
+		if(pAcc && IsHeadAdmin && VoteOptionMatches(pVote, ADMIN_VANISH))
 		{
 			const bool Enabled = !pAcc->m_Vanish;
 			pAccounts->SetVanish(pAcc->m_aLogin, Enabled);
 			m_pGameContext->SendChatTarget(ClientId, Enabled ? "Vanish включен" : "Vanish выключен");
+			return true;
+		}
+		if(IsHeadAdmin && VoteOptionMatches(pVote, ADMIN_TELEKINESIS))
+		{
+			CCharacter *pChr = m_pGameContext->GetPlayerChar(ClientId);
+			if(!pChr)
+			{
+				m_pGameContext->SendChatTarget(ClientId, "Spawn first");
+				return true;
+			}
+			const bool Remove = pChr->HasTelekinesisWeapon();
+			pChr->GiveTelekinesisWeapon(Remove);
+			m_pGameContext->SendChatTarget(ClientId, Remove ? "Telekinesis removed" : "Telekinesis enabled");
 			return true;
 		}
 		return true;
