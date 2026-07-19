@@ -292,6 +292,12 @@ void CBrainTeeManager::Reset()
 	}
 	m_LastGlobalHardRollTick = 0;
 	m_LastGuaranteedGodSpawnTick = m_pGameContext ? m_pGameContext->Server()->Tick() : 0;
+	mem_zero(m_aVanishReturnValid, sizeof(m_aVanishReturnValid));
+	mem_zero(m_aVanishPreviousSuper, sizeof(m_aVanishPreviousSuper));
+	mem_zero(m_aVanishPreviousSolo, sizeof(m_aVanishPreviousSolo));
+	mem_zero(m_aVanishPreviousInvincible, sizeof(m_aVanishPreviousInvincible));
+	mem_zero(m_aVanishPreviousCollisionDisabled, sizeof(m_aVanishPreviousCollisionDisabled));
+	mem_zero(m_aVanishPreviousHookHitDisabled, sizeof(m_aVanishPreviousHookHitDisabled));
 	mem_zero(m_aVirtualClientIdsUsed, sizeof(m_aVirtualClientIdsUsed));
 }
 
@@ -833,8 +839,9 @@ void CBrainTeeManager::ProcessHookDenials()
 		CCharacter *pPlayer = m_pGameContext->GetPlayerChar(ClientId);
 		if(!pPlayer)
 			continue;
-
 		const int HookedId = pPlayer->Core()->HookedPlayer();
+		if(m_Accounts.IsVanished(ClientId))
+			continue;
 		if(!IsVirtualClientId(HookedId))
 			continue;
 
@@ -876,6 +883,8 @@ void CBrainTeeManager::ProcessBaseClaims()
 	{
 		CCharacter *pPlayer = m_pGameContext->GetPlayerChar(ClientId);
 		if(!pPlayer)
+			continue;
+		if(m_Accounts.IsVanished(ClientId))
 			continue;
 
 		const int BaseId = m_Bases.BaseIdAt(pPlayer->m_Pos);
@@ -1313,6 +1322,9 @@ bool CBrainTeeManager::ReturnCarriedBrainTee(int ClientId)
 
 bool CBrainTeeManager::PlaceCarriedAt(int ClientId, int BaseId, int SlotIndex)
 {
+	if(m_Accounts.IsVanished(ClientId))
+		return false;
+
 	const SBrainTeeMountState *pMount = m_Mount.Get(ClientId);
 	if(!pMount || !pMount->m_Active)
 		return false;
@@ -1509,6 +1521,11 @@ void CBrainTeeManager::ProcessClaimedPlacement()
 			continue;
 
 		const int ClientId = pEntity->CarrierClientId();
+		if(m_Accounts.IsVanished(ClientId))
+		{
+			ReleaseClaimByOwner(ClientId);
+			continue;
+		}
 		const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
 		if(!pAcc || pAcc->m_BaseId < 0)
 			continue;
@@ -1695,6 +1712,8 @@ void CBrainTeeManager::OnPlayerHammerHit(CCharacter *pPlayer, CBrainTeeEntity *p
 {
 	if(!pPlayer || !pEntity || !pEntity->CanBeHitBy(pPlayer->GetPlayer()->GetCid()))
 		return;
+	if(m_Accounts.IsVanished(pPlayer->GetPlayer()->GetCid()))
+		return;
 
 	if(pEntity->State() == CBrainTeeEntity::EState::BASED)
 	{
@@ -1738,6 +1757,8 @@ void CBrainTeeManager::OnButtonHammerHit(CCharacter *pPlayer, int BaseId)
 		return;
 
 	const int ClientId = pPlayer->GetPlayer()->GetCid();
+	if(m_Accounts.IsVanished(ClientId))
+		return;
 	const SBrainTeeBase *pBase = m_Bases.GetBase(BaseId);
 	if(!pBase || !pBase->m_HasButton)
 		return;
@@ -1849,6 +1870,15 @@ void CBrainTeeManager::OnPlayerLogout(int ClientId)
 	ReleaseClaimByOwner(ClientId);
 
 	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
+	if(pAcc && pAcc->m_Vanish)
+	{
+		std::string Error;
+		if(!ToggleVanish(ClientId, Error))
+			m_Accounts.SetVanish(pAcc->m_aLogin, false);
+	}
+	if(ClientId >= 0 && ClientId < SERVER_MAX_CLIENTS)
+		m_aVanishReturnValid[ClientId] = false;
+	pAcc = m_Accounts.GetByClient(ClientId);
 	if(pAcc && pAcc->m_OwnsBase && pAcc->m_BaseId >= 0)
 	{
 		char aLogin[sizeof(pAcc->m_aLogin)];
@@ -2435,6 +2465,71 @@ bool CBrainTeeManager::ToggleHammerMode(int ClientId, int Mode, std::string &Err
 	if(Mode != 1 && Mode != 2)
 		return false;
 	return m_Accounts.SetHammerMode(pAcc->m_aLogin, pAcc->m_HammerMode == Mode ? 0 : Mode);
+}
+
+bool CBrainTeeManager::ToggleVanish(int ClientId, std::string &ErrorOut)
+{
+	SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
+	if(!pAcc || (pAcc->m_RconRole == EBrainTeeAccountRole::NONE && m_pGameContext->Server()->GetAuthedState(ClientId) < AUTHED_MOD))
+	{
+		ErrorOut = "Vanish доступен только moderator и headadmin";
+		return false;
+	}
+
+	CCharacter *pChr = m_pGameContext->GetPlayerChar(ClientId);
+	if(!pChr)
+	{
+		ErrorOut = "Сначала заспавнитесь";
+		return false;
+	}
+
+	if(!pAcc->m_Vanish)
+	{
+		ReturnCarriedBrainTee(ClientId);
+		ReleaseClaimByOwner(ClientId);
+		m_aVanishReturnPos[ClientId] = pChr->m_Pos;
+		m_aVanishReturnValid[ClientId] = true;
+		m_aVanishPreviousSuper[ClientId] = pChr->Core()->m_Super;
+		m_aVanishPreviousSolo[ClientId] = pChr->Core()->m_Solo;
+		m_aVanishPreviousInvincible[ClientId] = pChr->Core()->m_Invincible;
+		m_aVanishPreviousCollisionDisabled[ClientId] = pChr->Core()->m_CollisionDisabled;
+		m_aVanishPreviousHookHitDisabled[ClientId] = pChr->Core()->m_HookHitDisabled;
+		if(!m_Accounts.SetVanish(pAcc->m_aLogin, true))
+		{
+			m_aVanishReturnValid[ClientId] = false;
+			ErrorOut = "Не удалось включить vanish";
+			return false;
+		}
+		pChr->ReleaseHook();
+		pChr->SetInvincible(true);
+		pChr->SetSolo(true);
+		pChr->SetCollisionDisabled(true);
+		pChr->SetHookHitDisabled(true);
+		return true;
+	}
+
+	if(!m_Accounts.SetVanish(pAcc->m_aLogin, false))
+	{
+		ErrorOut = "Не удалось выключить vanish";
+		return false;
+	}
+	pChr->ReleaseHook();
+	pChr->SetInvincible(false);
+	pChr->SetSuper(false);
+	pChr->SetSolo(m_aVanishPreviousSolo[ClientId]);
+	pChr->SetCollisionDisabled(m_aVanishPreviousCollisionDisabled[ClientId]);
+	pChr->SetHookHitDisabled(m_aVanishPreviousHookHitDisabled[ClientId]);
+	if(m_aVanishPreviousInvincible[ClientId])
+		pChr->SetInvincible(true);
+	else if(m_aVanishPreviousSuper[ClientId])
+		pChr->SetSuper(true);
+	if(m_aVanishReturnValid[ClientId])
+	{
+		pChr->SetPosition(m_aVanishReturnPos[ClientId]);
+		pChr->ResetVelocity();
+	}
+	m_aVanishReturnValid[ClientId] = false;
+	return true;
 }
 
 bool CBrainTeeManager::BuyBaseShotgun(int ClientId, std::string &ErrorOut)
@@ -3126,6 +3221,22 @@ void CBrainTeeManager::ProcessServerLuck()
 	m_Spawner.SetLuckMultiplier(m_LuckMultiplier);
 }
 
+void CBrainTeeManager::ProcessVanish()
+{
+	for(int ClientId = 0; ClientId < SERVER_MAX_CLIENTS; ClientId++)
+	{
+		if(!m_Accounts.IsVanished(ClientId))
+			continue;
+		CCharacter *pChr = m_pGameContext->GetPlayerChar(ClientId);
+		if(!pChr)
+			continue;
+		pChr->SetInvincible(true);
+		pChr->SetSolo(true);
+		pChr->SetCollisionDisabled(true);
+		pChr->SetHookHitDisabled(true);
+	}
+}
+
 void CBrainTeeManager::ProcessHoverInfo()
 {
 	if(!m_pGameContext)
@@ -3142,6 +3253,13 @@ void CBrainTeeManager::ProcessHoverInfo()
 		CCharacter *pChr = m_pGameContext->GetPlayerChar(ClientId);
 		if(!pChr)
 		{
+			s_aHoverBroadcastActive[ClientId] = false;
+			continue;
+		}
+		if(m_Accounts.IsVanished(ClientId))
+		{
+			if(s_aHoverBroadcastActive[ClientId])
+				m_pGameContext->SendBroadcast("", ClientId);
 			s_aHoverBroadcastActive[ClientId] = false;
 			continue;
 		}
@@ -3739,6 +3857,7 @@ bool CBrainTeeManager::SetBaseForClient(int ClientId, int BaseId)
 void CBrainTeeManager::Tick()
 {
 	ProcessServerLuck();
+	ProcessVanish();
 	ProcessTutorials();
 	m_Bases.Tick();
 	ProcessSessionIntegrity();

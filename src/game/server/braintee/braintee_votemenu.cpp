@@ -226,13 +226,14 @@ bool CBrainTeeVoteMenu::IsPageAllowed(int ClientId, int Page) const
 	if(Page < 0 || Page >= NUM_BRAINTEE_VOTE_PAGES)
 		return false;
 
-	if(Page == PAGE_MAIN || Page == PAGE_SETTINGS || Page == PAGE_SHOP)
+	if(Page == PAGE_MAIN || Page == PAGE_SETTINGS)
 		return true;
 
-	if(Page == PAGE_INVENTORY)
-		return true;
+	const bool IsVanished = m_pGameContext->BrainTeeManager()->Accounts()->IsVanished(ClientId);
+	if(Page == PAGE_SHOP || Page == PAGE_INVENTORY)
+		return !IsVanished;
 
-	if(Page == PAGE_ADMIN && m_pGameContext->Server()->GetAuthedState(ClientId) >= AUTHED_ADMIN)
+	if(Page == PAGE_ADMIN && m_pGameContext->Server()->GetAuthedState(ClientId) >= AUTHED_MOD)
 		return true;
 
 	return false;
@@ -834,8 +835,8 @@ void CBrainTeeVoteMenu::PrepareShop(int ClientId)
 		AddVoteText(aBuf);
 		AddVoteSeparator();
 		AddVoteText("Дает moderator-доступ к RCON.");
-		AddVoteText("Команды: status, kick, kill_pl");
-		AddVoteText("ban, mute.");
+		AddVoteText("Команды: status, ban, unban, kick,");
+		AddVoteText("mute/unmute, jail/unjail, vanish.");
 		AddVoteSeparator();
 		AddVoteText(SHOP_DONATE_BUY_MODERATOR, EBrainTeeVotePrefix::ARROWHEAD);
 		return;
@@ -1073,21 +1074,21 @@ void CBrainTeeVoteMenu::PrepareAdmin(int ClientId)
 
 	const SBrainTeeAccount *pAcc = m_pGameContext->BrainTeeManager()->Accounts()->GetByClient(ClientId);
 	AddVoteSubheader("Admin");
+	const bool IsModerator = m_pGameContext->Server()->GetAuthedState(ClientId) >= AUTHED_MOD ||
+		(pAcc && pAcc->m_RconRole != EBrainTeeAccountRole::NONE);
 	const bool IsHeadAdmin = m_pGameContext->Server()->GetAuthedState(ClientId) == AUTHED_ADMIN ||
 				 (pAcc && pAcc->m_RconRole == EBrainTeeAccountRole::HEADADMIN);
-	if(!pAcc)
+	if(!pAcc || !IsModerator)
 	{
-		AddVoteText("Vanish доступен после входа в headadmin-аккаунт.");
-		return;
-	}
-	if(!IsHeadAdmin)
-	{
-		AddVoteText("Этот раздел доступен только headadmin.");
+		AddVoteText("Vanish доступен после входа в moderator-аккаунт.");
 		return;
 	}
 	AddVoteCheckBox(ADMIN_VANISH, pAcc->m_Vanish);
-	CCharacter *pChr = m_pGameContext->GetPlayerChar(ClientId);
-	AddVoteCheckBox(ADMIN_TELEKINESIS, pChr && pChr->HasTelekinesisWeapon());
+	if(IsHeadAdmin)
+	{
+		CCharacter *pChr = m_pGameContext->GetPlayerChar(ClientId);
+		AddVoteCheckBox(ADMIN_TELEKINESIS, pChr && pChr->HasTelekinesisWeapon());
+	}
 }
 
 void CBrainTeeVoteMenu::PrepareVoteOptions(int ClientId)
@@ -1505,13 +1506,17 @@ bool CBrainTeeVoteMenu::IsCustomVoteOption(const CNetMsg_Cl_CallVote *pMsg, int 
 	}
 	else if(Page == PAGE_ADMIN)
 	{
+		const bool IsModerator = m_pGameContext->Server()->GetAuthedState(ClientId) >= AUTHED_MOD ||
+			(pAcc && pAcc->m_RconRole != EBrainTeeAccountRole::NONE);
 		const bool IsHeadAdmin = m_pGameContext->Server()->GetAuthedState(ClientId) == AUTHED_ADMIN ||
 					 (pAcc && pAcc->m_RconRole == EBrainTeeAccountRole::HEADADMIN);
-		if(pAcc && IsHeadAdmin && VoteOptionMatches(pVote, ADMIN_VANISH))
+		if(pAcc && IsModerator && VoteOptionMatches(pVote, ADMIN_VANISH))
 		{
-			const bool Enabled = !pAcc->m_Vanish;
-			pAccounts->SetVanish(pAcc->m_aLogin, Enabled);
-			m_pGameContext->SendChatTarget(ClientId, Enabled ? "Vanish включен" : "Vanish выключен");
+			std::string Error;
+			if(!m_pGameContext->BrainTeeManager()->ToggleVanish(ClientId, Error))
+				m_pGameContext->SendChatTarget(ClientId, Error.c_str());
+			else
+				m_pGameContext->SendChatTarget(ClientId, pAccounts->IsVanished(ClientId) ? "Vanish включен" : "Vanish выключен");
 			return true;
 		}
 		if(IsHeadAdmin && VoteOptionMatches(pVote, ADMIN_TELEKINESIS))

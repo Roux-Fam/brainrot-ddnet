@@ -367,15 +367,17 @@ void CPlayer::Snap(int SnappingClient)
 	if(m_ClientId != SnappingClient && GameServer()->BrainTeeManager()->Accounts()->IsVanished(m_ClientId))
 	{
 		const SBrainTeeAccount *pViewerAcc = SnappingClient >= 0 ? GameServer()->BrainTeeManager()->Accounts()->GetByClient(SnappingClient) : nullptr;
-		const bool ViewerIsHeadAdmin = SnappingClient >= 0 && (Server()->GetAuthedState(SnappingClient) == AUTHED_ADMIN ||
-									(pViewerAcc && pViewerAcc->m_RconRole == EBrainTeeAccountRole::HEADADMIN));
-		if(!ViewerIsHeadAdmin)
+		const bool ViewerIsStaff = SnappingClient >= 0 && (Server()->IsRconAuthed(SnappingClient) ||
+			(pViewerAcc && pViewerAcc->m_RconRole != EBrainTeeAccountRole::NONE));
+		if(!ViewerIsStaff)
 			return;
 	}
 
 	int TranslatedId = m_ClientId;
 	if(!Server()->Translate(TranslatedId, SnappingClient))
 		return;
+	const bool ViewerHasAccount = SnappingClient >= 0 && GameServer()->BrainTeeManager()->Accounts()->GetByClient(SnappingClient) != nullptr;
+	const bool ViewerCanSeeRcon = ViewerHasAccount && Server()->IsRconAuthed(SnappingClient);
 
 	CNetObj_ClientInfo ClientInfo = {};
 	SnapSafeStrToInts(ClientInfo.m_aName, std::size(ClientInfo.m_aName), Server()->ClientName(m_ClientId));
@@ -413,7 +415,7 @@ void CPlayer::Snap(int SnappingClient)
 		PlayerInfo.m_PlayerFlags = PlayerFlags_SixToSeven(m_PlayerFlags);
 		if(SnappingClientVersion >= VERSION_DDRACE && (m_PlayerFlags & PLAYERFLAG_AIM))
 			PlayerInfo.m_PlayerFlags |= protocol7::PLAYERFLAG_AIM;
-		if(Server()->IsRconAuthed(m_ClientId) && SnappingClient >= 0 && Server()->IsRconAuthed(SnappingClient))
+		if(Server()->IsRconAuthed(m_ClientId) && ViewerCanSeeRcon)
 			PlayerInfo.m_PlayerFlags |= protocol7::PLAYERFLAG_ADMIN;
 		PlayerInfo.m_Score = Score;
 		PlayerInfo.m_Latency = Latency;
@@ -490,7 +492,7 @@ void CPlayer::Snap(int SnappingClient)
 	}
 
 	CNetObj_DDNetPlayer DDNetPlayer = {};
-	if(SnappingClient >= 0 && Server()->IsRconAuthed(SnappingClient))
+	if(ViewerCanSeeRcon)
 		DDNetPlayer.m_AuthLevel = Server()->GetAuthedState(m_ClientId);
 	else
 		DDNetPlayer.m_AuthLevel = AUTHED_NO;

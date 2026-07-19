@@ -626,6 +626,7 @@ private:
 	static void ConBrainTeeAdminAbuseLuckyServer(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeJail(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeUnjail(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeVanish(IConsole::IResult *pResult, void *pUserData);
 
 	static void ConBrainTeeRegister(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeLogin(IConsole::IResult *pResult, void *pUserData);

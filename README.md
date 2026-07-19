@@ -77,8 +77,49 @@ sv_braintee_file "braintee/braintees.json"
 Аккаунты игроков сохраняются в DDNet storage. На Linux это обычно:
 
 ```text
-~/.local/share/ddnet/braintee_accounts.json
+~/.local/share/ddnet/braintee_accounts.sqlite3
 ```
+
+### База аккаунтов и несколько серверов
+
+Аккаунты хранятся в SQLite, а не в JSON. В базе находятся деньги, DDubles,
+VIP, инвентарь, улучшения, кланы, обучение, джейлы и активные сессии.
+Старый `braintee_accounts.json` при первом запуске автоматически импортируется
+в SQLite и остается на диске как исходная копия.
+
+Два сервера, запущенные от одного пользователя ОС, используют одну базу в
+общем DDNet storage. Захват сессии выполняется атомарно, поэтому один аккаунт
+нельзя одновременно открыть на двух серверах. Сервер обновляет сессию каждые
+10 секунд, а зависшая сессия освобождается через 60 секунд.
+
+SQLite рассчитан на несколько процессов на одном компьютере. Для серверов на
+разных VPS нужна общая сетевая СУБД, например MariaDB или PostgreSQL.
+
+### Резервные копии и откат
+
+Сервер автоматически поддерживает снимки базы на 30, 60 и 90 минут назад:
+
+```text
+braintee_accounts.backup_30m.sqlite3
+braintee_accounts.backup_60m.sqlite3
+braintee_accounts.backup_90m.sqlite3
+```
+
+Перед откатом обязательно остановите все процессы `DDNet-Server`. На Windows:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\restore_braintee_database.ps1 -Minutes 30
+```
+
+На Linux с установленным PowerShell укажите DDNet storage явно:
+
+```bash
+pwsh ./scripts/restore_braintee_database.ps1 -Minutes 30 \
+  -DatabaseDir /home/braintee/.local/share/ddnet
+```
+
+Допустимые значения `-Minutes`: `30`, `60`, `90`. Перед заменой скрипт создает
+страховочную копию текущей базы `braintee_accounts.before_restore_*.sqlite3`.
 
 ### 5. Запустить сервер
 
@@ -160,6 +201,8 @@ ninja
 ```
 
 Также в корне есть `build_server.bat`, который собирает только сервер.
+Для VS Code подготовлены задачи CMake: кнопка **Build** собирает Release, а
+кнопка запуска стартует `DDNet-Server` с `myServerconfig.cfg`.
 
 ## Данные BrainTee
 
@@ -239,8 +282,12 @@ braintee_role <login> <none|moderator|headadmin>
 | Роль | Права |
 | --- | --- |
 | `headadmin` | Полный RCON/admin доступ |
-| `moderator` | Только модерация: mute, ban, kick |
+| `moderator` | `ban`, `unban`, `kick`, `mute*`, `unmute*`, `jail`, `unjail`, `vanish`, `status` |
 | `none` | Удалить сохраненные админ-права |
+
+В `vanish` модератор не взаимодействует с игроками и брейнротами, проходит
+сквозь двери и фриз, а после выключения возвращается в исходную точку. Vanish
+виден только персоналу, для которого персонаж отображается полупрозрачным.
 
 ## Основные тайлы карты
 
@@ -264,6 +311,7 @@ data/maps/steal a braintee.map
 | `160` | Обычный спавнер |
 | `161` | Hard spawner |
 | `162` | Admin spawner |
+| `200` | Джейл |
 
 ## Основа проекта
 

@@ -482,9 +482,11 @@ void CBrainTeeEntity::ReleaseFromStand()
 	SettleOnGround();
 }
 
-bool CBrainTeeEntity::CanBeHitBy(int ClientId) const
+bool CBrainTeeEntity::CanBeHitBy(int ClientId)
 {
 	if(ClientId < 0 || ClientId >= SERVER_MAX_CLIENTS)
+		return false;
+	if(GameServer()->BrainTeeManager()->Accounts()->IsVanished(ClientId))
 		return false;
 	if(m_State == EState::CARRIED)
 		return false;

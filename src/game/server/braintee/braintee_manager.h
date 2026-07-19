@@ -75,6 +75,13 @@ class CBrainTeeManager
 	int m_LastPersistTick = 0;
 	int m_LuckMultiplier = 1;
 	int64_t m_LuckUntil = 0;
+	vec2 m_aVanishReturnPos[SERVER_MAX_CLIENTS] = {};
+	bool m_aVanishReturnValid[SERVER_MAX_CLIENTS] = {};
+	bool m_aVanishPreviousSuper[SERVER_MAX_CLIENTS] = {};
+	bool m_aVanishPreviousSolo[SERVER_MAX_CLIENTS] = {};
+	bool m_aVanishPreviousInvincible[SERVER_MAX_CLIENTS] = {};
+	bool m_aVanishPreviousCollisionDisabled[SERVER_MAX_CLIENTS] = {};
+	bool m_aVanishPreviousHookHitDisabled[SERVER_MAX_CLIENTS] = {};
 	std::unordered_set<std::string> m_TutorialSeenIps;
 	std::vector<std::string> m_avTutorialMessages[SERVER_MAX_CLIENTS];
 	int m_aTutorialNextMessageTick[SERVER_MAX_CLIENTS] = {};
@@ -90,6 +97,7 @@ class CBrainTeeManager
 	bool SpawnSavedBrainTee(const SBrainTeeSavedSlot &Slot, int BaseId, const char *pOwnerLogin);
 	void ProcessPeriodicPersist();
 	void ProcessServerLuck();
+	void ProcessVanish();
 	void LoadJails();
 	bool SaveJails() const;
 	int ResolveJailForClient(int ClientId, bool UpdateIdentity);
@@ -211,6 +219,7 @@ public:
 	bool RenewHammerStrength(int ClientId, std::string &ErrorOut);
 	bool RenewHammerCrit(int ClientId, std::string &ErrorOut);
 	bool ToggleHammerMode(int ClientId, int Mode, std::string &ErrorOut);
+	bool ToggleVanish(int ClientId, std::string &ErrorOut);
 	bool BuyBaseShotgun(int ClientId, std::string &ErrorOut);
 	bool BuyBaseGrenade(int ClientId, std::string &ErrorOut);
 	bool BuyBaseLaser(int ClientId, std::string &ErrorOut);

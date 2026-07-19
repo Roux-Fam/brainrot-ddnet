@@ -3725,7 +3725,10 @@ bool CServer::CanClientUseCommand(int ClientId, const IConsole::ICommandInfo *pC
 	if(s_aAccountAuthLevel[ClientId] == AUTHED_MOD &&
 		m_AuthManager.KeyLevel(m_aClients[ClientId].m_AuthKey) < AUTHED_MOD)
 	{
-		static const char *const s_apModeratorCommands[] = {"kick", "ban", "mute", "muteid", "muteip"};
+		static const char *const s_apModeratorCommands[] = {
+			"ban", "unban", "kick", "status",
+			"mute", "muteid", "muteip", "unmute", "unmuteid", "unmuteip", "mutes",
+			"jail", "unjail", "vanish"};
 		for(const char *pAllowed : s_apModeratorCommands)
 		{
 			if(str_comp_nocase(pCommand->Name(), pAllowed) == 0)

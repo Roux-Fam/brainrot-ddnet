@@ -119,7 +119,7 @@ public:
 
 	void ScheduleDestroy() { m_MarkedForDestroy = true; }
 	void UnregisterWorldCore();
-	bool CanBeHitBy(int ClientId) const;
+	bool CanBeHitBy(int ClientId);
 	bool CanReceiveWeaponImpulse() const;
 	void AddVelocity(vec2 Force);
 	void SetRawVelocity(vec2 Vel);

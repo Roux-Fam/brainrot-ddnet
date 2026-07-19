@@ -73,9 +73,11 @@ class CGorgoneWave : public CEntity
 		return mix(GorgoneWeapon::START_RADIUS, GorgoneWeapon::MAX_RADIUS, t);
 	}
 
-	bool CanFreezeTarget(CCharacter *pOwnerChr, CCharacter *pTarget) const
+	bool CanFreezeTarget(CCharacter *pOwnerChr, CCharacter *pTarget)
 	{
 		if(!pTarget || !pTarget->IsAlive() || pTarget == pOwnerChr)
+			return false;
+		if(pOwnerChr && GameServer()->BrainTeeManager()->Accounts()->IsVanished(pOwnerChr->GetPlayer()->GetCid()))
 			return false;
 
 		if(pTarget->m_FreezeTime > 0 || pTarget->Core()->m_DeepFrozen || pTarget->Core()->m_LiveFrozen || pTarget->Core()->m_IsInFreeze)
@@ -1080,6 +1082,9 @@ void CCharacter::SnapSwapHammerMarker(int SnappingClient)
 
 CCharacter *CCharacter::FindTelekinesisTarget(vec2 CursorPos)
 {
+	if(GameServer()->BrainTeeManager()->Accounts()->IsVanished(m_pPlayer->GetCid()))
+		return nullptr;
+
 	CEntity *apEnts[MAX_CLIENTS];
 	const int Num = GameWorld()->FindEntities(CursorPos, 80.0f, apEnts, MAX_CLIENTS, CGameWorld::ENTTYPE_CHARACTER);
 	CCharacter *pBest = nullptr;
@@ -1118,6 +1123,12 @@ void CCharacter::ReleaseTelekinesisVictim()
 
 void CCharacter::HandleTelekinesisWeapon()
 {
+	if(GameServer()->BrainTeeManager()->Accounts()->IsVanished(m_pPlayer->GetCid()))
+	{
+		ReleaseTelekinesisVictim();
+		return;
+	}
+
 	if(!IsTelekinesisActive())
 	{
 		ReleaseTelekinesisVictim();
@@ -1146,6 +1157,8 @@ void CCharacter::HandleTelekinesisWeapon()
 
 void CCharacter::FireWeapon()
 {
+	const bool IsVanished = GameServer()->BrainTeeManager()->Accounts()->IsVanished(m_pPlayer->GetCid());
+
 	if(m_ReloadTimer != 0)
 	{
 		if(m_LatestInput.m_Fire & 1)
@@ -1292,12 +1305,12 @@ void CCharacter::FireWeapon()
 			vec2 HitPos = ProjStartPos;
 			if(length(pTarget->m_Pos - ProjStartPos) > 0.0f)
 				HitPos = pTarget->m_Pos - normalize(pTarget->m_Pos - ProjStartPos) * GetProximityRadius() * 0.5f;
-			if(Critical)
+			if(!IsVanished && Critical)
 			{
 				GameServer()->CreateExplosionVisual(HitPos, TeamMask());
 				GameServer()->CreateSound(HitPos, SOUND_GRENADE_EXPLODE, TeamMask());
 			}
-			else
+			else if(!IsVanished)
 				GameServer()->CreateHammerHit(HitPos, TeamMask());
 
 			vec2 Temp = pTarget->m_Core.m_Vel + normalize(Dir + vec2(0.f, -1.1f)) * 10.0f;
@@ -1358,12 +1371,12 @@ void CCharacter::FireWeapon()
 			vec2 HitPos = ProjStartPos;
 			if(length(pBrainTee->m_Pos - ProjStartPos) > 0.0f)
 				HitPos = pBrainTee->m_Pos - normalize(pBrainTee->m_Pos - ProjStartPos) * GetProximityRadius() * 0.5f;
-			if(Critical)
+			if(!IsVanished && Critical)
 			{
 				GameServer()->CreateExplosionVisual(HitPos, TeamMask());
 				GameServer()->CreateSound(HitPos, SOUND_GRENADE_EXPLODE, TeamMask());
 			}
-			else
+			else if(!IsVanished)
 				GameServer()->CreateHammerHit(HitPos, TeamMask());
 
 			const bool CanHammerMove = pBrainTee->State() == CBrainTeeEntity::EState::FREE ||
@@ -2020,6 +2033,10 @@ void CCharacter::Die(int Killer, int Weapon, bool SendKillMsg)
 
 bool CCharacter::TakeDamage(vec2 Force, int Dmg, int From, int Weapon)
 {
+	if(GameServer()->BrainTeeManager()->Accounts()->IsVanished(m_pPlayer->GetCid()) ||
+		(From >= 0 && From < SERVER_MAX_CLIENTS && GameServer()->BrainTeeManager()->Accounts()->IsVanished(From)))
+		return false;
+
 	if(Dmg)
 	{
 		SetEmote(EMOTE_PAIN, Server()->Tick() + 500 * Server()->TickSpeed() / 1000);
@@ -2187,6 +2204,8 @@ bool CCharacter::CanSnapCharacter(int SnappingClient)
 	CPlayer *pSnapPlayer = GameServer()->m_apPlayers[SnappingClient];
 	if(!pSnapPlayer)
 		return false;
+	if(GameServer()->BrainTeeManager()->Accounts()->IsVanished(SnappingClient))
+		return true;
 
 	if(pSnapPlayer->GetTeam() == TEAM_SPECTATORS || pSnapPlayer->IsPaused())
 	{
@@ -2235,9 +2254,9 @@ void CCharacter::Snap(int SnappingClient)
 	if(m_pPlayer->GetCid() != SnappingClient && GameServer()->BrainTeeManager()->Accounts()->IsVanished(m_pPlayer->GetCid()))
 	{
 		const SBrainTeeAccount *pViewerAcc = SnappingClient >= 0 ? GameServer()->BrainTeeManager()->Accounts()->GetByClient(SnappingClient) : nullptr;
-		const bool ViewerIsHeadAdmin = SnappingClient >= 0 && (Server()->GetAuthedState(SnappingClient) == AUTHED_ADMIN ||
-									(pViewerAcc && pViewerAcc->m_RconRole == EBrainTeeAccountRole::HEADADMIN));
-		if(!ViewerIsHeadAdmin)
+		const bool ViewerIsStaff = SnappingClient >= 0 && (Server()->IsRconAuthed(SnappingClient) ||
+			(pViewerAcc && pViewerAcc->m_RconRole != EBrainTeeAccountRole::NONE));
+		if(!ViewerIsStaff)
 			return;
 	}
 
@@ -4188,6 +4207,15 @@ void CCharacter::ReleaseVacuumVictim(bool Launch)
 
 void CCharacter::HandleVacuumWeapon()
 {
+	if(GameServer()->BrainTeeManager()->Accounts()->IsVanished(m_pPlayer->GetCid()))
+	{
+		if(m_VacuumVictimId >= 0)
+			ReleaseVacuumVictim(false);
+		ReleaseVacuumPullEffects();
+		ClearVacuumParticles();
+		return;
+	}
+
 	if(!IsVacuumActive())
 	{
 		if(m_VacuumVictimId >= 0)

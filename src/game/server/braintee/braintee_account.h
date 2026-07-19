@@ -12,6 +12,7 @@
 
 class IStorage;
 class IServer;
+struct sqlite3;
 
 enum class EBrainTeeAccountRole
 {
@@ -96,12 +97,31 @@ class CBrainTeeAccountManager
 	std::unordered_map<std::string, SBrainTeeAccount> m_Accounts;
 	std::unordered_map<int, std::string> m_ClientLogins;
 	std::unordered_map<int, std::vector<SBrainTeeTeamInvite>> m_PendingInvites;
+	std::unordered_map<std::string, SBrainTeeAccount> m_LastSavedAccounts;
+	std::unordered_map<int, std::string> m_ClientSessionTokens;
 	IStorage *m_pStorage = nullptr;
+	sqlite3 *m_pDatabase = nullptr;
+	int64_t m_LastSessionHeartbeat = 0;
+	int64_t m_LastDatabaseBackup = 0;
+	char m_aServerSessionId[64] = "";
 
 	void HashPassword(const char *pPassword, char *pOut, int OutSize) const;
-	bool SaveToDisk() const;
+	bool SaveToDisk();
+	bool LoadLegacyJson();
+	bool OpenDatabase();
+	bool CreateDatabaseSchema();
+	bool LoadAccountsFromDatabase();
+	bool LoadAccountFromDatabase(const char *pLogin);
+	bool SaveAccountToDatabase(const SBrainTeeAccount &Acc);
+	bool AccountPersistedEqual(const SBrainTeeAccount &A, const SBrainTeeAccount &B) const;
+	bool ClaimDatabaseSession(const char *pLogin, int ClientId, std::string &ErrorOut);
+	void ReleaseDatabaseSession(int ClientId, const char *pLogin);
+	void HeartbeatDatabaseSessions(IServer *pServer);
+	bool CreateRotatingDatabaseBackup();
+	void ProcessDatabaseBackups();
 
 public:
+	~CBrainTeeAccountManager();
 	void Init(IStorage *pStorage);
 	bool LoadFromDisk();
 

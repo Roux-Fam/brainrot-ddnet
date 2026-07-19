@@ -8,7 +8,10 @@
 
 #include <engine/server.h>
 
+#include <sqlite3.h>
+
 #include <base/hash.h>
+#include <base/fs.h>
 #include <base/io.h>
 #include <base/log.h>
 #include <base/str.h>
@@ -17,6 +20,10 @@
 #include <algorithm>
 
 static const char *ACCOUNT_FILE = "braintee_accounts.json";
+static const char *ACCOUNT_DATABASE_FILE = "braintee_accounts.sqlite3";
+static constexpr int64_t BRAINTEE_SESSION_TIMEOUT_SECONDS = 60;
+static constexpr int64_t BRAINTEE_SESSION_HEARTBEAT_SECONDS = 10;
+static constexpr int64_t BRAINTEE_DATABASE_BACKUP_INTERVAL_SECONDS = 30 * 60;
 static constexpr int BRAINTEE_START_BALANCE = 250;
 static constexpr int BRAINTEE_BASE_WEAPON_USES_PER_PURCHASE = 50;
 static constexpr int64_t BRAINTEE_VIP_DURATION_SECONDS = 30 * 24 * 60 * 60;
@@ -134,7 +141,19 @@ static void EscapeAccountJson(char *pOut, int OutSize, const char *pString)
 void CBrainTeeAccountManager::Init(IStorage *pStorage)
 {
 	m_pStorage = pStorage;
+	str_format(m_aServerSessionId, sizeof(m_aServerSessionId), "%lld-%p", (long long)time_get(), (void *)this);
 	LoadFromDisk();
+}
+
+CBrainTeeAccountManager::~CBrainTeeAccountManager()
+{
+	std::vector<std::pair<int, std::string>> vSessions;
+	for(const auto &Entry : m_ClientLogins)
+		vSessions.emplace_back(Entry.first, Entry.second);
+	for(const auto &Entry : vSessions)
+		ReleaseDatabaseSession(Entry.first, Entry.second.c_str());
+	if(m_pDatabase)
+		sqlite3_close(m_pDatabase);
 }
 
 void CBrainTeeAccountManager::HashPassword(const char *pPassword, char *pOut, int OutSize) const
@@ -145,7 +164,226 @@ void CBrainTeeAccountManager::HashPassword(const char *pPassword, char *pOut, in
 	sha256_str(Digest, pOut, OutSize);
 }
 
+static bool BrainTeeSqlExec(sqlite3 *pDb, const char *pSql, const char *pContext)
+{
+	char *pError = nullptr;
+	const int Result = sqlite3_exec(pDb, pSql, nullptr, nullptr, &pError);
+	if(Result == SQLITE_OK)
+		return true;
+	log_error("braintee_sql", "%s: %s", pContext, pError ? pError : sqlite3_errmsg(pDb));
+	if(pError)
+		sqlite3_free(pError);
+	return false;
+}
+
+bool CBrainTeeAccountManager::OpenDatabase()
+{
+	if(m_pDatabase)
+		return true;
+	if(!m_pStorage)
+		return false;
+
+	char aPath[IO_MAX_PATH_LENGTH];
+	m_pStorage->GetCompletePath(IStorage::TYPE_SAVE, ACCOUNT_DATABASE_FILE, aPath, sizeof(aPath));
+	if(sqlite3_open_v2(aPath, &m_pDatabase, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nullptr) != SQLITE_OK)
+	{
+		log_error("braintee_sql", "failed to open '%s': %s", aPath, m_pDatabase ? sqlite3_errmsg(m_pDatabase) : "unknown error");
+		return false;
+	}
+	sqlite3_busy_timeout(m_pDatabase, 5000);
+	return BrainTeeSqlExec(m_pDatabase, "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;", "database pragmas");
+}
+
+bool CBrainTeeAccountManager::CreateDatabaseSchema()
+{
+	static const char *pSchema =
+		"CREATE TABLE IF NOT EXISTS accounts ("
+		" login TEXT PRIMARY KEY COLLATE NOCASE, password_hash TEXT NOT NULL,"
+		" auth_ip TEXT NOT NULL DEFAULT '', timeout_code TEXT NOT NULL DEFAULT '',"
+		" team_leader_login TEXT NOT NULL DEFAULT '', rcon_role TEXT NOT NULL DEFAULT 'none'"
+		");"
+		"CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);"
+		"CREATE TABLE IF NOT EXISTS account_values ("
+		" login TEXT NOT NULL, name TEXT NOT NULL, value INTEGER NOT NULL,"
+		" PRIMARY KEY(login,name), FOREIGN KEY(login) REFERENCES accounts(login) ON DELETE CASCADE"
+		");"
+		"CREATE TABLE IF NOT EXISTS team_members ("
+		" owner_login TEXT NOT NULL, member_login TEXT NOT NULL, PRIMARY KEY(owner_login,member_login),"
+		" FOREIGN KEY(owner_login) REFERENCES accounts(login) ON DELETE CASCADE"
+		");"
+		"CREATE TABLE IF NOT EXISTS saved_braintees ("
+		" login TEXT NOT NULL, slot_index INTEGER NOT NULL, definition_id TEXT NOT NULL,"
+		" purchased INTEGER NOT NULL, mutation INTEGER NOT NULL, stored_balance INTEGER NOT NULL,"
+		" PRIMARY KEY(login,slot_index), FOREIGN KEY(login) REFERENCES accounts(login) ON DELETE CASCADE"
+		");"
+		"CREATE TABLE IF NOT EXISTS account_sessions ("
+		" login TEXT PRIMARY KEY COLLATE NOCASE, token TEXT NOT NULL, server_id TEXT NOT NULL,"
+		" client_id INTEGER NOT NULL, heartbeat INTEGER NOT NULL,"
+		" FOREIGN KEY(login) REFERENCES accounts(login) ON DELETE CASCADE"
+		");"
+		"CREATE INDEX IF NOT EXISTS idx_accounts_autologin ON accounts(auth_ip,timeout_code);"
+		"CREATE INDEX IF NOT EXISTS idx_sessions_heartbeat ON account_sessions(heartbeat);";
+	return BrainTeeSqlExec(m_pDatabase, pSchema, "create schema");
+}
+
+bool CBrainTeeAccountManager::LoadAccountFromDatabase(const char *pLogin)
+{
+	if(!m_pDatabase || !pLogin || !pLogin[0])
+		return false;
+
+	sqlite3_stmt *pStmt = nullptr;
+	if(sqlite3_prepare_v2(m_pDatabase, "SELECT login,password_hash,auth_ip,timeout_code,team_leader_login,rcon_role FROM accounts WHERE login=?1", -1, &pStmt, nullptr) != SQLITE_OK)
+		return false;
+	sqlite3_bind_text(pStmt, 1, pLogin, -1, SQLITE_TRANSIENT);
+	if(sqlite3_step(pStmt) != SQLITE_ROW)
+	{
+		sqlite3_finalize(pStmt);
+		return false;
+	}
+
+	SBrainTeeAccount Acc;
+	str_copy(Acc.m_aLogin, (const char *)sqlite3_column_text(pStmt, 0));
+	str_copy(Acc.m_aPasswordHash, (const char *)sqlite3_column_text(pStmt, 1));
+	str_copy(Acc.m_aAuthIp, (const char *)sqlite3_column_text(pStmt, 2));
+	str_copy(Acc.m_aTimeoutCode, (const char *)sqlite3_column_text(pStmt, 3));
+	str_copy(Acc.m_aTeamLeaderLogin, (const char *)sqlite3_column_text(pStmt, 4));
+	Acc.m_RconRole = ParseAccountRole((const char *)sqlite3_column_text(pStmt, 5));
+	sqlite3_finalize(pStmt);
+
+	auto SetValue = [&](const char *pName, int64_t Value) {
+		if(str_comp(pName, "balance") == 0) Acc.m_Balance = (int)Value;
+		else if(str_comp(pName, "rubles") == 0) Acc.m_Rubles = (int)Value;
+		else if(str_comp(pName, "vip_until") == 0) Acc.m_VipUntil = Value;
+		else if(str_comp(pName, "vip_prefix_enabled") == 0) Acc.m_VipPrefixEnabled = Value != 0;
+		else if(str_comp(pName, "base_id") == 0) Acc.m_BaseId = (int)Value;
+		else if(str_comp(pName, "owns_base") == 0) Acc.m_OwnsBase = Value != 0;
+		else if(str_comp(pName, "base_timer_upgrade") == 0) Acc.m_BaseTimerUpgradeLevel = (int)Value;
+		else if(str_comp(pName, "hammer_strength_upgrade") == 0) Acc.m_HammerStrengthUpgradeLevel = (int)Value;
+		else if(str_comp(pName, "hammer_crit_chance_upgrade") == 0) Acc.m_HammerCritChanceUpgradeLevel = (int)Value;
+		else if(str_comp(pName, "hammer_crit_power_upgrade") == 0) Acc.m_HammerCritPowerUpgradeLevel = (int)Value;
+		else if(str_comp(pName, "hammer_strength_until") == 0) Acc.m_HammerStrengthUntil = Value;
+		else if(str_comp(pName, "hammer_crit_chance_until") == 0) Acc.m_HammerCritChanceUntil = Value;
+		else if(str_comp(pName, "hammer_crit_power_until") == 0) Acc.m_HammerCritPowerUntil = Value;
+		else if(str_comp(pName, "hammer_mode") == 0) Acc.m_HammerMode = (int)Value;
+		else if(str_comp(pName, "base_shotgun_purchased") == 0) Acc.m_BaseShotgunPurchased = Value != 0;
+		else if(str_comp(pName, "base_grenade_purchased") == 0) Acc.m_BaseGrenadePurchased = Value != 0;
+		else if(str_comp(pName, "base_laser_purchased") == 0) Acc.m_BaseLaserPurchased = Value != 0;
+		else if(str_comp(pName, "base_shotgun_uses") == 0) Acc.m_BaseShotgunUses = (int)Value;
+		else if(str_comp(pName, "base_grenade_uses") == 0) Acc.m_BaseGrenadeUses = (int)Value;
+		else if(str_comp(pName, "base_laser_uses") == 0) Acc.m_BaseLaserUses = (int)Value;
+		else if(str_comp(pName, "base_shotgun_until") == 0) Acc.m_BaseShotgunUntil = Value;
+		else if(str_comp(pName, "base_grenade_until") == 0) Acc.m_BaseGrenadeUntil = Value;
+		else if(str_comp(pName, "base_laser_until") == 0) Acc.m_BaseLaserUntil = Value;
+		else if(str_comp(pName, "base_shotgun_enabled") == 0) Acc.m_BaseShotgunEnabled = Value != 0;
+		else if(str_comp(pName, "base_grenade_enabled") == 0) Acc.m_BaseGrenadeEnabled = Value != 0;
+		else if(str_comp(pName, "base_laser_enabled") == 0) Acc.m_BaseLaserEnabled = Value != 0;
+		else if(str_comp(pName, "weapon_vacuum_until") == 0) Acc.m_WeaponVacuumUntil = Value;
+		else if(str_comp(pName, "weapon_swapper_until") == 0) Acc.m_WeaponSwapperUntil = Value;
+		else if(str_comp(pName, "weapon_heli_until") == 0) Acc.m_WeaponHeliUntil = Value;
+		else if(str_comp(pName, "weapon_gorgone_until") == 0) Acc.m_WeaponGorgoneUntil = Value;
+		else if(str_comp(pName, "weapon_telekinesis_until") == 0) Acc.m_WeaponTelekinesisUntil = Value;
+		else if(str_comp(pName, "weapon_vacuum_enabled") == 0) Acc.m_WeaponVacuumEnabled = Value != 0;
+		else if(str_comp(pName, "weapon_swapper_enabled") == 0) Acc.m_WeaponSwapperEnabled = Value != 0;
+		else if(str_comp(pName, "weapon_heli_enabled") == 0) Acc.m_WeaponHeliEnabled = Value != 0;
+		else if(str_comp(pName, "weapon_gorgone_enabled") == 0) Acc.m_WeaponGorgoneEnabled = Value != 0;
+		else if(str_comp(pName, "weapon_telekinesis_enabled") == 0) Acc.m_WeaponTelekinesisEnabled = Value != 0;
+		else if(str_comp(pName, "respawn_mode") == 0) Acc.m_RespawnMode = (int)Value;
+		else if(str_comp(pName, "tutorial_stage") == 0) Acc.m_TutorialStage = (int)Value;
+		else if(str_comp(pName, "auto_login") == 0) Acc.m_AutoLogin = Value != 0;
+		else if(str_comp(pName, "door_tokens") == 0) Acc.m_DoorTokens = (int)Value;
+		else if(str_comp(pName, "door_token_enabled") == 0) Acc.m_DoorTokenEnabled = Value != 0;
+	};
+
+	if(sqlite3_prepare_v2(m_pDatabase, "SELECT name,value FROM account_values WHERE login=?1", -1, &pStmt, nullptr) == SQLITE_OK)
+	{
+		sqlite3_bind_text(pStmt, 1, Acc.m_aLogin, -1, SQLITE_TRANSIENT);
+		while(sqlite3_step(pStmt) == SQLITE_ROW)
+			SetValue((const char *)sqlite3_column_text(pStmt, 0), sqlite3_column_int64(pStmt, 1));
+		sqlite3_finalize(pStmt);
+	}
+
+	if(sqlite3_prepare_v2(m_pDatabase, "SELECT member_login FROM team_members WHERE owner_login=?1 ORDER BY member_login", -1, &pStmt, nullptr) == SQLITE_OK)
+	{
+		sqlite3_bind_text(pStmt, 1, Acc.m_aLogin, -1, SQLITE_TRANSIENT);
+		while(sqlite3_step(pStmt) == SQLITE_ROW)
+			Acc.m_Members.emplace_back((const char *)sqlite3_column_text(pStmt, 0));
+		sqlite3_finalize(pStmt);
+	}
+
+	if(sqlite3_prepare_v2(m_pDatabase, "SELECT definition_id,slot_index,purchased,mutation,stored_balance FROM saved_braintees WHERE login=?1 ORDER BY slot_index", -1, &pStmt, nullptr) == SQLITE_OK)
+	{
+		sqlite3_bind_text(pStmt, 1, Acc.m_aLogin, -1, SQLITE_TRANSIENT);
+		while(sqlite3_step(pStmt) == SQLITE_ROW)
+		{
+			SBrainTeeSavedSlot Slot;
+			str_copy(Slot.m_aDefinitionId, (const char *)sqlite3_column_text(pStmt, 0));
+			Slot.m_SlotIndex = sqlite3_column_int(pStmt, 1);
+			Slot.m_Purchased = sqlite3_column_int(pStmt, 2) != 0;
+			Slot.m_Mutation = (EBrainTeeMutation)sqlite3_column_int(pStmt, 3);
+			Slot.m_StoredBalance = sqlite3_column_int(pStmt, 4);
+			Acc.m_SavedBaseBrainTees.push_back(Slot);
+		}
+		sqlite3_finalize(pStmt);
+	}
+
+	Acc.m_Vanish = false;
+	auto Existing = m_Accounts.find(Acc.m_aLogin);
+	if(Existing != m_Accounts.end())
+		Acc.m_SessionClientId = Existing->second.m_SessionClientId;
+	m_Accounts[Acc.m_aLogin] = Acc;
+	return true;
+}
+
+bool CBrainTeeAccountManager::LoadAccountsFromDatabase()
+{
+	std::vector<std::string> vLogins;
+	sqlite3_stmt *pStmt = nullptr;
+	if(sqlite3_prepare_v2(m_pDatabase, "SELECT login FROM accounts ORDER BY login", -1, &pStmt, nullptr) != SQLITE_OK)
+		return false;
+	while(sqlite3_step(pStmt) == SQLITE_ROW)
+		vLogins.emplace_back((const char *)sqlite3_column_text(pStmt, 0));
+	sqlite3_finalize(pStmt);
+	for(const std::string &Login : vLogins)
+	{
+		if(!LoadAccountFromDatabase(Login.c_str()))
+			return false;
+	}
+	return true;
+}
+
 bool CBrainTeeAccountManager::LoadFromDisk()
+{
+	m_Accounts.clear();
+	m_ClientLogins.clear();
+	m_ClientSessionTokens.clear();
+	m_LastSavedAccounts.clear();
+	if(!OpenDatabase() || !CreateDatabaseSchema() || !LoadAccountsFromDatabase())
+		return false;
+
+	bool LegacyMigrationComplete = false;
+	sqlite3_stmt *pMigrationStmt = nullptr;
+	if(sqlite3_prepare_v2(m_pDatabase, "SELECT value FROM metadata WHERE key='legacy_json_migrated'", -1, &pMigrationStmt, nullptr) == SQLITE_OK)
+		LegacyMigrationComplete = sqlite3_step(pMigrationStmt) == SQLITE_ROW;
+	if(pMigrationStmt) sqlite3_finalize(pMigrationStmt);
+
+	if(m_Accounts.empty() && !LegacyMigrationComplete)
+	{
+		if(!LoadLegacyJson())
+			return false;
+		if(!m_Accounts.empty())
+		{
+			log_info("braintee_sql", "migrating %d JSON accounts to SQLite", (int)m_Accounts.size());
+			if(!SaveToDisk())
+				return false;
+		}
+	}
+	BrainTeeSqlExec(m_pDatabase, "INSERT OR REPLACE INTO metadata(key,value) VALUES('legacy_json_migrated','1')", "mark legacy migration complete");
+	m_LastSavedAccounts = m_Accounts;
+	log_info("braintee_sql", "loaded %d accounts from %s", (int)m_Accounts.size(), ACCOUNT_DATABASE_FILE);
+	return true;
+}
+
+bool CBrainTeeAccountManager::LoadLegacyJson()
 {
 	BrainTeeDbg("LoadFromDisk: begin");
 	m_Accounts.clear();
@@ -415,6 +653,8 @@ bool CBrainTeeAccountManager::LoadFromDisk()
 			const json_value *pVanish = json_object_get(pObj, "vanish");
 			if(pVanish && (pVanish->type == json_boolean || pVanish->type == json_integer))
 				Acc.m_Vanish = JsonBool(pVanish);
+			// Vanish is session-only because its return position is runtime state.
+			Acc.m_Vanish = false;
 			if(Acc.m_RconRole == EBrainTeeAccountRole::NONE)
 				Acc.m_Vanish = false;
 
@@ -533,6 +773,7 @@ bool CBrainTeeAccountManager::LoadFromDisk()
 	return true;
 }
 
+#if 0 // Legacy JSON writer kept only as migration reference. SQLite is authoritative.
 bool CBrainTeeAccountManager::SaveToDisk() const
 {
 	BrainTeeDbg("SaveToDisk: begin (%d accounts)", (int)m_Accounts.size());
@@ -627,6 +868,343 @@ bool CBrainTeeAccountManager::SaveToDisk() const
 	BrainTeeDbg("SaveToDisk: done -> '%s'", ACCOUNT_FILE);
 	return true;
 }
+#endif
+
+bool CBrainTeeAccountManager::AccountPersistedEqual(const SBrainTeeAccount &A, const SBrainTeeAccount &B) const
+{
+	if(str_comp(A.m_aPasswordHash, B.m_aPasswordHash) != 0 || A.m_Balance != B.m_Balance || A.m_Rubles != B.m_Rubles ||
+		A.m_VipUntil != B.m_VipUntil || A.m_VipPrefixEnabled != B.m_VipPrefixEnabled || A.m_BaseId != B.m_BaseId ||
+		A.m_OwnsBase != B.m_OwnsBase || A.m_BaseTimerUpgradeLevel != B.m_BaseTimerUpgradeLevel ||
+		A.m_HammerStrengthUpgradeLevel != B.m_HammerStrengthUpgradeLevel || A.m_HammerCritChanceUpgradeLevel != B.m_HammerCritChanceUpgradeLevel ||
+		A.m_HammerCritPowerUpgradeLevel != B.m_HammerCritPowerUpgradeLevel || A.m_HammerStrengthUntil != B.m_HammerStrengthUntil ||
+		A.m_HammerCritChanceUntil != B.m_HammerCritChanceUntil || A.m_HammerCritPowerUntil != B.m_HammerCritPowerUntil || A.m_HammerMode != B.m_HammerMode ||
+		A.m_BaseShotgunPurchased != B.m_BaseShotgunPurchased || A.m_BaseGrenadePurchased != B.m_BaseGrenadePurchased || A.m_BaseLaserPurchased != B.m_BaseLaserPurchased ||
+		A.m_BaseShotgunUses != B.m_BaseShotgunUses || A.m_BaseGrenadeUses != B.m_BaseGrenadeUses || A.m_BaseLaserUses != B.m_BaseLaserUses ||
+		A.m_BaseShotgunUntil != B.m_BaseShotgunUntil || A.m_BaseGrenadeUntil != B.m_BaseGrenadeUntil || A.m_BaseLaserUntil != B.m_BaseLaserUntil ||
+		A.m_BaseShotgunEnabled != B.m_BaseShotgunEnabled || A.m_BaseGrenadeEnabled != B.m_BaseGrenadeEnabled || A.m_BaseLaserEnabled != B.m_BaseLaserEnabled ||
+		A.m_WeaponVacuumUntil != B.m_WeaponVacuumUntil || A.m_WeaponSwapperUntil != B.m_WeaponSwapperUntil || A.m_WeaponHeliUntil != B.m_WeaponHeliUntil ||
+		A.m_WeaponGorgoneUntil != B.m_WeaponGorgoneUntil || A.m_WeaponTelekinesisUntil != B.m_WeaponTelekinesisUntil ||
+		A.m_WeaponVacuumEnabled != B.m_WeaponVacuumEnabled || A.m_WeaponSwapperEnabled != B.m_WeaponSwapperEnabled || A.m_WeaponHeliEnabled != B.m_WeaponHeliEnabled ||
+		A.m_WeaponGorgoneEnabled != B.m_WeaponGorgoneEnabled || A.m_WeaponTelekinesisEnabled != B.m_WeaponTelekinesisEnabled ||
+		A.m_RespawnMode != B.m_RespawnMode || A.m_TutorialStage != B.m_TutorialStage || A.m_AutoLogin != B.m_AutoLogin ||
+		A.m_DoorTokens != B.m_DoorTokens || A.m_DoorTokenEnabled != B.m_DoorTokenEnabled || A.m_RconRole != B.m_RconRole ||
+		str_comp(A.m_aAuthIp, B.m_aAuthIp) != 0 || str_comp(A.m_aTimeoutCode, B.m_aTimeoutCode) != 0 ||
+		str_comp(A.m_aTeamLeaderLogin, B.m_aTeamLeaderLogin) != 0 || A.m_Members != B.m_Members ||
+		A.m_SavedBaseBrainTees.size() != B.m_SavedBaseBrainTees.size())
+		return false;
+	for(size_t i = 0; i < A.m_SavedBaseBrainTees.size(); i++)
+	{
+		const SBrainTeeSavedSlot &X = A.m_SavedBaseBrainTees[i];
+		const SBrainTeeSavedSlot &Y = B.m_SavedBaseBrainTees[i];
+		if(str_comp(X.m_aDefinitionId, Y.m_aDefinitionId) != 0 || X.m_SlotIndex != Y.m_SlotIndex || X.m_Purchased != Y.m_Purchased || X.m_Mutation != Y.m_Mutation || X.m_StoredBalance != Y.m_StoredBalance)
+			return false;
+	}
+	return true;
+}
+
+bool CBrainTeeAccountManager::SaveAccountToDatabase(const SBrainTeeAccount &Acc)
+{
+	if(!BrainTeeSqlExec(m_pDatabase, "BEGIN IMMEDIATE", "begin account save"))
+		return false;
+	bool Success = true;
+	sqlite3_stmt *pStmt = nullptr;
+	auto Prepare = [&](const char *pSql) {
+		return sqlite3_prepare_v2(m_pDatabase, pSql, -1, &pStmt, nullptr) == SQLITE_OK;
+	};
+	auto Done = [&]() {
+		const bool Ok = sqlite3_step(pStmt) == SQLITE_DONE;
+		sqlite3_finalize(pStmt);
+		pStmt = nullptr;
+		return Ok;
+	};
+
+	if(Prepare("INSERT INTO accounts(login,password_hash,auth_ip,timeout_code,team_leader_login,rcon_role) VALUES(?1,?2,?3,?4,?5,?6) "
+		"ON CONFLICT(login) DO UPDATE SET password_hash=excluded.password_hash,auth_ip=excluded.auth_ip,timeout_code=excluded.timeout_code,team_leader_login=excluded.team_leader_login,rcon_role=excluded.rcon_role"))
+	{
+		sqlite3_bind_text(pStmt, 1, Acc.m_aLogin, -1, SQLITE_TRANSIENT);
+		sqlite3_bind_text(pStmt, 2, Acc.m_aPasswordHash, -1, SQLITE_TRANSIENT);
+		sqlite3_bind_text(pStmt, 3, Acc.m_aAuthIp, -1, SQLITE_TRANSIENT);
+		sqlite3_bind_text(pStmt, 4, Acc.m_aTimeoutCode, -1, SQLITE_TRANSIENT);
+		sqlite3_bind_text(pStmt, 5, Acc.m_aTeamLeaderLogin, -1, SQLITE_TRANSIENT);
+		sqlite3_bind_text(pStmt, 6, AccountRoleName(Acc.m_RconRole), -1, SQLITE_TRANSIENT);
+		Success = Done();
+	}
+	else
+		Success = false;
+
+	if(Success)
+	{
+		if(Prepare("DELETE FROM account_values WHERE login=?1"))
+		{
+			sqlite3_bind_text(pStmt, 1, Acc.m_aLogin, -1, SQLITE_TRANSIENT);
+			Success = Done();
+		}
+		else Success = false;
+	}
+	if(Success && Prepare("INSERT INTO account_values(login,name,value) VALUES(?1,?2,?3)"))
+	{
+		auto Value = [&](const char *pName, int64_t Number) {
+			sqlite3_reset(pStmt);
+			sqlite3_clear_bindings(pStmt);
+			sqlite3_bind_text(pStmt, 1, Acc.m_aLogin, -1, SQLITE_TRANSIENT);
+			sqlite3_bind_text(pStmt, 2, pName, -1, SQLITE_TRANSIENT);
+			sqlite3_bind_int64(pStmt, 3, Number);
+			return sqlite3_step(pStmt) == SQLITE_DONE;
+		};
+#define SAVE_ACCOUNT_VALUE(Name, Field) Success = Success && Value(Name, Acc.Field)
+		SAVE_ACCOUNT_VALUE("balance", m_Balance); SAVE_ACCOUNT_VALUE("rubles", m_Rubles); SAVE_ACCOUNT_VALUE("vip_until", m_VipUntil); SAVE_ACCOUNT_VALUE("vip_prefix_enabled", m_VipPrefixEnabled);
+		SAVE_ACCOUNT_VALUE("base_id", m_BaseId); SAVE_ACCOUNT_VALUE("owns_base", m_OwnsBase); SAVE_ACCOUNT_VALUE("base_timer_upgrade", m_BaseTimerUpgradeLevel);
+		SAVE_ACCOUNT_VALUE("hammer_strength_upgrade", m_HammerStrengthUpgradeLevel); SAVE_ACCOUNT_VALUE("hammer_crit_chance_upgrade", m_HammerCritChanceUpgradeLevel); SAVE_ACCOUNT_VALUE("hammer_crit_power_upgrade", m_HammerCritPowerUpgradeLevel);
+		SAVE_ACCOUNT_VALUE("hammer_strength_until", m_HammerStrengthUntil); SAVE_ACCOUNT_VALUE("hammer_crit_chance_until", m_HammerCritChanceUntil); SAVE_ACCOUNT_VALUE("hammer_crit_power_until", m_HammerCritPowerUntil); SAVE_ACCOUNT_VALUE("hammer_mode", m_HammerMode);
+		SAVE_ACCOUNT_VALUE("base_shotgun_purchased", m_BaseShotgunPurchased); SAVE_ACCOUNT_VALUE("base_grenade_purchased", m_BaseGrenadePurchased); SAVE_ACCOUNT_VALUE("base_laser_purchased", m_BaseLaserPurchased);
+		SAVE_ACCOUNT_VALUE("base_shotgun_uses", m_BaseShotgunUses); SAVE_ACCOUNT_VALUE("base_grenade_uses", m_BaseGrenadeUses); SAVE_ACCOUNT_VALUE("base_laser_uses", m_BaseLaserUses);
+		SAVE_ACCOUNT_VALUE("base_shotgun_until", m_BaseShotgunUntil); SAVE_ACCOUNT_VALUE("base_grenade_until", m_BaseGrenadeUntil); SAVE_ACCOUNT_VALUE("base_laser_until", m_BaseLaserUntil);
+		SAVE_ACCOUNT_VALUE("base_shotgun_enabled", m_BaseShotgunEnabled); SAVE_ACCOUNT_VALUE("base_grenade_enabled", m_BaseGrenadeEnabled); SAVE_ACCOUNT_VALUE("base_laser_enabled", m_BaseLaserEnabled);
+		SAVE_ACCOUNT_VALUE("weapon_vacuum_until", m_WeaponVacuumUntil); SAVE_ACCOUNT_VALUE("weapon_swapper_until", m_WeaponSwapperUntil); SAVE_ACCOUNT_VALUE("weapon_heli_until", m_WeaponHeliUntil); SAVE_ACCOUNT_VALUE("weapon_gorgone_until", m_WeaponGorgoneUntil); SAVE_ACCOUNT_VALUE("weapon_telekinesis_until", m_WeaponTelekinesisUntil);
+		SAVE_ACCOUNT_VALUE("weapon_vacuum_enabled", m_WeaponVacuumEnabled); SAVE_ACCOUNT_VALUE("weapon_swapper_enabled", m_WeaponSwapperEnabled); SAVE_ACCOUNT_VALUE("weapon_heli_enabled", m_WeaponHeliEnabled); SAVE_ACCOUNT_VALUE("weapon_gorgone_enabled", m_WeaponGorgoneEnabled); SAVE_ACCOUNT_VALUE("weapon_telekinesis_enabled", m_WeaponTelekinesisEnabled);
+		SAVE_ACCOUNT_VALUE("respawn_mode", m_RespawnMode); SAVE_ACCOUNT_VALUE("tutorial_stage", m_TutorialStage); SAVE_ACCOUNT_VALUE("auto_login", m_AutoLogin); SAVE_ACCOUNT_VALUE("door_tokens", m_DoorTokens); SAVE_ACCOUNT_VALUE("door_token_enabled", m_DoorTokenEnabled);
+#undef SAVE_ACCOUNT_VALUE
+		sqlite3_finalize(pStmt);
+		pStmt = nullptr;
+	}
+	else if(Success)
+		Success = false;
+
+	auto DeleteChildren = [&](const char *pTable) {
+		char aSql[128];
+		str_format(aSql, sizeof(aSql), "DELETE FROM %s WHERE %s=?1", pTable, str_comp(pTable, "team_members") == 0 ? "owner_login" : "login");
+		if(!Prepare(aSql)) return false;
+		sqlite3_bind_text(pStmt, 1, Acc.m_aLogin, -1, SQLITE_TRANSIENT);
+		return Done();
+	};
+	if(Success) Success = DeleteChildren("team_members");
+	if(Success) Success = DeleteChildren("saved_braintees");
+
+	if(Success && Prepare("INSERT INTO team_members(owner_login,member_login) VALUES(?1,?2)"))
+	{
+		for(const std::string &Member : Acc.m_Members)
+		{
+			sqlite3_reset(pStmt); sqlite3_clear_bindings(pStmt);
+			sqlite3_bind_text(pStmt, 1, Acc.m_aLogin, -1, SQLITE_TRANSIENT);
+			sqlite3_bind_text(pStmt, 2, Member.c_str(), -1, SQLITE_TRANSIENT);
+			if(sqlite3_step(pStmt) != SQLITE_DONE) { Success = false; break; }
+		}
+		sqlite3_finalize(pStmt); pStmt = nullptr;
+	}
+	else if(Success) Success = false;
+
+	if(Success && Prepare("INSERT INTO saved_braintees(login,slot_index,definition_id,purchased,mutation,stored_balance) VALUES(?1,?2,?3,?4,?5,?6)"))
+	{
+		for(const SBrainTeeSavedSlot &Slot : Acc.m_SavedBaseBrainTees)
+		{
+			sqlite3_reset(pStmt); sqlite3_clear_bindings(pStmt);
+			sqlite3_bind_text(pStmt, 1, Acc.m_aLogin, -1, SQLITE_TRANSIENT);
+			sqlite3_bind_int(pStmt, 2, Slot.m_SlotIndex);
+			sqlite3_bind_text(pStmt, 3, Slot.m_aDefinitionId, -1, SQLITE_TRANSIENT);
+			sqlite3_bind_int(pStmt, 4, Slot.m_Purchased); sqlite3_bind_int(pStmt, 5, (int)Slot.m_Mutation); sqlite3_bind_int(pStmt, 6, Slot.m_StoredBalance);
+			if(sqlite3_step(pStmt) != SQLITE_DONE) { Success = false; break; }
+		}
+		sqlite3_finalize(pStmt); pStmt = nullptr;
+	}
+	else if(Success) Success = false;
+
+	if(!BrainTeeSqlExec(m_pDatabase, Success ? "COMMIT" : "ROLLBACK", Success ? "commit account save" : "rollback account save"))
+		Success = false;
+	if(!Success)
+		log_error("braintee_sql", "failed saving account '%s': %s", Acc.m_aLogin, sqlite3_errmsg(m_pDatabase));
+	return Success;
+}
+
+bool CBrainTeeAccountManager::SaveToDisk()
+{
+	if(!m_pDatabase)
+		return false;
+	bool Success = true;
+	for(const auto &Entry : m_Accounts)
+	{
+		auto Old = m_LastSavedAccounts.find(Entry.first);
+		if(Old != m_LastSavedAccounts.end() && AccountPersistedEqual(Entry.second, Old->second))
+			continue;
+		if(!SaveAccountToDatabase(Entry.second))
+			Success = false;
+		else
+			m_LastSavedAccounts[Entry.first] = Entry.second;
+	}
+	return Success;
+}
+
+bool CBrainTeeAccountManager::ClaimDatabaseSession(const char *pLogin, int ClientId, std::string &ErrorOut)
+{
+	if(!m_pDatabase)
+		return false;
+	char aToken[128];
+	str_format(aToken, sizeof(aToken), "%s:%d", m_aServerSessionId, ClientId);
+	const int64_t Now = time_timestamp();
+	const int64_t ExpiredBefore = Now - BRAINTEE_SESSION_TIMEOUT_SECONDS;
+	if(!BrainTeeSqlExec(m_pDatabase, "BEGIN IMMEDIATE", "begin session claim"))
+		return false;
+
+	sqlite3_stmt *pStmt = nullptr;
+	bool Success = sqlite3_prepare_v2(m_pDatabase,
+		"INSERT OR IGNORE INTO account_sessions(login,token,server_id,client_id,heartbeat) VALUES(?1,'','',-1,0)", -1, &pStmt, nullptr) == SQLITE_OK;
+	if(Success)
+	{
+		sqlite3_bind_text(pStmt, 1, pLogin, -1, SQLITE_TRANSIENT);
+		Success = sqlite3_step(pStmt) == SQLITE_DONE;
+	}
+	if(pStmt) sqlite3_finalize(pStmt);
+	pStmt = nullptr;
+
+	if(Success)
+		Success = sqlite3_prepare_v2(m_pDatabase,
+			"UPDATE account_sessions SET token=?1,server_id=?2,client_id=?3,heartbeat=?4 "
+			"WHERE login=?5 AND (token='' OR heartbeat<?6 OR token=?1)", -1, &pStmt, nullptr) == SQLITE_OK;
+	if(Success)
+	{
+		sqlite3_bind_text(pStmt, 1, aToken, -1, SQLITE_TRANSIENT);
+		sqlite3_bind_text(pStmt, 2, m_aServerSessionId, -1, SQLITE_TRANSIENT);
+		sqlite3_bind_int(pStmt, 3, ClientId);
+		sqlite3_bind_int64(pStmt, 4, Now);
+		sqlite3_bind_text(pStmt, 5, pLogin, -1, SQLITE_TRANSIENT);
+		sqlite3_bind_int64(pStmt, 6, ExpiredBefore);
+		Success = sqlite3_step(pStmt) == SQLITE_DONE && sqlite3_changes(m_pDatabase) == 1;
+	}
+	if(pStmt) sqlite3_finalize(pStmt);
+	BrainTeeSqlExec(m_pDatabase, Success ? "COMMIT" : "ROLLBACK", Success ? "commit session claim" : "rollback session claim");
+	if(!Success)
+	{
+		ErrorOut = "This account is already logged in on another server";
+		return false;
+	}
+	m_ClientSessionTokens[ClientId] = aToken;
+	return true;
+}
+
+void CBrainTeeAccountManager::ReleaseDatabaseSession(int ClientId, const char *pLogin)
+{
+	auto TokenIt = m_ClientSessionTokens.find(ClientId);
+	if(!m_pDatabase || TokenIt == m_ClientSessionTokens.end() || !pLogin)
+		return;
+	sqlite3_stmt *pStmt = nullptr;
+	if(sqlite3_prepare_v2(m_pDatabase, "DELETE FROM account_sessions WHERE login=?1 AND token=?2", -1, &pStmt, nullptr) == SQLITE_OK)
+	{
+		sqlite3_bind_text(pStmt, 1, pLogin, -1, SQLITE_TRANSIENT);
+		sqlite3_bind_text(pStmt, 2, TokenIt->second.c_str(), -1, SQLITE_TRANSIENT);
+		sqlite3_step(pStmt);
+	}
+	if(pStmt) sqlite3_finalize(pStmt);
+	m_ClientSessionTokens.erase(TokenIt);
+}
+
+void CBrainTeeAccountManager::HeartbeatDatabaseSessions(IServer *pServer)
+{
+	const int64_t Now = time_timestamp();
+	if(!m_pDatabase || Now - m_LastSessionHeartbeat < BRAINTEE_SESSION_HEARTBEAT_SECONDS)
+		return;
+	m_LastSessionHeartbeat = Now;
+	std::vector<int> vLostClients;
+	for(const auto &Entry : m_ClientLogins)
+	{
+		const int ClientId = Entry.first;
+		auto TokenIt = m_ClientSessionTokens.find(ClientId);
+		if(TokenIt == m_ClientSessionTokens.end())
+			continue;
+		sqlite3_stmt *pStmt = nullptr;
+		bool Updated = sqlite3_prepare_v2(m_pDatabase, "UPDATE account_sessions SET heartbeat=?1 WHERE login=?2 AND token=?3", -1, &pStmt, nullptr) == SQLITE_OK;
+		if(Updated)
+		{
+			sqlite3_bind_int64(pStmt, 1, Now);
+			sqlite3_bind_text(pStmt, 2, Entry.second.c_str(), -1, SQLITE_TRANSIENT);
+			sqlite3_bind_text(pStmt, 3, TokenIt->second.c_str(), -1, SQLITE_TRANSIENT);
+			Updated = sqlite3_step(pStmt) == SQLITE_DONE && sqlite3_changes(m_pDatabase) == 1;
+		}
+		if(pStmt) sqlite3_finalize(pStmt);
+		if(!Updated)
+			vLostClients.push_back(ClientId);
+	}
+	for(int ClientId : vLostClients)
+	{
+		if(pServer && pServer->ClientIngame(ClientId))
+			pServer->Kick(ClientId, "Account session was opened on another server");
+	}
+}
+
+bool CBrainTeeAccountManager::CreateRotatingDatabaseBackup()
+{
+	if(!m_pDatabase || !m_pStorage)
+		return false;
+	char aTemp[IO_MAX_PATH_LENGTH];
+	char aLatest[IO_MAX_PATH_LENGTH];
+	char aBackup30[IO_MAX_PATH_LENGTH];
+	char aBackup60[IO_MAX_PATH_LENGTH];
+	char aBackup90[IO_MAX_PATH_LENGTH];
+	m_pStorage->GetCompletePath(IStorage::TYPE_SAVE, "braintee_accounts.backup_tmp.sqlite3", aTemp, sizeof(aTemp));
+	m_pStorage->GetCompletePath(IStorage::TYPE_SAVE, "braintee_accounts.backup_latest.sqlite3", aLatest, sizeof(aLatest));
+	m_pStorage->GetCompletePath(IStorage::TYPE_SAVE, "braintee_accounts.backup_30m.sqlite3", aBackup30, sizeof(aBackup30));
+	m_pStorage->GetCompletePath(IStorage::TYPE_SAVE, "braintee_accounts.backup_60m.sqlite3", aBackup60, sizeof(aBackup60));
+	m_pStorage->GetCompletePath(IStorage::TYPE_SAVE, "braintee_accounts.backup_90m.sqlite3", aBackup90, sizeof(aBackup90));
+	if(fs_is_file(aTemp))
+		(void)fs_remove(aTemp);
+
+	sqlite3 *pBackupDb = nullptr;
+	if(sqlite3_open_v2(aTemp, &pBackupDb, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nullptr) != SQLITE_OK)
+	{
+		if(pBackupDb) sqlite3_close(pBackupDb);
+		return false;
+	}
+	sqlite3_backup *pBackup = sqlite3_backup_init(pBackupDb, "main", m_pDatabase, "main");
+	bool Success = pBackup != nullptr;
+	if(Success)
+	{
+		const int Result = sqlite3_backup_step(pBackup, -1);
+		Success = Result == SQLITE_DONE;
+		sqlite3_backup_finish(pBackup);
+	}
+	if(sqlite3_close(pBackupDb) != SQLITE_OK)
+		Success = false;
+	if(!Success)
+	{
+		(void)fs_remove(aTemp);
+		log_error("braintee_sql", "failed to create rotating database backup");
+		return false;
+	}
+
+	if(fs_is_file(aBackup60) && fs_rename(aBackup60, aBackup90) != 0)
+		return false;
+	if(fs_is_file(aBackup30) && fs_rename(aBackup30, aBackup60) != 0)
+		return false;
+	if(fs_is_file(aLatest) && fs_rename(aLatest, aBackup30) != 0)
+		return false;
+	if(fs_rename(aTemp, aLatest) != 0)
+		return false;
+	log_info("braintee_sql", "created rotating database snapshot");
+	return true;
+}
+
+void CBrainTeeAccountManager::ProcessDatabaseBackups()
+{
+	const int64_t Now = time_timestamp();
+	if(m_LastDatabaseBackup == 0)
+	{
+		char aLatest[IO_MAX_PATH_LENGTH];
+		m_pStorage->GetCompletePath(IStorage::TYPE_SAVE, "braintee_accounts.backup_latest.sqlite3", aLatest, sizeof(aLatest));
+		if(!fs_is_file(aLatest))
+		{
+			CreateRotatingDatabaseBackup();
+			m_LastDatabaseBackup = Now;
+		}
+		else
+		{
+			time_t Created = 0;
+			time_t Modified = 0;
+			m_LastDatabaseBackup = fs_file_time(aLatest, &Created, &Modified) == 0 ? std::min<int64_t>(Now, Modified) : Now;
+		}
+	}
+	if(Now - m_LastDatabaseBackup < BRAINTEE_DATABASE_BACKUP_INTERVAL_SECONDS)
+		return;
+	if(CreateRotatingDatabaseBackup())
+		m_LastDatabaseBackup = Now;
+}
 
 bool CBrainTeeAccountManager::Register(const char *pLogin, const char *pPassword, std::string &ErrorOut)
 {
@@ -640,6 +1218,7 @@ bool CBrainTeeAccountManager::Register(const char *pLogin, const char *pPassword
 		ErrorOut = "Password must be at least 4 characters";
 		return false;
 	}
+	LoadAccountFromDatabase(pLogin);
 	if(m_Accounts.find(pLogin) != m_Accounts.end())
 	{
 		ErrorOut = "Login already exists";
@@ -653,13 +1232,28 @@ bool CBrainTeeAccountManager::Register(const char *pLogin, const char *pPassword
 	Acc.m_BaseId = -1;
 	Acc.m_RespawnMode = 0;
 	Acc.m_SessionClientId = -1;
+	sqlite3_stmt *pStmt = nullptr;
+	bool Inserted = m_pDatabase && sqlite3_prepare_v2(m_pDatabase, "INSERT INTO accounts(login,password_hash) VALUES(?1,?2)", -1, &pStmt, nullptr) == SQLITE_OK;
+	if(Inserted)
+	{
+		sqlite3_bind_text(pStmt, 1, Acc.m_aLogin, -1, SQLITE_TRANSIENT);
+		sqlite3_bind_text(pStmt, 2, Acc.m_aPasswordHash, -1, SQLITE_TRANSIENT);
+		Inserted = sqlite3_step(pStmt) == SQLITE_DONE;
+	}
+	if(pStmt) sqlite3_finalize(pStmt);
+	if(!Inserted)
+	{
+		ErrorOut = "Login already exists";
+		return false;
+	}
 	m_Accounts[pLogin] = Acc;
-	SaveToDisk();
-	return true;
+	return SaveToDisk();
 }
 
 bool CBrainTeeAccountManager::Login(int ClientId, const char *pLogin, const char *pPassword, std::string &ErrorOut)
 {
+	if(!IsLoggedIn(ClientId))
+		LoadAccountFromDatabase(pLogin);
 	auto It = m_Accounts.find(pLogin);
 	if(It == m_Accounts.end())
 	{
@@ -683,6 +1277,8 @@ bool CBrainTeeAccountManager::Login(int ClientId, const char *pLogin, const char
 
 	if(It->second.m_SessionClientId >= 0 && It->second.m_SessionClientId != ClientId)
 		It->second.m_SessionClientId = -1;
+	if(!ClaimDatabaseSession(It->second.m_aLogin, ClientId, ErrorOut))
+		return false;
 
 	It->second.m_SessionClientId = ClientId;
 	m_ClientLogins[ClientId] = pLogin;
@@ -694,6 +1290,23 @@ bool CBrainTeeAccountManager::TryAutoLogin(int ClientId, const NETADDR *pAddr, c
 {
 	if(IsLoggedIn(ClientId) || !pAddr || !pTimeoutCode || !pTimeoutCode[0])
 		return false;
+	char aCurrentIp[48];
+	FormatClientIp(pAddr, aCurrentIp, sizeof(aCurrentIp));
+	if(m_pDatabase)
+	{
+		sqlite3_stmt *pStmt = nullptr;
+		std::vector<std::string> vMatches;
+		if(sqlite3_prepare_v2(m_pDatabase, "SELECT login FROM accounts WHERE auth_ip=?1 AND timeout_code=?2", -1, &pStmt, nullptr) == SQLITE_OK)
+		{
+			sqlite3_bind_text(pStmt, 1, aCurrentIp, -1, SQLITE_TRANSIENT);
+			sqlite3_bind_text(pStmt, 2, pTimeoutCode, -1, SQLITE_TRANSIENT);
+			while(sqlite3_step(pStmt) == SQLITE_ROW)
+				vMatches.emplace_back((const char *)sqlite3_column_text(pStmt, 0));
+		}
+		if(pStmt) sqlite3_finalize(pStmt);
+		for(const std::string &Login : vMatches)
+			LoadAccountFromDatabase(Login.c_str());
+	}
 
 	for(auto &Entry : m_Accounts)
 	{
@@ -709,6 +1322,9 @@ bool CBrainTeeAccountManager::TryAutoLogin(int ClientId, const NETADDR *pAddr, c
 
 		if(Acc.m_SessionClientId >= 0 && Acc.m_SessionClientId != ClientId)
 			Acc.m_SessionClientId = -1;
+		std::string Error;
+		if(!ClaimDatabaseSession(Acc.m_aLogin, ClientId, Error))
+			return false;
 
 		Acc.m_SessionClientId = ClientId;
 		m_ClientLogins[ClientId] = Acc.m_aLogin;
@@ -734,6 +1350,8 @@ void CBrainTeeAccountManager::ProcessDuplicateSessions(IServer *pServer)
 {
 	if(!pServer)
 		return;
+	HeartbeatDatabaseSessions(pServer);
+	ProcessDatabaseBackups();
 
 	std::unordered_map<std::string, int> ActiveLogins;
 	for(const auto &Entry : m_ClientLogins)
@@ -766,6 +1384,7 @@ void CBrainTeeAccountManager::Logout(int ClientId)
 	auto AccIt = m_Accounts.find(It->second);
 	if(AccIt != m_Accounts.end())
 		AccIt->second.m_SessionClientId = -1;
+	ReleaseDatabaseSession(ClientId, It->second.c_str());
 
 	m_ClientLogins.erase(It);
 }

@@ -4383,6 +4383,25 @@ void CGameContext::ConBrainTeeUnjail(IConsole::IResult *pResult, void *pUserData
 	pSelf->SendChat(-1, TEAM_ALL, aBuf);
 }
 
+void CGameContext::ConBrainTeeVanish(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	const int ClientId = pResult->m_ClientId;
+	if(ClientId < 0 || ClientId >= MAX_CLIENTS)
+	{
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "vanish", "This command can only be used by a player");
+		return;
+	}
+
+	std::string Error;
+	if(!pSelf->BrainTeeManager()->ToggleVanish(ClientId, Error))
+	{
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "vanish", Error.c_str());
+		return;
+	}
+	pSelf->SendChatTarget(ClientId, pSelf->BrainTeeManager()->Accounts()->IsVanished(ClientId) ? "Vanish включен" : "Vanish выключен");
+}
+
 void CGameContext::ConBrainTeeReload(IConsole::IResult *pResult, void *pUserData)
 {
 	(void)pResult;
@@ -4758,6 +4777,7 @@ void CGameContext::OnConsoleInit()
 	Console()->Register("braintee_adminabuse_lucky_server", "i[multiplier] i[minutes]", CFGFLAG_SERVER, ConBrainTeeAdminAbuseLuckyServer, this, "Activate server luck multiplier");
 	Console()->Register("jail", "v[id] ?i[hours] ?r[reason]", CFGFLAG_SERVER, ConBrainTeeJail, this, "Jail an IP for one hour by default");
 	Console()->Register("unjail", "v[id]", CFGFLAG_SERVER, ConBrainTeeUnjail, this, "Release player from jail");
+	Console()->Register("vanish", "", CFGFLAG_SERVER, ConBrainTeeVanish, this, "Toggle safe moderator vanish");
 	Console()->Register("braintee_reload", "", CFGFLAG_SERVER, ConBrainTeeReload, this, "Reload braintee definitions from file");
 	Console()->Register("heli_companion", "v[id]", CFGFLAG_SERVER, ConHeliCompanion, this, "Give helicopter companion to player");
 	Console()->Register("unheli_companion", "v[id]", CFGFLAG_SERVER, ConUnHeliCompanion, this, "Remove helicopter companion from player");

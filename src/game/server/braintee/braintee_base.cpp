@@ -739,6 +739,8 @@ bool CBrainTeeBaseManager::FilterDoorSwitch(unsigned char SwitchNumber, int Clie
 		return false;
 
 	CBrainTeeAccountManager *pAccounts = m_pGameServer ? m_pGameServer->BrainTeeManager()->Accounts() : nullptr;
+	if(ClientId >= 0 && ClientId < SERVER_MAX_CLIENTS && pAccounts && pAccounts->IsVanished(ClientId))
+		return false;
 	const char *pLogin = nullptr;
 
 	if(CBrainTeeManager::IsVirtualClientId(ClientId))
