@@ -723,8 +723,10 @@ void CBrainTeeVoteMenu::PrepareShop(int ClientId)
 		str_format(aBuf, sizeof(aBuf), "VIP: %s", pAcc && pAcc->m_Vip ? "активен" : "нет");
 		AddVoteText(aBuf);
 		AddVoteSeparator();
-		AddVoteText("Рубли: Telegram @goder041202 / @larryones");
-		AddVoteText("После оплаты напишите ник и покупку.");
+		AddVoteText("Рубли: пишите в Telegram");
+		AddVoteText("@goder041202 или @larryones");
+		AddVoteText("После оплаты напишите ник");
+		AddVoteText("и что покупаете.");
 		AddVoteSeparator();
 		AddVoteText(SHOP_DONATE_VIP_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
 		AddVoteText(SHOP_DONATE_LUCK_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
@@ -793,7 +795,8 @@ void CBrainTeeVoteMenu::PrepareShop(int ClientId)
 		AddVoteText(aBuf);
 		AddVoteSeparator();
 		AddVoteText("Дает moderator-доступ к RCON.");
-		AddVoteText("Команды: status, kick, kill_pl, ban, mute.");
+		AddVoteText("Команды: status, kick, kill_pl");
+		AddVoteText("ban, mute.");
 		AddVoteSeparator();
 		AddVoteText(SHOP_DONATE_BUY_MODERATOR, EBrainTeeVotePrefix::ARROWHEAD);
 		return;
@@ -808,7 +811,8 @@ void CBrainTeeVoteMenu::PrepareShop(int ClientId)
 		str_format(aBuf, sizeof(aBuf), "Ваши Door Key: %d", pAcc ? pAcc->m_DoorTokens : 0);
 		AddVoteText(aBuf);
 		AddVoteSeparator();
-		AddVoteText("Одноразовый ключ для двери базы противника.");
+		AddVoteText("Одноразовый ключ");
+		AddVoteText("для двери базы противника.");
 		AddVoteText("Цена: 25 рублей.");
 		AddVoteSeparator();
 		AddVoteText(SHOP_DONATE_BUY_DOOR_KEY, EBrainTeeVotePrefix::ARROWHEAD);
