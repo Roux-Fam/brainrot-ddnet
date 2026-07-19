@@ -723,10 +723,8 @@ void CBrainTeeVoteMenu::PrepareShop(int ClientId)
 		str_format(aBuf, sizeof(aBuf), "VIP: %s", pAcc && pAcc->m_Vip ? "активен" : "нет");
 		AddVoteText(aBuf);
 		AddVoteSeparator();
-		AddVoteText("Рубли: пишите в Telegram");
-		AddVoteText("@goder041202 или @larryones");
-		AddVoteText("После оплаты напишите ник");
-		AddVoteText("и что покупаете.");
+		AddVoteText("Для покупки ДДРубли пишите");
+		AddVoteText("в Telegram @goder041202 или @larryones");
 		AddVoteSeparator();
 		AddVoteText(SHOP_DONATE_VIP_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
 		AddVoteText(SHOP_DONATE_LUCK_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
