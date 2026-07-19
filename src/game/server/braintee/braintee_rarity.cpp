@@ -42,7 +42,30 @@ const char *BrainTeeRarityShort(EBrainTeeRarity Rarity)
 void BrainTeeFormatClan(char *pBuf, int BufSize, EBrainTeeRarity Rarity, int Cost, int IncomePerSecond)
 {
 	(void)Rarity;
-	str_format(pBuf, BufSize, "%d [%ds]", Cost, IncomePerSecond);
+	auto FormatCompact = [](int Value, char *pOut, int OutSize) {
+		static const char *const s_apSuffixes[] = {"", "k", "M", "B"};
+		long long Compact = std::max(0, Value);
+		long long Divisor = 1;
+		int Suffix = 0;
+		while(Suffix < 3 && Compact >= 1000)
+		{
+			Divisor *= 1000;
+			Compact = (std::max(0, Value) + Divisor / 2) / Divisor;
+			Suffix++;
+		}
+		if(Compact >= 1000 && Suffix < 3)
+		{
+			Compact = (Compact + 500) / 1000;
+			Suffix++;
+		}
+		str_format(pOut, OutSize, "%lld%s", Compact, s_apSuffixes[Suffix]);
+	};
+
+	char aCost[8];
+	char aIncome[8];
+	FormatCompact(Cost, aCost, sizeof(aCost));
+	FormatCompact(IncomePerSecond, aIncome, sizeof(aIncome));
+	str_format(pBuf, BufSize, "%s %s/s", aCost, aIncome);
 }
 
 int BrainTeeRainbowColor(int Tick, int HueOffset)

@@ -787,6 +787,9 @@ void CPlayer::TryRespawn()
 	}
 	BrainTeeDbg("TryRespawn: client %d CanSpawn ok (%.0f, %.0f)", m_ClientId, SpawnPos.x, SpawnPos.y);
 
+	if(GameServer()->BrainTeeManager())
+		GameServer()->BrainTeeManager()->JailSpawnForClient(m_ClientId, SpawnPos);
+
 	if(m_UseBaseRespawnDelay)
 	{
 		if(m_BaseRespawnDelayUntilTick < 0)

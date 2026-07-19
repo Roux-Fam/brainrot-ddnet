@@ -1941,6 +1941,7 @@ void CGameContext::OnClientEnter(int ClientId)
 	}
 
 	BrainTeeDbg("OnClientEnter: client %d done", ClientId);
+	m_BrainTeeManager.OnPlayerEnter(ClientId);
 	LogEvent("Connect", ClientId);
 }
 
@@ -4188,7 +4189,7 @@ void CGameContext::ConBrainTeeGiveRubles(IConsole::IResult *pResult, void *pUser
 	const char *pLogin = pResult->GetString(0);
 	const int Amount = pResult->GetInteger(1);
 	if(pSelf->BrainTeeManager()->Accounts()->AddRubles(pLogin, Amount))
-		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "rubles given");
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "DDubles given");
 	else
 		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "account not found");
 }
@@ -4204,7 +4205,7 @@ void CGameContext::ConBrainTeeSetRubles(IConsole::IResult *pResult, void *pUserD
 	const char *pLogin = pResult->GetString(0);
 	const int Amount = pResult->GetInteger(1);
 	if(pSelf->BrainTeeManager()->Accounts()->SetRubles(pLogin, Amount))
-		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "rubles set");
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "DDubles set");
 	else
 		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "account not found");
 }
@@ -4350,6 +4351,38 @@ void CGameContext::ConBrainTeeAdminAbuseLuckyServer(IConsole::IResult *pResult, 
 	pSelf->SendChat(-1, TEAM_ALL, aBuf);
 }
 
+void CGameContext::ConBrainTeeJail(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	const int ClientId = pResult->GetVictim();
+	const int Hours = pResult->NumArguments() > 1 ? pResult->GetInteger(1) : 1;
+	const char *pReason = pResult->NumArguments() > 2 ? pResult->GetString(2) : "Причина не указана";
+	std::string Error;
+	if(!pSelf->BrainTeeManager()->JailPlayer(ClientId, Hours, pReason, Error))
+	{
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "jail", Error.c_str());
+		return;
+	}
+	char aBuf[128];
+	str_format(aBuf, sizeof(aBuf), "%s jailed for %d hour(s)", pSelf->Server()->ClientName(ClientId), std::clamp(Hours, 1, 24 * 365));
+	pSelf->SendChat(-1, TEAM_ALL, aBuf);
+}
+
+void CGameContext::ConBrainTeeUnjail(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	const int ClientId = pResult->GetVictim();
+	std::string Error;
+	if(!pSelf->BrainTeeManager()->UnjailPlayer(ClientId, Error))
+	{
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "jail", Error.c_str());
+		return;
+	}
+	char aBuf[128];
+	str_format(aBuf, sizeof(aBuf), "%s released from jail", pSelf->Server()->ClientName(ClientId));
+	pSelf->SendChat(-1, TEAM_ALL, aBuf);
+}
+
 void CGameContext::ConBrainTeeReload(IConsole::IResult *pResult, void *pUserData)
 {
 	(void)pResult;
@@ -4454,7 +4487,7 @@ void CGameContext::ConBrainTeeMoney(IConsole::IResult *pResult, void *pUserData)
 	}
 
 	char aBuf[128];
-	str_format(aBuf, sizeof(aBuf), "Balance: %d | Rubles: %d | Door tokens: %d | VIP: %s", pAcc->m_Balance, pAcc->m_Rubles, pAcc->m_DoorTokens, pAcc->m_Vip ? "yes" : "no");
+	str_format(aBuf, sizeof(aBuf), "Balance: %d | DDubles: %d | Door tokens: %d | VIP: %s", pAcc->m_Balance, pAcc->m_Rubles, pAcc->m_DoorTokens, pAcc->IsVipActive() ? "yes" : "no");
 	pSelf->SendChatTarget(ClientId, aBuf);
 }
 
@@ -4715,14 +4748,16 @@ void CGameContext::OnConsoleInit()
 	Console()->Register("braintee_money_give", "s[login] i[amount]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeGiveMoney, this, "Give money to BrainTee account");
 	Console()->Register("braintee_give_money", "s[login] i[amount]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeGiveMoney, this, "Give money to BrainTee account");
 	Console()->Register("braintee_set_money", "s[login] i[amount]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeSetMoney, this, "Set BrainTee account money");
-	Console()->Register("braintee_give_rubles", "s[login] i[amount]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeGiveRubles, this, "Give rubles to BrainTee account");
-	Console()->Register("braintee_set_rubles", "s[login] i[amount]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeSetRubles, this, "Set BrainTee account rubles");
+	Console()->Register("braintee_give_rubles", "s[login] i[amount]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeGiveRubles, this, "Give DDubles to BrainTee account");
+	Console()->Register("braintee_set_rubles", "s[login] i[amount]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeSetRubles, this, "Set BrainTee account DDubles");
 	Console()->Register("braintee_give_door_tokens", "s[login] i[amount]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeGiveDoorTokens, this, "Give enemy-door tokens to BrainTee account");
 	Console()->Register("braintee_give_moderator", "s[login]", CFGFLAG_SERVER, ConBrainTeeGiveModerator, this, "Grant moderator role to BrainTee account");
 	Console()->Register("status", "?r[player name or id]", CFGFLAG_SERVER, ConBrainTeeStatus, this, "Show BrainTee account status");
 	Console()->Register("braintee_set_base", "v[id] i[base_id]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeSetBase, this, "Assign base to player");
 	Console()->Register("braintee_role", "s[login] s[none|moderator|headadmin]", CFGFLAG_SERVER, ConBrainTeeRole, this, "Set persistent RCON role for a BrainTee account");
 	Console()->Register("braintee_adminabuse_lucky_server", "i[multiplier] i[minutes]", CFGFLAG_SERVER, ConBrainTeeAdminAbuseLuckyServer, this, "Activate server luck multiplier");
+	Console()->Register("jail", "v[id] ?i[hours] ?r[reason]", CFGFLAG_SERVER, ConBrainTeeJail, this, "Jail an IP for one hour by default");
+	Console()->Register("unjail", "v[id]", CFGFLAG_SERVER, ConBrainTeeUnjail, this, "Release player from jail");
 	Console()->Register("braintee_reload", "", CFGFLAG_SERVER, ConBrainTeeReload, this, "Reload braintee definitions from file");
 	Console()->Register("heli_companion", "v[id]", CFGFLAG_SERVER, ConHeliCompanion, this, "Give helicopter companion to player");
 	Console()->Register("unheli_companion", "v[id]", CFGFLAG_SERVER, ConUnHeliCompanion, this, "Remove helicopter companion from player");
@@ -5231,6 +5266,10 @@ void CGameContext::CreateAllEntities(bool Initial)
 				{
 					m_BrainTeeManager.OnGameTile(GameIndex, vec2(x * 32.0f + 16.0f, y * 32.0f + 16.0f));
 				}
+				else if(BrainTeeTiles::IsJailTile(GameIndex))
+				{
+					continue;
+				}
 				else if(GameIndex >= ENTITY_OFFSET + ENTITY_WEAPON_SHOTGUN && GameIndex <= ENTITY_OFFSET + ENTITY_WEAPON_LASER)
 				{
 					continue;
@@ -5561,6 +5600,7 @@ void CGameContext::OnSnap(int ClientId, bool GlobalSnap, bool RecordingDemo)
 		BrainTeeDbg("OnSnap: client %d after world snap", ClientId);
 	if(m_BrainTeeManager.Registry().IsLoaded())
 		m_BrainTeeManager.Mount()->Snap(m_BrainTeeManager, ClientId);
+	m_BrainTeeManager.SnapTutorial(ClientId);
 
 	// events are only sent on global snapshots
 	if(GlobalSnap)

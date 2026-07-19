@@ -13,7 +13,10 @@
 #include <base/vmath.h>
 
 #include <string>
+#include <array>
+#include <optional>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 class CGameContext;
@@ -24,10 +27,13 @@ class CBrainTeeManager
 {
 	static constexpr int VIRTUAL_CLIENT_ID_FIRST = SERVER_MAX_CLIENTS;
 	static constexpr int VIRTUAL_CLIENT_ID_COUNT = MAX_CLIENTS - SERVER_MAX_CLIENTS;
-	static constexpr int SPAWN_INTERVAL_SECONDS = 6;
+	static constexpr int SPAWN_INTERVAL_SECONDS = 5;
 	static constexpr int HARD_SPAWN_INTERVAL_SECONDS = 60;
 	static constexpr int HARD_SPAWN_ROLL_DENOMINATOR = 2500;
+	static constexpr int GUARANTEED_GOD_SPAWN_SECONDS = 60 * 60;
 	static constexpr int FREE_DESPAWN_SECONDS = 60;
+	static constexpr int TUTORIAL_GUIDE_CLIENT_ID = MAX_CLIENTS - 1;
+	static constexpr int TUTORIAL_LINE_MAX_POINTS = 48;
 
 	struct SSpawnPoint
 	{
@@ -35,6 +41,15 @@ class CBrainTeeManager
 		BrainTeeTiles::ESpawnerType m_Type;
 		int m_LastSpawnTick;
 		bool m_SpawnedOnce = false;
+	};
+
+	struct SJailRecord
+	{
+		int64_t m_Until = 0;
+		char m_aLogin[64] = "";
+		char m_aIp[48] = "";
+		char m_aTimeoutDigits[64] = "";
+		char m_aReason[128] = "Причина не указана";
 	};
 
 	CGameContext *m_pGameContext = nullptr;
@@ -45,15 +60,28 @@ class CBrainTeeManager
 	CBrainTeeMount m_Mount;
 	std::vector<CBrainTeeEntity *> m_vpEntities;
 	std::vector<SSpawnPoint> m_vSpawnPoints;
+	std::vector<vec2> m_vJailSpawns;
+	std::vector<SJailRecord> m_vJails;
+	int m_aClientJailRecord[SERVER_MAX_CLIENTS] = {};
+	bool m_aClientJailApplied[SERVER_MAX_CLIENTS] = {};
+	int m_LastJailBroadcastTick = 0;
 	std::unordered_map<int, int> m_MapTiles;
 	int m_MapTileWidth = 0;
 	int m_MapTileHeight = 0;
 	bool m_aVirtualClientIdsUsed[VIRTUAL_CLIENT_ID_COUNT] = {};
 	int m_LastIncomeTick = 0;
 	int m_LastGlobalHardRollTick = 0;
+	int m_LastGuaranteedGodSpawnTick = 0;
 	int m_LastPersistTick = 0;
 	int m_LuckMultiplier = 1;
 	int64_t m_LuckUntil = 0;
+	std::unordered_set<std::string> m_TutorialSeenIps;
+	std::vector<std::string> m_avTutorialMessages[SERVER_MAX_CLIENTS];
+	int m_aTutorialNextMessageTick[SERVER_MAX_CLIENTS] = {};
+	bool m_aTutorialGuideVisible[SERVER_MAX_CLIENTS] = {};
+	bool m_aTutorialWaitingForBase[SERVER_MAX_CLIENTS] = {};
+	int m_aTutorialTargetBase[SERVER_MAX_CLIENTS] = {};
+	std::array<std::optional<int>, TUTORIAL_LINE_MAX_POINTS> m_aaTutorialLineSnapIds[SERVER_MAX_CLIENTS];
 
 	std::vector<SBrainTeeSavedSlot> CollectBaseBrainTees(int BaseId, const char *pOwnerLogin) const;
 	void PersistBaseInventory(const char *pOwnerLogin);
@@ -62,6 +90,19 @@ class CBrainTeeManager
 	bool SpawnSavedBrainTee(const SBrainTeeSavedSlot &Slot, int BaseId, const char *pOwnerLogin);
 	void ProcessPeriodicPersist();
 	void ProcessServerLuck();
+	void LoadJails();
+	bool SaveJails() const;
+	int ResolveJailForClient(int ClientId, bool UpdateIdentity);
+	void ProcessJails();
+	void ReleaseBaseForJail(int ClientId);
+	void LoadTutorialIps();
+	bool SaveTutorialIps() const;
+	void QueueGuideMessage(int ClientId, const char *pMessage);
+	void ProcessTutorials();
+	void ReleaseTutorialLineIds(int ClientId);
+	void AdvanceTutorialAfterBase(int ClientId);
+	void AdvanceTutorialAfterPurchase(int ClientId);
+	void AdvanceTutorialAfterPlacement(int ClientId);
 
 	int FindDefinitionIndex(const SBrainTeeDefinition &Def) const;
 	int AllocateVirtualClientId();
@@ -73,6 +114,7 @@ class CBrainTeeManager
 	void RegisterMapSpawns();
 	void ProcessSpawns();
 	void ProcessGlobalHardSpawn();
+	void ProcessGuaranteedGodSpawn();
 
 	CBrainTeeEntity *FindByVirtualClientId(int VirtualClientId) const;
 	CBrainTeeEntity *FindBasedAt(int BaseId, int SlotIndex) const;
@@ -120,6 +162,7 @@ public:
 	bool SpawnHard(vec2 Pos);
 	bool GiveMoney(int ClientId, int Amount);
 	int MaxUpgradeLevel() const;
+	int MaxHammerUpgradeLevel() const;
 	int BaseTimerUpgradeLevel(int ClientId) const;
 	int HammerStrengthUpgradeLevel(int ClientId) const;
 	int HammerCritChanceUpgradeLevel(int ClientId) const;
@@ -141,6 +184,9 @@ public:
 	int BaseShotgunUses(int ClientId) const;
 	int BaseGrenadeUses(int ClientId) const;
 	int BaseLaserUses(int ClientId) const;
+	int64_t BaseShotgunUntil(int ClientId) const;
+	int64_t BaseGrenadeUntil(int ClientId) const;
+	int64_t BaseLaserUntil(int ClientId) const;
 	int BaseShotgunCost() const;
 	int BaseGrenadeCost() const;
 	int BaseLaserCost() const;
@@ -151,13 +197,20 @@ public:
 	int64_t HammerStrengthUntil(int ClientId) const;
 	int64_t HammerCritChanceUntil(int ClientId) const;
 	int64_t HammerCritPowerUntil(int ClientId) const;
+	int HammerMode(int ClientId) const;
+	int HammerStrengthPurchaseCost() const;
+	int HammerCritPurchaseCost() const;
 	int BaseDoorCloseSecondsForLogin(const char *pOwnerLogin) const;
 	float HammerStrengthMultiplier(int ClientId) const;
 	float HammerHitMultiplier(int ClientId, bool *pCritical = nullptr) const;
 	bool BuyBaseTimerUpgrade(int ClientId, std::string &ErrorOut);
 	bool BuyHammerStrengthUpgrade(int ClientId, std::string &ErrorOut);
+	bool BuyHammerCrit(int ClientId, std::string &ErrorOut);
 	bool BuyHammerCritChanceUpgrade(int ClientId, std::string &ErrorOut);
 	bool BuyHammerCritPowerUpgrade(int ClientId, std::string &ErrorOut);
+	bool RenewHammerStrength(int ClientId, std::string &ErrorOut);
+	bool RenewHammerCrit(int ClientId, std::string &ErrorOut);
+	bool ToggleHammerMode(int ClientId, int Mode, std::string &ErrorOut);
 	bool BuyBaseShotgun(int ClientId, std::string &ErrorOut);
 	bool BuyBaseGrenade(int ClientId, std::string &ErrorOut);
 	bool BuyBaseLaser(int ClientId, std::string &ErrorOut);
@@ -166,9 +219,15 @@ public:
 	bool BuyDoorTokenWithRubles(int ClientId, std::string &ErrorOut);
 	bool BuyVipWithRubles(int ClientId, std::string &ErrorOut);
 	bool BuyServerLuckWithRubles(int ClientId, int Multiplier, std::string &ErrorOut);
+	bool BuyUnjailWithRubles(int ClientId, std::string &ErrorOut);
 	bool ActivateServerLuck(int Multiplier, int Minutes);
+	bool JailPlayer(int ClientId, int Hours, const char *pReason, std::string &ErrorOut);
+	bool UnjailPlayer(int ClientId, std::string &ErrorOut);
+	bool JailSpawnForClient(int ClientId, vec2 &SpawnPos);
+	int64_t JailUntil(int ClientId);
 	int ServerLuckMultiplier() const;
 	int64_t ServerLuckUntil() const;
+	int GuaranteedGodSpawnSecondsLeft() const;
 	int ServerLuckRublesCost(int Multiplier) const;
 	bool ToggleBaseShotgunEnabled(int ClientId, std::string &ErrorOut);
 	bool ToggleBaseGrenadeEnabled(int ClientId, std::string &ErrorOut);
@@ -187,6 +246,8 @@ public:
 	void OnPlayerDisconnect(int ClientId);
 	void OnTimeoutCode(int ClientId, const char *pTimeoutCode);
 	void OnPlayerLoggedIn(int ClientId, const char *pLogin);
+	void OnPlayerEnter(int ClientId);
+	void SnapTutorial(int ClientId);
 	void OnEntityDestroyed(CBrainTeeEntity *pEntity);
 	void OnPlayerHooked(int ClientId, int HookedId);
 	void OnPlayerHammerHit(CCharacter *pPlayer, CBrainTeeEntity *pEntity);

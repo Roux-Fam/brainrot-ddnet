@@ -81,6 +81,7 @@ public:
 	bool CanUseBase(int BaseId, const char *pLogin) const;
 	bool CanAccess(int BaseId, const char *pLogin) const;
 	int BaseIdForOwner(const char *pLogin) const;
+	int NearestFreeBaseId(vec2 Pos) const;
 	void OnButtonHit(int BaseId, int CloseSeconds);
 	void SetDoorClosed(int BaseId, bool Closed);
 	void SpawnDoorEntities();

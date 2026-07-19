@@ -1,0 +1,24 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Build & Run BrainTee Server",
+      "type": "cppvsdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}\\build-msvc\\Release\\DDNet-Server.exe",
+      "args": [
+        "-f",
+        "${workspaceFolder}\\myServerconfig.cfg"
+      ],
+      "cwd": "${workspaceFolder}",
+      "environment": [
+        {
+          "name": "PATH",
+          "value": "${workspaceFolder}\\build-msvc;${env:PATH}"
+        }
+      ],
+      "externalConsole": false,
+      "preLaunchTask": "Build BrainTee Server (Release)"
+    }
+  ]
+}

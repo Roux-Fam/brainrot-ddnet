@@ -543,10 +543,11 @@ void CBrainTeeEntity::ResetHammerHits()
 void CBrainTeeEntity::RegisterUnpinHit(int CurrentTick)
 {
 	const int WindowTicks = UNPIN_HIT_WINDOW_SECONDS * (GameServer() ? GameServer()->Server()->TickSpeed() : 50);
-	if(m_LastUnpinHammerTick >= 0 && CurrentTick - m_LastUnpinHammerTick > WindowTicks)
-		m_UnpinHammerHits = 0;
+	if(m_LastUnpinHammerTick >= 0 && CurrentTick - m_LastUnpinHammerTick >= WindowTicks)
+		ResetUnpinHits();
+	if(m_UnpinHammerHits == 0)
+		m_LastUnpinHammerTick = CurrentTick;
 	m_UnpinHammerHits++;
-	m_LastUnpinHammerTick = CurrentTick;
 }
 
 void CBrainTeeEntity::ResetUnpinHits()
@@ -695,6 +696,13 @@ void CBrainTeeEntity::Reset()
 
 void CBrainTeeEntity::Tick()
 {
+	if(m_UnpinHammerHits > 0 && m_LastUnpinHammerTick >= 0)
+	{
+		const int WindowTicks = UNPIN_HIT_WINDOW_SECONDS * (GameServer() ? GameServer()->Server()->TickSpeed() : 50);
+		if((GameServer() ? GameServer()->Server()->Tick() : 0) - m_LastUnpinHammerTick >= WindowTicks)
+			ResetUnpinHits();
+	}
+
 	if(m_State == EState::BASED || m_State == EState::CARRIED)
 	{
 		m_Core.m_Vel = vec2(0, 0);
@@ -764,7 +772,7 @@ void CBrainTeeEntity::Snap(int SnappingClient)
 	CNetObj_PlayerInfo PlayerInfo = {};
 	PlayerInfo.m_ClientId = SnapId;
 	PlayerInfo.m_Team = TEAM_RED;
-	PlayerInfo.m_Score = m_StoredBalance;
+	PlayerInfo.m_Score = -1;
 	PlayerInfo.m_Latency = 0;
 	PlayerInfo.m_Local = 0;
 	Server()->SnapNewItem(SnapId, PlayerInfo);

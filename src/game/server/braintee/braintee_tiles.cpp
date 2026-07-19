@@ -44,11 +44,16 @@ bool IsBlockerTile(int TileIndex)
 	return TileIndex == TILE_BRAINTEE_BLOCKER;
 }
 
+bool IsJailTile(int TileIndex)
+{
+	return TileIndex == TILE_BRAINTEE_JAIL;
+}
+
 bool IsBrainTeeTile(int TileIndex)
 {
 	return IsBaseTile(TileIndex) || IsSlotTile(TileIndex) || IsDoorTopTile(TileIndex) ||
 	       IsDoorBottomTile(TileIndex) || IsButtonTile(TileIndex) || IsSellTile(TileIndex) ||
-	       IsRichHookTile(TileIndex) || IsBlockerTile(TileIndex) ||
+	       IsRichHookTile(TileIndex) || IsBlockerTile(TileIndex) || IsJailTile(TileIndex) ||
 	       TileIndex == TILE_BRAINTEE_SPAWNER || TileIndex == TILE_BRAINTEE_HARD_SPAWNER ||
 	       TileIndex == TILE_BRAINTEE_ADMIN_SPAWNER;
 }

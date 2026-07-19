@@ -1,0 +1,61 @@
+{
+  "cmake.cmakePath": "C:/Program Files/CMake/bin/cmake.exe",
+  "cmake.generator": "Visual Studio 17 2022",
+  "cmake.platform": "x64",
+  "cmake.buildDirectory": "${workspaceFolder}/build-msvc",
+  "cmake.configureOnOpen": true,
+  "cmake.configureEnvironment": {
+    "VCToolsVersion": "14.44.35207"
+  },
+  "cmake.buildEnvironment": {
+    "VCToolsVersion": "14.44.35207"
+  },
+  "cmake.configureArgs": [
+    "-DCLIENT=OFF",
+    "-DTOOLS=OFF",
+    "-DVIDEORECORDER=OFF",
+    "-DVULKAN=OFF",
+    "-DAUTOUPDATE=OFF",
+    "-DDOWNLOAD_GTEST=OFF",
+    "-DPREFER_BUNDLED_LIBS=ON"
+  ],
+  "cmake.buildArgs": [
+    "--parallel"
+  ],
+  "cmake.defaultVariants": {
+    "buildType": {
+      "default": "release",
+      "description": "BrainTee server build type",
+      "choices": {
+        "release": {
+          "short": "Release",
+          "long": "Optimized BrainTee server build",
+          "buildType": "Release"
+        }
+      }
+    }
+  },
+  "cmake.debugConfig": {
+    "args": [
+      "-f",
+      "${workspaceFolder}\\myServerconfig.cfg"
+    ],
+    "cwd": "${workspaceFolder}",
+    "environment": [
+      {
+        "name": "PATH",
+        "value": "${workspaceFolder}\\build-msvc;${env:PATH}"
+      }
+    ]
+  },
+  "C_Cpp.default.configurationProvider": "ms-vscode.cmake-tools",
+  "C_Cpp.default.includePath": [
+    "${workspaceFolder}/src",
+    "${workspaceFolder}/build-msvc/src"
+  ],
+  "C_Cpp.default.browse.path": [
+    "${workspaceFolder}/src",
+    "${workspaceFolder}/build-msvc/src"
+  ],
+  "C_Cpp.errorSquiggles": "disabled"
+}

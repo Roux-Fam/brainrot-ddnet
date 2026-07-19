@@ -1095,6 +1095,24 @@ int CBrainTeeBaseManager::BaseIdForOwner(const char *pLogin) const
 	return -1;
 }
 
+int CBrainTeeBaseManager::NearestFreeBaseId(vec2 Pos) const
+{
+	int BestId = -1;
+	float BestDistance = 0.0f;
+	for(const SBrainTeeBase &Base : m_vBases)
+	{
+		if(Base.m_aOwnerLogin[0])
+			continue;
+		const float Distance = distance(Pos, Base.m_AnchorPos);
+		if(BestId < 0 || Distance < BestDistance)
+		{
+			BestId = Base.m_BaseId;
+			BestDistance = Distance;
+		}
+	}
+	return BestId;
+}
+
 void CBrainTeeBaseManager::OnButtonHit(int BaseId, int CloseSeconds)
 {
 	SBrainTeeBase *pBase = GetBase(BaseId);

@@ -9,6 +9,7 @@
 #include <engine/storage.h>
 
 #include <base/log.h>
+#include <base/io.h>
 #include <base/time.h>
 
 #include <game/collision.h>
@@ -21,19 +22,20 @@
 #include <game/server/gameworld.h>
 #include <game/server/player.h>
 
+#include <generated/protocol.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <sstream>
 #include <vector>
 
 #include <game/prng.h>
 
 static constexpr int BRAINTEE_UPGRADE_MAX_LEVEL = 10;
+static constexpr int BRAINTEE_HAMMER_MAX_LEVEL = 30;
 static constexpr int BRAINTEE_BASE_DOOR_SECONDS = 30;
 static constexpr int BRAINTEE_BASE_TIMER_SECONDS_PER_LEVEL = 10;
-static constexpr int BRAINTEE_HAMMER_STRENGTH_PERCENT_PER_LEVEL = 3;
-static constexpr int BRAINTEE_HAMMER_CRIT_CHANCE_PERCENT_PER_LEVEL = 2;
-static constexpr int BRAINTEE_HAMMER_CRIT_POWER_PERCENT_PER_LEVEL = 10;
 static constexpr int s_aBaseTimerUpgradeCosts[BRAINTEE_UPGRADE_MAX_LEVEL] = {750, 1800, 4000, 9000, 20000, 45000, 100000, 220000, 500000, 1100000};
 static constexpr int s_aHammerStrengthUpgradeCosts[BRAINTEE_UPGRADE_MAX_LEVEL] = {2000, 4500, 9000, 18000, 40000, 85000, 180000, 380000, 780000, 1300000};
 static constexpr int s_aHammerCritChanceUpgradeCosts[BRAINTEE_UPGRADE_MAX_LEVEL] = {4000, 9000, 18000, 40000, 85000, 180000, 380000, 750000, 1300000, 2000000};
@@ -41,9 +43,11 @@ static constexpr int s_aHammerCritPowerUpgradeCosts[BRAINTEE_UPGRADE_MAX_LEVEL] 
 static constexpr int BRAINTEE_BASE_SHOTGUN_COST = 2500;
 static constexpr int BRAINTEE_BASE_GRENADE_COST = 9000;
 static constexpr int BRAINTEE_BASE_LASER_COST = 30000;
-static constexpr int BRAINTEE_BASE_WEAPON_USES_PER_PURCHASE = 50;
+static constexpr int64_t BRAINTEE_BASE_WEAPON_RENT_SECONDS = 3 * 24 * 60 * 60;
 static constexpr int64_t BRAINTEE_CUSTOM_WEAPON_SECONDS = 3 * 24 * 60 * 60;
 static constexpr int64_t BRAINTEE_HAMMER_RENT_SECONDS = 5 * 24 * 60 * 60;
+static constexpr int BRAINTEE_HAMMER_STRENGTH_PURCHASE_COST = 2000;
+static constexpr int BRAINTEE_HAMMER_CRIT_PURCHASE_COST = 7000;
 static constexpr int BRAINTEE_WEAPON_VACUUM_COST = 90000;
 static constexpr int BRAINTEE_WEAPON_SWAPPER_COST = 140000;
 static constexpr int BRAINTEE_WEAPON_HELI_COST = 350000;
@@ -52,12 +56,22 @@ static constexpr int BRAINTEE_WEAPON_TELEKINESIS_COST = 260000;
 static constexpr int BRAINTEE_DONATE_MODERATOR_RUBLES = 500;
 static constexpr int BRAINTEE_DONATE_DOOR_TOKEN_RUBLES = 25;
 static constexpr int BRAINTEE_DONATE_VIP_RUBLES = 150;
+static constexpr int BRAINTEE_DONATE_UNJAIL_RUBLES = 75;
+static constexpr int64_t BRAINTEE_VIP_SECONDS = 30 * 24 * 60 * 60;
+static constexpr int64_t BRAINTEE_JAIL_EVASION_SECONDS = 60 * 60;
+static const char *BRAINTEE_JAIL_FILE = "braintee_jails.txt";
+static const char *BRAINTEE_TUTORIAL_IP_FILE = "braintee_tutorial_ips.txt";
 static constexpr int BRAINTEE_SERVER_LUCK_SECONDS = 15 * 60;
 static constexpr int BRAINTEE_VIP_DOOR_BONUS_SECONDS = 60;
 
 static int BrainTeeClampUpgradeLevel(int Level)
 {
 	return std::clamp(Level, 0, BRAINTEE_UPGRADE_MAX_LEVEL);
+}
+
+static int BrainTeeClampHammerLevel(int Level)
+{
+	return std::clamp(Level, 0, BRAINTEE_HAMMER_MAX_LEVEL);
 }
 
 static bool BrainTeeIsActiveUntil(int64_t Until)
@@ -68,6 +82,82 @@ static bool BrainTeeIsActiveUntil(int64_t Until)
 static int64_t BrainTeeExtendUntil(int64_t Until, int64_t Duration)
 {
 	return std::max<int64_t>(Until, time_timestamp()) + Duration;
+}
+
+static void BrainTeeFormatClientIp(const NETADDR *pAddr, char *pOut, int OutSize)
+{
+	if(!pAddr || OutSize <= 0)
+	{
+		if(OutSize > 0)
+			pOut[0] = '\0';
+		return;
+	}
+	NETADDR Addr = *pAddr;
+	Addr.port = 0;
+	net_addr_str(&Addr, pOut, OutSize, false);
+}
+
+static void BrainTeeTimeoutDigits(const char *pCode, char *pOut, int OutSize)
+{
+	if(OutSize <= 0)
+		return;
+	int Pos = 0;
+	for(int i = 0; pCode && pCode[i] && Pos < OutSize - 1; i++)
+	{
+		if(pCode[i] >= '0' && pCode[i] <= '9')
+			pOut[Pos++] = pCode[i];
+	}
+	pOut[Pos] = '\0';
+}
+
+static void BrainTeeSnapStrToInts(int *pInts, size_t NumInts, const char *pString)
+{
+	char aBuf[256];
+	dbg_assert(NumInts * sizeof(int) <= sizeof(aBuf), "BrainTeeSnapStrToInts buffer too small");
+	str_copy(aBuf, pString, (int)(NumInts * sizeof(int)));
+	StrToInts(pInts, NumInts, aBuf);
+}
+
+static void BrainTeeSnapTutorialPoint(CGameContext *pGameContext, int ClientId, int SnapId, vec2 Pos)
+{
+	const int Version = pGameContext->GetClientVersion(ClientId);
+	if(Version >= VERSION_DDNET_ENTITY_NETOBJS)
+	{
+		CNetObj_DDNetProjectile Projectile = {};
+		Projectile.m_X = round_to_int(Pos.x * 100.0f);
+		Projectile.m_Y = round_to_int(Pos.y * 100.0f);
+		Projectile.m_Type = WEAPON_HAMMER;
+		Projectile.m_StartTick = pGameContext->Server()->Tick();
+		Projectile.m_Owner = -1;
+		pGameContext->Server()->SnapNewItem(SnapId, Projectile);
+	}
+	else if(Version >= VERSION_DDNET_ANTIPING_PROJECTILE)
+	{
+		CNetObj_DDRaceProjectile Projectile = {};
+		Projectile.m_X = round_to_int(Pos.x * 100.0f);
+		Projectile.m_Y = round_to_int(Pos.y * 100.0f);
+		Projectile.m_Data = LEGACYPROJECTILEFLAG_IS_DDNET;
+		Projectile.m_StartTick = pGameContext->Server()->Tick();
+		Projectile.m_Type = WEAPON_HAMMER;
+		if(Version >= VERSION_DDNET_MSG_LEGACY)
+			pGameContext->Server()->SnapNewItem(SnapId, Projectile);
+		else
+		{
+			CNetObj_Projectile VanillaProjectile = {};
+			static_assert(sizeof(Projectile) == sizeof(VanillaProjectile));
+			mem_copy(&VanillaProjectile, &Projectile, sizeof(VanillaProjectile));
+			pGameContext->Server()->SnapNewItem(SnapId, VanillaProjectile);
+		}
+	}
+	else
+	{
+		CNetObj_Projectile Projectile = {};
+		Projectile.m_X = round_to_int(Pos.x);
+		Projectile.m_Y = round_to_int(Pos.y);
+		Projectile.m_StartTick = pGameContext->Server()->Tick();
+		Projectile.m_Type = WEAPON_HAMMER;
+		pGameContext->Server()->SnapNewItem(SnapId, Projectile);
+	}
 }
 
 static const char *BrainTeeRarityNameRu(EBrainTeeRarity Rarity)
@@ -166,6 +256,8 @@ void CBrainTeeManager::Init(CGameContext *pGameContext)
 	m_Mount.ClearAll();
 	BrainTeeDbg("Init: accounts.LoadFromDisk");
 	m_Accounts.Init(pGameContext->Storage());
+	LoadJails();
+	LoadTutorialIps();
 	BrainTeeDbg("Init: reload config");
 	ReloadConfig();
 	m_Spawner.Init(&m_Registry, m_pGameContext->m_World.m_Core.m_pPrng);
@@ -185,7 +277,21 @@ void CBrainTeeManager::Reset()
 {
 	m_vpEntities.clear();
 	m_vSpawnPoints.clear();
+	m_vJailSpawns.clear();
+	std::fill(std::begin(m_aClientJailRecord), std::end(m_aClientJailRecord), -1);
+	mem_zero(m_aClientJailApplied, sizeof(m_aClientJailApplied));
+	m_LastJailBroadcastTick = 0;
+	for(int ClientId = 0; ClientId < SERVER_MAX_CLIENTS; ClientId++)
+	{
+		m_avTutorialMessages[ClientId].clear();
+		m_aTutorialNextMessageTick[ClientId] = 0;
+		m_aTutorialGuideVisible[ClientId] = false;
+		m_aTutorialWaitingForBase[ClientId] = false;
+		m_aTutorialTargetBase[ClientId] = -1;
+		m_aaTutorialLineSnapIds[ClientId].fill(std::nullopt);
+	}
 	m_LastGlobalHardRollTick = 0;
+	m_LastGuaranteedGodSpawnTick = m_pGameContext ? m_pGameContext->Server()->Tick() : 0;
 	mem_zero(m_aVirtualClientIdsUsed, sizeof(m_aVirtualClientIdsUsed));
 }
 
@@ -195,6 +301,8 @@ void CBrainTeeManager::PrepareMapShutdown()
 	BrainTeeDeactivateDoorSwitchFilter();
 	for(int ClientId = 0; ClientId < SERVER_MAX_CLIENTS; ClientId++)
 		OnPlayerDisconnect(ClientId);
+	for(int ClientId = 0; ClientId < SERVER_MAX_CLIENTS; ClientId++)
+		ReleaseTutorialLineIds(ClientId);
 
 	for(int ClientId = 0; ClientId < SERVER_MAX_CLIENTS; ClientId++)
 	{
@@ -212,6 +320,7 @@ void CBrainTeeManager::PrepareMapShutdown()
 
 	m_vpEntities.clear();
 	m_vSpawnPoints.clear();
+	m_vJailSpawns.clear();
 	m_MapTiles.clear();
 	m_MapTileWidth = 0;
 	m_MapTileHeight = 0;
@@ -256,6 +365,7 @@ void CBrainTeeManager::BuildBases()
 void CBrainTeeManager::ScanMapTiles()
 {
 	m_MapTiles.clear();
+	m_vJailSpawns.clear();
 	m_MapTileWidth = 0;
 	m_MapTileHeight = 0;
 
@@ -344,7 +454,13 @@ void CBrainTeeManager::ScanMapTiles()
 	int NumButton = 0;
 	for(const auto &Entry : m_MapTiles)
 	{
-		if(BrainTeeTiles::IsBaseTile(Entry.second))
+		if(BrainTeeTiles::IsJailTile(Entry.second))
+		{
+			const int X = Entry.first % m_MapTileWidth;
+			const int Y = Entry.first / m_MapTileWidth;
+			m_vJailSpawns.emplace_back(X * 32.0f + 16.0f, Y * 32.0f + 16.0f);
+		}
+		else if(BrainTeeTiles::IsBaseTile(Entry.second))
 			NumBases++;
 		else if(BrainTeeTiles::IsDoorTopTile(Entry.second))
 			NumDoorTop++;
@@ -354,8 +470,8 @@ void CBrainTeeManager::ScanMapTiles()
 			NumButton++;
 	}
 
-	log_info("braintee", "scanned %d braintee tiles from map (base=%d door_top=%d door_bot=%d button=%d)",
-		(int)m_MapTiles.size(), NumBases, NumDoorTop, NumDoorBottom, NumButton);
+	log_info("braintee", "scanned %d braintee tiles from map (base=%d door_top=%d door_bot=%d button=%d jail=%d)",
+		(int)m_MapTiles.size(), NumBases, NumDoorTop, NumDoorBottom, NumButton, (int)m_vJailSpawns.size());
 }
 
 int CBrainTeeManager::MapTileAt(int TileX, int TileY) const
@@ -392,6 +508,8 @@ int CBrainTeeManager::AllocateVirtualClientId()
 {
 	for(int i = 0; i < VIRTUAL_CLIENT_ID_COUNT; i++)
 	{
+		if(VIRTUAL_CLIENT_ID_FIRST + i == TUTORIAL_GUIDE_CLIENT_ID)
+			continue;
 		if(m_aVirtualClientIdsUsed[i])
 			continue;
 		m_aVirtualClientIdsUsed[i] = true;
@@ -417,6 +535,9 @@ bool CBrainTeeManager::MountOwnsVirtualId(int VirtualClientId) const
 void CBrainTeeManager::ReconcileVirtualClientIds()
 {
 	mem_zero(m_aVirtualClientIdsUsed, sizeof(m_aVirtualClientIdsUsed));
+	const int GuideIndex = TUTORIAL_GUIDE_CLIENT_ID - VIRTUAL_CLIENT_ID_FIRST;
+	if(GuideIndex >= 0 && GuideIndex < VIRTUAL_CLIENT_ID_COUNT)
+		m_aVirtualClientIdsUsed[GuideIndex] = true;
 
 	for(const CBrainTeeEntity *pEntity : m_vpEntities)
 	{
@@ -442,6 +563,8 @@ void CBrainTeeManager::ReconcileVirtualClientIds()
 
 void CBrainTeeManager::ReleaseVirtualClientId(int ClientId)
 {
+	if(ClientId == TUTORIAL_GUIDE_CLIENT_ID)
+		return;
 	const int Index = ClientId - VIRTUAL_CLIENT_ID_FIRST;
 	if(Index >= 0 && Index < VIRTUAL_CLIENT_ID_COUNT)
 		m_aVirtualClientIdsUsed[Index] = false;
@@ -787,7 +910,7 @@ void CBrainTeeManager::ProcessIncome()
 			continue;
 
 		const SBrainTeeAccount *pOwner = m_Accounts.GetByLogin(pEntity->OwnerLogin());
-		const int Income = pEntity->EffectiveIncome() * (pOwner && pOwner->m_Vip ? 2 : 1);
+		const int Income = pEntity->EffectiveIncome() * (pOwner && pOwner->IsVipActive() ? 2 : 1);
 		pEntity->AddStoredIncome(Income);
 	}
 }
@@ -801,7 +924,7 @@ void CBrainTeeManager::SellBrainTee(CBrainTeeEntity *pEntity, const char *pBaseO
 
 	const int Stored = pEntity->StoredBalance();
 	const SBrainTeeAccount *pOwner = m_Accounts.GetByLogin(pBaseOwnerLogin);
-	const int SellPrice = pOwner && pOwner->m_Vip ? pEntity->EffectiveCost() : (int)(pEntity->EffectiveCost() * 0.7f);
+	const int SellPrice = pOwner && pOwner->IsVipActive() ? pEntity->EffectiveCost() : (int)(pEntity->EffectiveCost() * 0.7f);
 	const int Payout = SellPrice + Stored;
 
 	int NotifyId = NotifyClientId;
@@ -922,6 +1045,54 @@ void CBrainTeeManager::OnPlayerLoggedIn(int ClientId, const char *pLogin)
 	if(pPlayer && pPlayer->m_aTimeoutCode[0] && pAcc->m_AutoLogin)
 		m_Accounts.UpdateSessionCredentials(ClientId, m_pGameContext->Server()->ClientAddr(ClientId), pPlayer->m_aTimeoutCode);
 
+	if(ResolveJailForClient(ClientId, true) >= 0)
+		ReleaseBaseForJail(ClientId);
+
+	if(pAcc->m_TutorialStage < 3)
+	{
+		if(!pAcc->m_SavedBaseBrainTees.empty())
+		{
+			m_Accounts.SetTutorialStage(pAcc->m_aLogin, 3);
+			char aBuf[256];
+			str_format(aBuf, sizeof(aBuf), "%s, молодец, ты уже выполнил все шаги обучения!", m_pGameContext->Server()->ClientName(ClientId));
+			QueueGuideMessage(ClientId, aBuf);
+		}
+		else if(pAcc->m_TutorialStage == 0 && pAcc->m_OwnsBase && pAcc->m_BaseId >= 0)
+		{
+			AdvanceTutorialAfterBase(ClientId);
+		}
+		else if(pAcc->m_TutorialStage == 0)
+		{
+			CCharacter *pChr = m_pGameContext->GetPlayerChar(ClientId);
+			const int FreeBaseId = m_Bases.NearestFreeBaseId(pChr ? pChr->m_Pos : vec2(0, 0));
+			m_aTutorialTargetBase[ClientId] = FreeBaseId;
+			char aBuf[384];
+			if(FreeBaseId >= 0)
+			{
+				m_aTutorialWaitingForBase[ClientId] = false;
+				str_format(aBuf, sizeof(aBuf), "%s, теперь займи свободную базу. Следуй за линией из точек.", m_pGameContext->Server()->ClientName(ClientId));
+			}
+			else
+			{
+				m_aTutorialWaitingForBase[ClientId] = true;
+				str_format(aBuf, sizeof(aBuf), "%s, к сожалению, свободных баз сейчас нет. Приятного блока!", m_pGameContext->Server()->ClientName(ClientId));
+			}
+			QueueGuideMessage(ClientId, aBuf);
+		}
+		else if(pAcc->m_TutorialStage == 1)
+		{
+			char aBuf[384];
+			str_format(aBuf, sizeof(aBuf), "%s, скорее беги покупать своего первого BrainTee! Чтобы купить его, достаточно ударить его молотком.", m_pGameContext->Server()->ClientName(ClientId));
+			QueueGuideMessage(ClientId, aBuf);
+		}
+		else if(pAcc->m_TutorialStage == 2)
+		{
+			char aBuf[512];
+			str_format(aBuf, sizeof(aBuf), "%s, скорее неси BrainTee на базу и поставь его на одну из стоек.", m_pGameContext->Server()->ClientName(ClientId));
+			QueueGuideMessage(ClientId, aBuf);
+		}
+	}
+
 	if(pAcc->m_OwnsBase && pAcc->m_BaseId >= 0)
 	{
 		SyncTeamToBase(pAcc->m_aLogin);
@@ -939,6 +1110,7 @@ void CBrainTeeManager::OnTimeoutCode(int ClientId, const char *pTimeoutCode)
 		return;
 
 	const NETADDR *pAddr = m_pGameContext->Server()->ClientAddr(ClientId);
+	ResolveJailForClient(ClientId, true);
 	if(m_Accounts.IsLoggedIn(ClientId))
 	{
 		m_Accounts.UpdateSessionCredentials(ClientId, pAddr, pTimeoutCode);
@@ -1169,7 +1341,49 @@ bool CBrainTeeManager::PlaceCarriedAt(int ClientId, int BaseId, int SlotIndex)
 		return false;
 
 	m_Mount.Dismount(*this, ClientId);
+	AdvanceTutorialAfterPlacement(ClientId);
 	return true;
+}
+
+void CBrainTeeManager::ProcessGuaranteedGodSpawn()
+{
+	if(!m_pGameContext || !m_Registry.IsLoaded() || m_vSpawnPoints.empty())
+		return;
+
+	const int CurrentTick = m_pGameContext->Server()->Tick();
+	const int IntervalTicks = GUARANTEED_GOD_SPAWN_SECONDS * m_pGameContext->Server()->TickSpeed();
+	if(CurrentTick - m_LastGuaranteedGodSpawnTick < IntervalTicks)
+		return;
+
+	CPrng *pPrng = m_pGameContext->m_World.m_Core.m_pPrng;
+	if(!pPrng)
+		return;
+
+	std::vector<const SBrainTeeDefinition *> vpGods;
+	for(const SBrainTeeDefinition &Def : m_Registry.Definitions())
+	{
+		if(Def.m_Rarity == EBrainTeeRarity::BRAINROT_GOD)
+			vpGods.push_back(&Def);
+	}
+	if(vpGods.empty())
+		return;
+
+	std::vector<int> vFreeSpawns;
+	for(int i = 0; i < (int)m_vSpawnPoints.size(); i++)
+	{
+		if(!HasSpawnAt(m_vSpawnPoints[i].m_Pos))
+			vFreeSpawns.push_back(i);
+	}
+	if(vFreeSpawns.empty())
+		return;
+
+	const SBrainTeeDefinition &Def = *vpGods[pPrng->RandomBits() % vpGods.size()];
+	const int SpawnIndex = vFreeSpawns[pPrng->RandomBits() % vFreeSpawns.size()];
+	if(SpawnDefinitionAt(Def, m_vSpawnPoints[SpawnIndex].m_Pos, EBrainTeeMutation::NONE, true))
+	{
+		m_LastGuaranteedGodSpawnTick = CurrentTick;
+		m_pGameContext->CreateSoundGlobal(SOUND_CTF_RETURN);
+	}
 }
 
 void CBrainTeeManager::TryBuyAndClaim(CCharacter *pPlayer, CBrainTeeEntity *pEntity)
@@ -1199,6 +1413,7 @@ void CBrainTeeManager::TryBuyAndClaim(CCharacter *pPlayer, CBrainTeeEntity *pEnt
 	}
 
 	const int Cost = pEntity->EffectiveCost();
+	bool BoughtNow = false;
 	if(!pEntity->IsPurchased())
 	{
 		if(pAcc->m_Balance < Cost)
@@ -1212,6 +1427,7 @@ void CBrainTeeManager::TryBuyAndClaim(CCharacter *pPlayer, CBrainTeeEntity *pEnt
 		SBrainTeeAccount *pMutable = m_Accounts.GetByClient(ClientId);
 		m_Accounts.AddBalance(pMutable->m_aLogin, -Cost);
 		pEntity->SetPurchased(true);
+		BoughtNow = true;
 
 		const SBrainTeeAccount *pUpdated = m_Accounts.GetByClient(ClientId);
 		char aBuf[64];
@@ -1220,6 +1436,8 @@ void CBrainTeeManager::TryBuyAndClaim(CCharacter *pPlayer, CBrainTeeEntity *pEnt
 	}
 
 	pEntity->SetClaimed(ClientId, pAcc->m_aLogin);
+	if(BoughtNow)
+		AdvanceTutorialAfterPurchase(ClientId);
 }
 
 void CBrainTeeManager::ReleaseClaim(CBrainTeeEntity *pEntity)
@@ -1652,6 +1870,16 @@ void CBrainTeeManager::OnPlayerLogout(int ClientId)
 void CBrainTeeManager::OnPlayerDisconnect(int ClientId)
 {
 	OnPlayerLogout(ClientId);
+	if(ClientId >= 0 && ClientId < SERVER_MAX_CLIENTS)
+	{
+		m_aClientJailRecord[ClientId] = -1;
+		m_aClientJailApplied[ClientId] = false;
+		m_avTutorialMessages[ClientId].clear();
+		m_aTutorialGuideVisible[ClientId] = false;
+		m_aTutorialWaitingForBase[ClientId] = false;
+		m_aTutorialTargetBase[ClientId] = -1;
+		ReleaseTutorialLineIds(ClientId);
+	}
 }
 
 bool CBrainTeeManager::GiveMoney(int ClientId, int Amount)
@@ -1667,6 +1895,11 @@ int CBrainTeeManager::MaxUpgradeLevel() const
 	return BRAINTEE_UPGRADE_MAX_LEVEL;
 }
 
+int CBrainTeeManager::MaxHammerUpgradeLevel() const
+{
+	return BRAINTEE_HAMMER_MAX_LEVEL;
+}
+
 int CBrainTeeManager::BaseTimerUpgradeLevel(int ClientId) const
 {
 	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
@@ -1676,19 +1909,19 @@ int CBrainTeeManager::BaseTimerUpgradeLevel(int ClientId) const
 int CBrainTeeManager::HammerStrengthUpgradeLevel(int ClientId) const
 {
 	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
-	return pAcc ? BrainTeeClampUpgradeLevel(pAcc->m_HammerStrengthUpgradeLevel) : 0;
+	return pAcc ? BrainTeeClampHammerLevel(pAcc->m_HammerStrengthUpgradeLevel) : 0;
 }
 
 int CBrainTeeManager::HammerCritChanceUpgradeLevel(int ClientId) const
 {
 	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
-	return pAcc ? BrainTeeClampUpgradeLevel(pAcc->m_HammerCritChanceUpgradeLevel) : 0;
+	return pAcc ? BrainTeeClampHammerLevel(pAcc->m_HammerCritChanceUpgradeLevel) : 0;
 }
 
 int CBrainTeeManager::HammerCritPowerUpgradeLevel(int ClientId) const
 {
 	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
-	return pAcc ? BrainTeeClampUpgradeLevel(pAcc->m_HammerCritPowerUpgradeLevel) : 0;
+	return pAcc ? BrainTeeClampHammerLevel(pAcc->m_HammerCritPowerUpgradeLevel) : 0;
 }
 
 int CBrainTeeManager::BaseTimerUpgradeCostForLevel(int Level) const
@@ -1700,23 +1933,23 @@ int CBrainTeeManager::BaseTimerUpgradeCostForLevel(int Level) const
 
 int CBrainTeeManager::HammerStrengthUpgradeCostForLevel(int Level) const
 {
-	if(Level <= 0 || Level > BRAINTEE_UPGRADE_MAX_LEVEL)
+	if(Level <= 0 || Level > BRAINTEE_HAMMER_MAX_LEVEL)
 		return -1;
-	return s_aHammerStrengthUpgradeCosts[Level - 1];
+	return std::max(1, (s_aHammerStrengthUpgradeCosts[(Level - 1) / 3] + 2) / 3);
 }
 
 int CBrainTeeManager::HammerCritChanceUpgradeCostForLevel(int Level) const
 {
-	if(Level <= 0 || Level > BRAINTEE_UPGRADE_MAX_LEVEL)
+	if(Level <= 0 || Level > BRAINTEE_HAMMER_MAX_LEVEL)
 		return -1;
-	return s_aHammerCritChanceUpgradeCosts[Level - 1];
+	return std::max(1, (s_aHammerCritChanceUpgradeCosts[(Level - 1) / 3] + 2) / 3);
 }
 
 int CBrainTeeManager::HammerCritPowerUpgradeCostForLevel(int Level) const
 {
-	if(Level <= 0 || Level > BRAINTEE_UPGRADE_MAX_LEVEL)
+	if(Level <= 0 || Level > BRAINTEE_HAMMER_MAX_LEVEL)
 		return -1;
-	return s_aHammerCritPowerUpgradeCosts[Level - 1];
+	return std::max(1, (s_aHammerCritPowerUpgradeCosts[(Level - 1) / 3] + 2) / 3);
 }
 
 int CBrainTeeManager::BaseDoorCloseSecondsForLevel(int Level) const
@@ -1726,53 +1959,53 @@ int CBrainTeeManager::BaseDoorCloseSecondsForLevel(int Level) const
 
 int CBrainTeeManager::HammerStrengthPercentForLevel(int Level) const
 {
-	return BrainTeeClampUpgradeLevel(Level) * BRAINTEE_HAMMER_STRENGTH_PERCENT_PER_LEVEL;
+	return (BrainTeeClampHammerLevel(Level) * 40 + BRAINTEE_HAMMER_MAX_LEVEL / 2) / BRAINTEE_HAMMER_MAX_LEVEL;
 }
 
 int CBrainTeeManager::HammerCritChancePercentForLevel(int Level) const
 {
-	return BrainTeeClampUpgradeLevel(Level) * BRAINTEE_HAMMER_CRIT_CHANCE_PERCENT_PER_LEVEL;
+	return (BrainTeeClampHammerLevel(Level) * 20 + BRAINTEE_HAMMER_MAX_LEVEL / 2) / BRAINTEE_HAMMER_MAX_LEVEL;
 }
 
 int CBrainTeeManager::HammerCritPowerPercentForLevel(int Level) const
 {
-	return BrainTeeClampUpgradeLevel(Level) * BRAINTEE_HAMMER_CRIT_POWER_PERCENT_PER_LEVEL;
+	return (BrainTeeClampHammerLevel(Level) * 100 + BRAINTEE_HAMMER_MAX_LEVEL / 2) / BRAINTEE_HAMMER_MAX_LEVEL;
 }
 
 bool CBrainTeeManager::HasBaseShotgun(int ClientId) const
 {
 	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
-	return pAcc && pAcc->m_BaseShotgunUses > 0;
+	return pAcc && BrainTeeIsActiveUntil(pAcc->m_BaseShotgunUntil);
 }
 
 bool CBrainTeeManager::HasBaseGrenade(int ClientId) const
 {
 	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
-	return pAcc && pAcc->m_BaseGrenadeUses > 0;
+	return pAcc && BrainTeeIsActiveUntil(pAcc->m_BaseGrenadeUntil);
 }
 
 bool CBrainTeeManager::HasBaseLaser(int ClientId) const
 {
 	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
-	return pAcc && pAcc->m_BaseLaserUses > 0;
+	return pAcc && BrainTeeIsActiveUntil(pAcc->m_BaseLaserUntil);
 }
 
 bool CBrainTeeManager::BaseShotgunEnabled(int ClientId) const
 {
 	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
-	return pAcc && pAcc->m_BaseShotgunEnabled;
+	return pAcc && HasBaseShotgun(ClientId) && pAcc->m_BaseShotgunEnabled;
 }
 
 bool CBrainTeeManager::BaseGrenadeEnabled(int ClientId) const
 {
 	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
-	return pAcc && pAcc->m_BaseGrenadeEnabled;
+	return pAcc && HasBaseGrenade(ClientId) && pAcc->m_BaseGrenadeEnabled;
 }
 
 bool CBrainTeeManager::BaseLaserEnabled(int ClientId) const
 {
 	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
-	return pAcc && pAcc->m_BaseLaserEnabled;
+	return pAcc && HasBaseLaser(ClientId) && pAcc->m_BaseLaserEnabled;
 }
 
 int CBrainTeeManager::BaseShotgunUses(int ClientId) const
@@ -1882,15 +2115,49 @@ int64_t CBrainTeeManager::HammerCritPowerUntil(int ClientId) const
 	return pAcc ? pAcc->m_HammerCritPowerUntil : 0;
 }
 
+int64_t CBrainTeeManager::BaseShotgunUntil(int ClientId) const
+{
+	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
+	return pAcc ? pAcc->m_BaseShotgunUntil : 0;
+}
+
+int64_t CBrainTeeManager::BaseGrenadeUntil(int ClientId) const
+{
+	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
+	return pAcc ? pAcc->m_BaseGrenadeUntil : 0;
+}
+
+int64_t CBrainTeeManager::BaseLaserUntil(int ClientId) const
+{
+	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
+	return pAcc ? pAcc->m_BaseLaserUntil : 0;
+}
+
+int CBrainTeeManager::HammerMode(int ClientId) const
+{
+	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
+	return pAcc ? std::clamp(pAcc->m_HammerMode, 0, 2) : 0;
+}
+
+int CBrainTeeManager::HammerStrengthPurchaseCost() const
+{
+	return BRAINTEE_HAMMER_STRENGTH_PURCHASE_COST;
+}
+
+int CBrainTeeManager::HammerCritPurchaseCost() const
+{
+	return BRAINTEE_HAMMER_CRIT_PURCHASE_COST;
+}
+
 int CBrainTeeManager::BaseDoorCloseSecondsForLogin(const char *pOwnerLogin) const
 {
 	const SBrainTeeAccount *pAcc = m_Accounts.GetByLogin(pOwnerLogin);
-	return BaseDoorCloseSecondsForLevel(pAcc ? pAcc->m_BaseTimerUpgradeLevel : 0) + (pAcc && pAcc->m_Vip ? BRAINTEE_VIP_DOOR_BONUS_SECONDS : 0);
+	return BaseDoorCloseSecondsForLevel(pAcc ? pAcc->m_BaseTimerUpgradeLevel : 0) + (pAcc && pAcc->IsVipActive() ? BRAINTEE_VIP_DOOR_BONUS_SECONDS : 0);
 }
 
 float CBrainTeeManager::HammerStrengthMultiplier(int ClientId) const
 {
-	if(!BrainTeeIsActiveUntil(HammerStrengthUntil(ClientId)))
+	if(HammerMode(ClientId) != 2 || !BrainTeeIsActiveUntil(HammerStrengthUntil(ClientId)))
 		return 1.0f;
 	return 1.0f + HammerStrengthPercentForLevel(HammerStrengthUpgradeLevel(ClientId)) / 100.0f;
 }
@@ -1901,8 +2168,9 @@ float CBrainTeeManager::HammerHitMultiplier(int ClientId, bool *pCritical) const
 		*pCritical = false;
 
 	float Multiplier = HammerStrengthMultiplier(ClientId);
-	const int CritChance = BrainTeeIsActiveUntil(HammerCritChanceUntil(ClientId)) ? HammerCritChancePercentForLevel(HammerCritChanceUpgradeLevel(ClientId)) : 0;
-	const int CritPower = BrainTeeIsActiveUntil(HammerCritPowerUntil(ClientId)) ? HammerCritPowerPercentForLevel(HammerCritPowerUpgradeLevel(ClientId)) : 0;
+	const bool CritActive = HammerMode(ClientId) == 1 && BrainTeeIsActiveUntil(HammerCritChanceUntil(ClientId));
+	const int CritChance = CritActive ? HammerCritChancePercentForLevel(HammerCritChanceUpgradeLevel(ClientId)) : 0;
+	const int CritPower = CritActive ? HammerCritPowerPercentForLevel(HammerCritPowerUpgradeLevel(ClientId)) : 0;
 	if(CritChance > 0 && CritPower > 0 && rand() % 100 < CritChance)
 	{
 		if(pCritical)
@@ -1951,19 +2219,20 @@ bool CBrainTeeManager::BuyHammerStrengthUpgrade(int ClientId, std::string &Error
 		return false;
 	}
 
-	const int CurrentLevel = BrainTeeClampUpgradeLevel(pAcc->m_HammerStrengthUpgradeLevel);
-	const int NextLevel = CurrentLevel < MaxUpgradeLevel() ? CurrentLevel + 1 : CurrentLevel;
-	const int Cost = HammerStrengthUpgradeCostForLevel(NextLevel);
-	if(Cost < 0)
+	const int CurrentLevel = BrainTeeClampHammerLevel(pAcc->m_HammerStrengthUpgradeLevel);
+	const bool FirstPurchase = CurrentLevel == 0;
+	if(!FirstPurchase && !BrainTeeIsActiveUntil(pAcc->m_HammerStrengthUntil))
 	{
-		ErrorOut = "Сила хаммера уже максимального уровня";
+		ErrorOut = "Сначала продлите пассивный хаммер в инвентаре";
 		return false;
 	}
-	if(CurrentLevel >= MaxUpgradeLevel() && BrainTeeIsActiveUntil(pAcc->m_HammerStrengthUntil))
+	if(CurrentLevel >= MaxHammerUpgradeLevel())
 	{
-		ErrorOut = "Сила хаммера уже максимальна и активна";
+		ErrorOut = "Пассивная сила хаммера уже максимального уровня";
 		return false;
 	}
+	const int NextLevel = CurrentLevel + 1;
+	const int Cost = FirstPurchase ? HammerStrengthPurchaseCost() : HammerStrengthUpgradeCostForLevel(NextLevel);
 	if(!m_Accounts.SpendBalance(pAcc->m_aLogin, Cost))
 	{
 		ErrorOut = "Недостаточно монет";
@@ -1975,7 +2244,43 @@ bool CBrainTeeManager::BuyHammerStrengthUpgrade(int ClientId, std::string &Error
 		ErrorOut = "Не удалось сохранить улучшение";
 		return false;
 	}
-	m_Accounts.SetHammerStrengthUntil(pAcc->m_aLogin, BrainTeeExtendUntil(pAcc->m_HammerStrengthUntil, BRAINTEE_HAMMER_RENT_SECONDS));
+	if(FirstPurchase)
+	{
+		m_Accounts.SetHammerStrengthUntil(pAcc->m_aLogin, time_timestamp() + BRAINTEE_HAMMER_RENT_SECONDS);
+		m_Accounts.SetHammerMode(pAcc->m_aLogin, 2);
+	}
+	return true;
+}
+
+bool CBrainTeeManager::BuyHammerCrit(int ClientId, std::string &ErrorOut)
+{
+	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
+	if(!pAcc)
+	{
+		ErrorOut = "Сначала войдите в аккаунт";
+		return false;
+	}
+	if(pAcc->m_HammerCritChanceUpgradeLevel > 0 || pAcc->m_HammerCritPowerUpgradeLevel > 0)
+	{
+		ErrorOut = "Хаммер-крит уже куплен; продление находится в инвентаре";
+		return false;
+	}
+	if(!m_Accounts.SpendBalance(pAcc->m_aLogin, HammerCritPurchaseCost()))
+	{
+		ErrorOut = "Недостаточно монет";
+		return false;
+	}
+	const int64_t Until = time_timestamp() + BRAINTEE_HAMMER_RENT_SECONDS;
+	if(!m_Accounts.SetHammerCritChanceUpgradeLevel(pAcc->m_aLogin, 1) ||
+		!m_Accounts.SetHammerCritPowerUpgradeLevel(pAcc->m_aLogin, 1))
+	{
+		m_Accounts.AddBalance(pAcc->m_aLogin, HammerCritPurchaseCost());
+		ErrorOut = "Не удалось сохранить покупку";
+		return false;
+	}
+	m_Accounts.SetHammerCritChanceUntil(pAcc->m_aLogin, Until);
+	m_Accounts.SetHammerCritPowerUntil(pAcc->m_aLogin, Until);
+	m_Accounts.SetHammerMode(pAcc->m_aLogin, 1);
 	return true;
 }
 
@@ -1988,17 +2293,22 @@ bool CBrainTeeManager::BuyHammerCritChanceUpgrade(int ClientId, std::string &Err
 		return false;
 	}
 
-	const int CurrentLevel = BrainTeeClampUpgradeLevel(pAcc->m_HammerCritChanceUpgradeLevel);
-	const int NextLevel = CurrentLevel < MaxUpgradeLevel() ? CurrentLevel + 1 : CurrentLevel;
+	const int CurrentLevel = BrainTeeClampHammerLevel(pAcc->m_HammerCritChanceUpgradeLevel);
+	if(CurrentLevel <= 0)
+	{
+		ErrorOut = "Сначала купите хаммер-крит";
+		return false;
+	}
+	if(!BrainTeeIsActiveUntil(pAcc->m_HammerCritChanceUntil))
+	{
+		ErrorOut = "Сначала продлите хаммер-крит в инвентаре";
+		return false;
+	}
+	const int NextLevel = CurrentLevel + 1;
 	const int Cost = HammerCritChanceUpgradeCostForLevel(NextLevel);
 	if(Cost < 0)
 	{
 		ErrorOut = "Шанс крита хаммера уже максимального уровня";
-		return false;
-	}
-	if(CurrentLevel >= MaxUpgradeLevel() && BrainTeeIsActiveUntil(pAcc->m_HammerCritChanceUntil))
-	{
-		ErrorOut = "Шанс крита хаммера уже максимален и активен";
 		return false;
 	}
 	if(!m_Accounts.SpendBalance(pAcc->m_aLogin, Cost))
@@ -2012,7 +2322,6 @@ bool CBrainTeeManager::BuyHammerCritChanceUpgrade(int ClientId, std::string &Err
 		ErrorOut = "Не удалось сохранить улучшение";
 		return false;
 	}
-	m_Accounts.SetHammerCritChanceUntil(pAcc->m_aLogin, BrainTeeExtendUntil(pAcc->m_HammerCritChanceUntil, BRAINTEE_HAMMER_RENT_SECONDS));
 	return true;
 }
 
@@ -2025,17 +2334,22 @@ bool CBrainTeeManager::BuyHammerCritPowerUpgrade(int ClientId, std::string &Erro
 		return false;
 	}
 
-	const int CurrentLevel = BrainTeeClampUpgradeLevel(pAcc->m_HammerCritPowerUpgradeLevel);
-	const int NextLevel = CurrentLevel < MaxUpgradeLevel() ? CurrentLevel + 1 : CurrentLevel;
+	const int CurrentLevel = BrainTeeClampHammerLevel(pAcc->m_HammerCritPowerUpgradeLevel);
+	if(CurrentLevel <= 0)
+	{
+		ErrorOut = "Сначала купите хаммер-крит";
+		return false;
+	}
+	if(!BrainTeeIsActiveUntil(pAcc->m_HammerCritChanceUntil))
+	{
+		ErrorOut = "Сначала продлите хаммер-крит в инвентаре";
+		return false;
+	}
+	const int NextLevel = CurrentLevel + 1;
 	const int Cost = HammerCritPowerUpgradeCostForLevel(NextLevel);
 	if(Cost < 0)
 	{
 		ErrorOut = "Сила крита хаммера уже максимального уровня";
-		return false;
-	}
-	if(CurrentLevel >= MaxUpgradeLevel() && BrainTeeIsActiveUntil(pAcc->m_HammerCritPowerUntil))
-	{
-		ErrorOut = "Сила крита хаммера уже максимальна и активна";
 		return false;
 	}
 	if(!m_Accounts.SpendBalance(pAcc->m_aLogin, Cost))
@@ -2049,8 +2363,78 @@ bool CBrainTeeManager::BuyHammerCritPowerUpgrade(int ClientId, std::string &Erro
 		ErrorOut = "Не удалось сохранить улучшение";
 		return false;
 	}
-	m_Accounts.SetHammerCritPowerUntil(pAcc->m_aLogin, BrainTeeExtendUntil(pAcc->m_HammerCritPowerUntil, BRAINTEE_HAMMER_RENT_SECONDS));
 	return true;
+}
+
+bool CBrainTeeManager::RenewHammerStrength(int ClientId, std::string &ErrorOut)
+{
+	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
+	if(!pAcc || pAcc->m_HammerStrengthUpgradeLevel <= 0)
+	{
+		ErrorOut = "Пассивная сила хаммера ещё не куплена";
+		return false;
+	}
+	if(BrainTeeIsActiveUntil(pAcc->m_HammerStrengthUntil))
+	{
+		ErrorOut = "Пассивная сила хаммера ещё активна";
+		return false;
+	}
+	if(!m_Accounts.SpendBalance(pAcc->m_aLogin, HammerStrengthPurchaseCost()))
+	{
+		ErrorOut = "Недостаточно монет";
+		return false;
+	}
+	m_Accounts.SetHammerStrengthUntil(pAcc->m_aLogin, time_timestamp() + BRAINTEE_HAMMER_RENT_SECONDS);
+	m_Accounts.SetHammerMode(pAcc->m_aLogin, 2);
+	return true;
+}
+
+bool CBrainTeeManager::RenewHammerCrit(int ClientId, std::string &ErrorOut)
+{
+	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
+	if(!pAcc || (pAcc->m_HammerCritChanceUpgradeLevel <= 0 && pAcc->m_HammerCritPowerUpgradeLevel <= 0))
+	{
+		ErrorOut = "Хаммер-крит ещё не куплен";
+		return false;
+	}
+	if(BrainTeeIsActiveUntil(pAcc->m_HammerCritChanceUntil))
+	{
+		ErrorOut = "Хаммер-крит ещё активен";
+		return false;
+	}
+	if(!m_Accounts.SpendBalance(pAcc->m_aLogin, HammerCritPurchaseCost()))
+	{
+		ErrorOut = "Недостаточно монет";
+		return false;
+	}
+	const int64_t Until = time_timestamp() + BRAINTEE_HAMMER_RENT_SECONDS;
+	m_Accounts.SetHammerCritChanceUntil(pAcc->m_aLogin, Until);
+	m_Accounts.SetHammerCritPowerUntil(pAcc->m_aLogin, Until);
+	m_Accounts.SetHammerMode(pAcc->m_aLogin, 1);
+	return true;
+}
+
+bool CBrainTeeManager::ToggleHammerMode(int ClientId, int Mode, std::string &ErrorOut)
+{
+	SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
+	if(!pAcc)
+	{
+		ErrorOut = "Сначала войдите в аккаунт";
+		return false;
+	}
+	if(Mode == 1 && (pAcc->m_HammerCritChanceUpgradeLevel <= 0 || !BrainTeeIsActiveUntil(pAcc->m_HammerCritChanceUntil)))
+	{
+		ErrorOut = "Хаммер-крит не активен";
+		return false;
+	}
+	if(Mode == 2 && (pAcc->m_HammerStrengthUpgradeLevel <= 0 || !BrainTeeIsActiveUntil(pAcc->m_HammerStrengthUntil)))
+	{
+		ErrorOut = "Пассивная сила хаммера не активна";
+		return false;
+	}
+	if(Mode != 1 && Mode != 2)
+		return false;
+	return m_Accounts.SetHammerMode(pAcc->m_aLogin, pAcc->m_HammerMode == Mode ? 0 : Mode);
 }
 
 bool CBrainTeeManager::BuyBaseShotgun(int ClientId, std::string &ErrorOut)
@@ -2066,7 +2450,7 @@ bool CBrainTeeManager::BuyBaseShotgun(int ClientId, std::string &ErrorOut)
 		ErrorOut = "Недостаточно монет";
 		return false;
 	}
-	if(!m_Accounts.SetBaseShotgunUses(pAcc->m_aLogin, pAcc->m_BaseShotgunUses + BRAINTEE_BASE_WEAPON_USES_PER_PURCHASE))
+	if(!m_Accounts.SetBaseShotgunUntil(pAcc->m_aLogin, BrainTeeExtendUntil(pAcc->m_BaseShotgunUntil, BRAINTEE_BASE_WEAPON_RENT_SECONDS)))
 	{
 		m_Accounts.AddBalance(pAcc->m_aLogin, BRAINTEE_BASE_SHOTGUN_COST);
 		ErrorOut = "Не удалось сохранить покупку";
@@ -2089,7 +2473,7 @@ bool CBrainTeeManager::BuyBaseGrenade(int ClientId, std::string &ErrorOut)
 		ErrorOut = "Недостаточно монет";
 		return false;
 	}
-	if(!m_Accounts.SetBaseGrenadeUses(pAcc->m_aLogin, pAcc->m_BaseGrenadeUses + BRAINTEE_BASE_WEAPON_USES_PER_PURCHASE))
+	if(!m_Accounts.SetBaseGrenadeUntil(pAcc->m_aLogin, BrainTeeExtendUntil(pAcc->m_BaseGrenadeUntil, BRAINTEE_BASE_WEAPON_RENT_SECONDS)))
 	{
 		m_Accounts.AddBalance(pAcc->m_aLogin, BRAINTEE_BASE_GRENADE_COST);
 		ErrorOut = "Не удалось сохранить покупку";
@@ -2112,7 +2496,7 @@ bool CBrainTeeManager::BuyBaseLaser(int ClientId, std::string &ErrorOut)
 		ErrorOut = "Недостаточно монет";
 		return false;
 	}
-	if(!m_Accounts.SetBaseLaserUses(pAcc->m_aLogin, pAcc->m_BaseLaserUses + BRAINTEE_BASE_WEAPON_USES_PER_PURCHASE))
+	if(!m_Accounts.SetBaseLaserUntil(pAcc->m_aLogin, BrainTeeExtendUntil(pAcc->m_BaseLaserUntil, BRAINTEE_BASE_WEAPON_RENT_SECONDS)))
 	{
 		m_Accounts.AddBalance(pAcc->m_aLogin, BRAINTEE_BASE_LASER_COST);
 		ErrorOut = "Не удалось сохранить покупку";
@@ -2195,7 +2579,7 @@ bool CBrainTeeManager::BuyModeratorWithRubles(int ClientId, std::string &ErrorOu
 	}
 	if(!m_Accounts.SpendRubles(pAcc->m_aLogin, BRAINTEE_DONATE_MODERATOR_RUBLES))
 	{
-		ErrorOut = "Not enough rubles";
+		ErrorOut = "Not enough DDubles";
 		return false;
 	}
 	if(!m_Accounts.SetRconRole(pAcc->m_aLogin, EBrainTeeAccountRole::MODERATOR))
@@ -2218,7 +2602,7 @@ bool CBrainTeeManager::BuyDoorTokenWithRubles(int ClientId, std::string &ErrorOu
 	}
 	if(!m_Accounts.SpendRubles(pAcc->m_aLogin, BRAINTEE_DONATE_DOOR_TOKEN_RUBLES))
 	{
-		ErrorOut = "Not enough rubles";
+		ErrorOut = "Not enough DDubles";
 		return false;
 	}
 	if(!m_Accounts.AddDoorTokens(pAcc->m_aLogin, 1))
@@ -2238,23 +2622,51 @@ bool CBrainTeeManager::BuyVipWithRubles(int ClientId, std::string &ErrorOut)
 		ErrorOut = "Login first";
 		return false;
 	}
-	if(pAcc->m_Vip)
+	if(pAcc->IsVipActive())
 	{
 		ErrorOut = "VIP already active";
 		return false;
 	}
 	if(!m_Accounts.SpendRubles(pAcc->m_aLogin, BRAINTEE_DONATE_VIP_RUBLES))
 	{
-		ErrorOut = "Not enough rubles";
+		ErrorOut = "Not enough DDubles";
 		return false;
 	}
-	if(!m_Accounts.SetVip(pAcc->m_aLogin, true))
+	if(!m_Accounts.SetVipUntil(pAcc->m_aLogin, time_timestamp() + BRAINTEE_VIP_SECONDS))
 	{
 		m_Accounts.AddRubles(pAcc->m_aLogin, BRAINTEE_DONATE_VIP_RUBLES);
 		ErrorOut = "Failed to grant VIP";
 		return false;
 	}
 	m_Accounts.SetVipPrefixEnabled(pAcc->m_aLogin, true);
+	return true;
+}
+
+bool CBrainTeeManager::BuyUnjailWithRubles(int ClientId, std::string &ErrorOut)
+{
+	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
+	if(!pAcc)
+	{
+		ErrorOut = "Login first";
+		return false;
+	}
+	if(JailUntil(ClientId) <= time_timestamp())
+	{
+		ErrorOut = "You are not jailed";
+		return false;
+	}
+	char aLogin[sizeof(pAcc->m_aLogin)];
+	str_copy(aLogin, pAcc->m_aLogin);
+	if(!m_Accounts.SpendRubles(aLogin, BRAINTEE_DONATE_UNJAIL_RUBLES))
+	{
+		ErrorOut = "Not enough DDubles";
+		return false;
+	}
+	if(!UnjailPlayer(ClientId, ErrorOut))
+	{
+		m_Accounts.AddRubles(aLogin, BRAINTEE_DONATE_UNJAIL_RUBLES);
+		return false;
+	}
 	return true;
 }
 
@@ -2301,8 +2713,24 @@ bool CBrainTeeManager::BuyServerLuckWithRubles(int ClientId, int Multiplier, std
 		return false;
 	}
 
-	const int Cost = ServerLuckRublesCost(Multiplier);
-	if(!Cost)
+	const int CurrentMultiplier = ServerLuckMultiplier();
+	if(CurrentMultiplier >= 6)
+	{
+		ErrorOut = "Maximum server luck already active";
+		return false;
+	}
+
+	const int ExpectedMultiplier = CurrentMultiplier > 1 ? CurrentMultiplier + 1 : 2;
+	if(Multiplier != ExpectedMultiplier)
+	{
+		ErrorOut = "Buy the next luck tier first";
+		return false;
+	}
+
+	const int TargetCost = ServerLuckRublesCost(Multiplier);
+	const int CurrentCost = CurrentMultiplier > 1 ? ServerLuckRublesCost(CurrentMultiplier) : 0;
+	const int Cost = TargetCost - CurrentCost;
+	if(Cost <= 0)
 	{
 		ErrorOut = "Unknown luck tier";
 		return false;
@@ -2310,12 +2738,28 @@ bool CBrainTeeManager::BuyServerLuckWithRubles(int ClientId, int Multiplier, std
 
 	if(!m_Accounts.SpendRubles(pAcc->m_aLogin, Cost))
 	{
-		ErrorOut = "Not enough rubles";
+		ErrorOut = "Not enough DDubles";
 		return false;
 	}
 
-	ActivateServerLuck(Multiplier, BRAINTEE_SERVER_LUCK_SECONDS / 60);
+	if(CurrentMultiplier == 1)
+		ActivateServerLuck(Multiplier, BRAINTEE_SERVER_LUCK_SECONDS / 60);
+	else
+	{
+		m_LuckMultiplier = Multiplier;
+		m_Spawner.SetLuckMultiplier(m_LuckMultiplier);
+	}
 	return true;
+}
+
+int CBrainTeeManager::GuaranteedGodSpawnSecondsLeft() const
+{
+	if(!m_pGameContext)
+		return GUARANTEED_GOD_SPAWN_SECONDS;
+	const int TickSpeed = std::max(1, m_pGameContext->Server()->TickSpeed());
+	const int ElapsedTicks = m_pGameContext->Server()->Tick() - m_LastGuaranteedGodSpawnTick;
+	const int RemainingTicks = std::max(0, GUARANTEED_GOD_SPAWN_SECONDS * TickSpeed - ElapsedTicks);
+	return (RemainingTicks + TickSpeed - 1) / TickSpeed;
 }
 
 bool CBrainTeeManager::ToggleBaseShotgunEnabled(int ClientId, std::string &ErrorOut)
@@ -2326,7 +2770,7 @@ bool CBrainTeeManager::ToggleBaseShotgunEnabled(int ClientId, std::string &Error
 		ErrorOut = "Сначала войдите в аккаунт";
 		return false;
 	}
-	if(pAcc->m_BaseShotgunUses <= 0)
+	if(!HasBaseShotgun(ClientId))
 	{
 		ErrorOut = "Сначала купите дробовик для базы";
 		return false;
@@ -2342,7 +2786,7 @@ bool CBrainTeeManager::ToggleBaseGrenadeEnabled(int ClientId, std::string &Error
 		ErrorOut = "Сначала войдите в аккаунт";
 		return false;
 	}
-	if(pAcc->m_BaseGrenadeUses <= 0)
+	if(!HasBaseGrenade(ClientId))
 	{
 		ErrorOut = "Сначала купите гранатомёт для базы";
 		return false;
@@ -2358,7 +2802,7 @@ bool CBrainTeeManager::ToggleBaseLaserEnabled(int ClientId, std::string &ErrorOu
 		ErrorOut = "Сначала войдите в аккаунт";
 		return false;
 	}
-	if(pAcc->m_BaseLaserUses <= 0)
+	if(!HasBaseLaser(ClientId))
 	{
 		ErrorOut = "Сначала купите лазер для базы";
 		return false;
@@ -2411,9 +2855,9 @@ void CBrainTeeManager::UpdateBaseWeaponLoadout(int ClientId)
 	const int BaseId = m_Bases.BaseIdAt(pChr->m_Pos);
 	const bool InAccessibleBase = BaseId >= 0 && m_Bases.CanUseBase(BaseId, pAcc->m_aLogin);
 
-	const bool WantShotgun = pAcc && pAcc->m_BaseShotgunUses > 0 && pAcc->m_BaseShotgunEnabled;
-	const bool WantGrenade = pAcc && pAcc->m_BaseGrenadeUses > 0 && pAcc->m_BaseGrenadeEnabled;
-	const bool WantLaser = pAcc && pAcc->m_BaseLaserUses > 0 && pAcc->m_BaseLaserEnabled;
+	const bool WantShotgun = BrainTeeIsActiveUntil(pAcc->m_BaseShotgunUntil) && pAcc->m_BaseShotgunEnabled;
+	const bool WantGrenade = BrainTeeIsActiveUntil(pAcc->m_BaseGrenadeUntil) && pAcc->m_BaseGrenadeEnabled;
+	const bool WantLaser = BrainTeeIsActiveUntil(pAcc->m_BaseLaserUntil) && pAcc->m_BaseLaserEnabled;
 
 	const struct
 	{
@@ -2434,13 +2878,15 @@ void CBrainTeeManager::UpdateBaseWeaponLoadout(int ClientId)
 			{
 				pChr->GiveWeapon(WeaponInfo.m_Weapon);
 				pChr->SetBaseAutoWeapon(WeaponInfo.m_Weapon, true);
-				if(WeaponInfo.m_Weapon == WEAPON_SHOTGUN)
-					m_Accounts.SetBaseShotgunUses(pAcc->m_aLogin, pAcc->m_BaseShotgunUses - 1);
-				else if(WeaponInfo.m_Weapon == WEAPON_GRENADE)
-					m_Accounts.SetBaseGrenadeUses(pAcc->m_aLogin, pAcc->m_BaseGrenadeUses - 1);
-				else if(WeaponInfo.m_Weapon == WEAPON_LASER)
-					m_Accounts.SetBaseLaserUses(pAcc->m_aLogin, pAcc->m_BaseLaserUses - 1);
 			}
+		}
+	}
+	for(const auto &WeaponInfo : aWeapons)
+	{
+		if((!InAccessibleBase || !WeaponInfo.m_Wanted) && pChr->HasBaseAutoWeapon(WeaponInfo.m_Weapon))
+		{
+			pChr->GiveWeapon(WeaponInfo.m_Weapon, true);
+			pChr->SetBaseAutoWeapon(WeaponInfo.m_Weapon, false);
 		}
 	}
 
@@ -2449,6 +2895,8 @@ void CBrainTeeManager::UpdateBaseWeaponLoadout(int ClientId)
 	const bool CanUseHeli = BrainTeeIsActiveUntil(pAcc->m_WeaponHeliUntil) && pAcc->m_WeaponHeliEnabled;
 	const bool CanUseGorgone = BrainTeeIsActiveUntil(pAcc->m_WeaponGorgoneUntil) && pAcc->m_WeaponGorgoneEnabled;
 	const bool CanUseTelekinesis = BrainTeeIsActiveUntil(pAcc->m_WeaponTelekinesisUntil) && pAcc->m_WeaponTelekinesisEnabled;
+	const bool HasAdminTelekinesis = pAcc->m_RconRole == EBrainTeeAccountRole::HEADADMIN ||
+		m_pGameContext->Server()->GetAuthedState(ClientId) == AUTHED_ADMIN;
 	const bool WantVacuum = InAccessibleBase && CanUseVacuum;
 	const bool WantSwapper = InAccessibleBase && CanUseSwapper;
 	const bool WantHeli = InAccessibleBase && CanUseHeli;
@@ -2472,7 +2920,7 @@ void CBrainTeeManager::UpdateBaseWeaponLoadout(int ClientId)
 
 	if(WantTelekinesis && !pChr->HasTelekinesisWeapon())
 		pChr->GiveTelekinesisWeapon(false);
-	else if(!CanUseTelekinesis && pChr->HasTelekinesisWeapon())
+	else if(!CanUseTelekinesis && !HasAdminTelekinesis && pChr->HasTelekinesisWeapon())
 		pChr->GiveTelekinesisWeapon(true);
 
 	CPlayer *pPlayer = m_pGameContext->m_apPlayers[ClientId];
@@ -2642,6 +3090,9 @@ void CBrainTeeManager::OnBaseClaimed(const char *pOwnerLogin, int BaseId)
 
 	SyncTeamToBase(pOwnerLogin);
 	LoadBaseBrainTees(pOwnerLogin, BaseId);
+	const int ClientId = m_Accounts.FindClientByLogin(pOwnerLogin);
+	if(ClientId >= 0)
+		AdvanceTutorialAfterBase(ClientId);
 }
 
 void CBrainTeeManager::ProcessPeriodicPersist()
@@ -2666,11 +3117,9 @@ void CBrainTeeManager::ProcessServerLuck()
 {
 	if(!BrainTeeIsActiveUntil(m_LuckUntil))
 	{
-		if(m_LuckMultiplier != 1)
-		{
-			m_LuckMultiplier = 1;
-			m_Spawner.SetLuckMultiplier(1);
-		}
+		m_LuckMultiplier = 1;
+		m_LuckUntil = 0;
+		m_Spawner.SetLuckMultiplier(1);
 		return;
 	}
 
@@ -2745,6 +3194,533 @@ void CBrainTeeManager::ProcessHoverInfo()
 	}
 }
 
+void CBrainTeeManager::LoadTutorialIps()
+{
+	m_TutorialSeenIps.clear();
+	if(!m_pGameContext || !m_pGameContext->Storage())
+		return;
+	IOHANDLE File = m_pGameContext->Storage()->OpenFile(BRAINTEE_TUTORIAL_IP_FILE, IOFLAG_READ, IStorage::TYPE_SAVE);
+	if(!File)
+		return;
+	char *pData = io_read_all_str(File);
+	io_close(File);
+	if(!pData)
+		return;
+	std::istringstream Input(pData);
+	std::string Ip;
+	while(Input >> Ip)
+		m_TutorialSeenIps.insert(Ip);
+	free(pData);
+}
+
+bool CBrainTeeManager::SaveTutorialIps() const
+{
+	if(!m_pGameContext || !m_pGameContext->Storage())
+		return false;
+	IOHANDLE File = m_pGameContext->Storage()->OpenFile(BRAINTEE_TUTORIAL_IP_FILE, IOFLAG_WRITE, IStorage::TYPE_SAVE);
+	if(!File)
+		return false;
+	for(const std::string &Ip : m_TutorialSeenIps)
+	{
+		io_write(File, Ip.c_str(), Ip.size());
+		io_write(File, "\n", 1);
+	}
+	io_close(File);
+	return true;
+}
+
+void CBrainTeeManager::QueueGuideMessage(int ClientId, const char *pMessage)
+{
+	if(ClientId < 0 || ClientId >= SERVER_MAX_CLIENTS || !pMessage || !pMessage[0])
+		return;
+	m_avTutorialMessages[ClientId].emplace_back(pMessage);
+	m_aTutorialGuideVisible[ClientId] = true;
+	if(m_aTutorialNextMessageTick[ClientId] <= m_pGameContext->Server()->Tick())
+		m_aTutorialNextMessageTick[ClientId] = m_pGameContext->Server()->Tick() + m_pGameContext->Server()->TickSpeed();
+}
+
+void CBrainTeeManager::OnPlayerEnter(int ClientId)
+{
+	if(!m_pGameContext || ClientId < 0 || ClientId >= SERVER_MAX_CLIENTS || !m_pGameContext->m_apPlayers[ClientId])
+		return;
+	char aIp[48];
+	BrainTeeFormatClientIp(m_pGameContext->Server()->ClientAddr(ClientId), aIp, sizeof(aIp));
+	if(!aIp[0] || !m_TutorialSeenIps.insert(aIp).second)
+		return;
+	SaveTutorialIps();
+	char aBuf[256];
+	str_format(aBuf, sizeof(aBuf), "Привет, %s! Зарегистрируйся или войди в свой аккаунт: /register или /login.", m_pGameContext->Server()->ClientName(ClientId));
+	QueueGuideMessage(ClientId, aBuf);
+}
+
+void CBrainTeeManager::AdvanceTutorialAfterBase(int ClientId)
+{
+	SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
+	if(!pAcc || pAcc->m_TutorialStage != 0)
+		return;
+	char aLogin[sizeof(pAcc->m_aLogin)];
+	str_copy(aLogin, pAcc->m_aLogin);
+	m_Accounts.SetTutorialStage(aLogin, 1);
+	m_aTutorialTargetBase[ClientId] = -1;
+	m_aTutorialWaitingForBase[ClientId] = false;
+	ReleaseTutorialLineIds(ClientId);
+	char aBuf[384];
+	str_format(aBuf, sizeof(aBuf), "%s, скорее беги покупать своего первого BrainTee! Чтобы купить его, достаточно ударить его молотком.", m_pGameContext->Server()->ClientName(ClientId));
+	QueueGuideMessage(ClientId, aBuf);
+}
+
+void CBrainTeeManager::AdvanceTutorialAfterPurchase(int ClientId)
+{
+	SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
+	if(!pAcc || pAcc->m_TutorialStage != 1)
+		return;
+	char aLogin[sizeof(pAcc->m_aLogin)];
+	str_copy(aLogin, pAcc->m_aLogin);
+	m_Accounts.SetTutorialStage(aLogin, 2);
+	char aBuf[512];
+	str_format(aBuf, sizeof(aBuf), "%s, скорее неси его на базу! Другие игроки не смогут его забрать, пока не убьют тебя. Поставь BrainTee на одну из стоек своей базы.", m_pGameContext->Server()->ClientName(ClientId));
+	QueueGuideMessage(ClientId, aBuf);
+}
+
+void CBrainTeeManager::AdvanceTutorialAfterPlacement(int ClientId)
+{
+	SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
+	if(!pAcc || pAcc->m_TutorialStage != 2)
+		return;
+	char aLogin[sizeof(pAcc->m_aLogin)];
+	str_copy(aLogin, pAcc->m_aLogin);
+	m_Accounts.SetTutorialStage(aLogin, 3);
+	char aBuf[256];
+	str_format(aBuf, sizeof(aBuf), "%s, молодец, ты прошёл обучение!", m_pGameContext->Server()->ClientName(ClientId));
+	QueueGuideMessage(ClientId, aBuf);
+}
+
+void CBrainTeeManager::ProcessTutorials()
+{
+	if(!m_pGameContext)
+		return;
+	const int CurrentTick = m_pGameContext->Server()->Tick();
+	const int TickSpeed = m_pGameContext->Server()->TickSpeed();
+	for(int ClientId = 0; ClientId < SERVER_MAX_CLIENTS; ClientId++)
+	{
+		if(!m_pGameContext->m_apPlayers[ClientId])
+			continue;
+		SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
+		if(pAcc && pAcc->m_TutorialStage == 0 && CurrentTick % TickSpeed == 0)
+		{
+			CCharacter *pChr = m_pGameContext->GetPlayerChar(ClientId);
+			const vec2 Pos = pChr ? pChr->m_Pos : vec2(0, 0);
+			const int FreeBaseId = m_Bases.NearestFreeBaseId(Pos);
+			m_aTutorialTargetBase[ClientId] = FreeBaseId;
+			if(FreeBaseId >= 0 && m_aTutorialWaitingForBase[ClientId])
+			{
+				m_aTutorialWaitingForBase[ClientId] = false;
+				char aBuf[256];
+				str_format(aBuf, sizeof(aBuf), "%s, появилась свободная база! Скорее займи её.", m_pGameContext->Server()->ClientName(ClientId));
+				QueueGuideMessage(ClientId, aBuf);
+			}
+			else if(FreeBaseId < 0)
+				m_aTutorialWaitingForBase[ClientId] = true;
+		}
+
+		if(!m_avTutorialMessages[ClientId].empty() && CurrentTick >= m_aTutorialNextMessageTick[ClientId])
+		{
+			CNetMsg_Sv_Chat Msg;
+			Msg.m_Team = 0;
+			Msg.m_ClientId = TUTORIAL_GUIDE_CLIENT_ID;
+			Msg.m_pMessage = m_avTutorialMessages[ClientId].front().c_str();
+			m_pGameContext->Server()->SendPackMsg(&Msg, MSGFLAG_VITAL | MSGFLAG_NORECORD, ClientId);
+			m_avTutorialMessages[ClientId].erase(m_avTutorialMessages[ClientId].begin());
+			m_aTutorialNextMessageTick[ClientId] = CurrentTick + TickSpeed;
+		}
+		if(m_avTutorialMessages[ClientId].empty() && (!pAcc || pAcc->m_TutorialStage >= 3))
+			m_aTutorialGuideVisible[ClientId] = false;
+	}
+}
+
+void CBrainTeeManager::ReleaseTutorialLineIds(int ClientId)
+{
+	if(!m_pGameContext || ClientId < 0 || ClientId >= SERVER_MAX_CLIENTS)
+		return;
+	for(std::optional<int> &SnapId : m_aaTutorialLineSnapIds[ClientId])
+	{
+		if(SnapId.has_value())
+			m_pGameContext->Server()->SnapFreeId(SnapId.value());
+		SnapId.reset();
+	}
+}
+
+void CBrainTeeManager::SnapTutorial(int ClientId)
+{
+	if(!m_pGameContext || ClientId < 0 || ClientId >= SERVER_MAX_CLIENTS || !m_pGameContext->m_apPlayers[ClientId])
+		return;
+	if(m_aTutorialGuideVisible[ClientId] && m_pGameContext->Server()->ClientSlotEmpty(TUTORIAL_GUIDE_CLIENT_ID))
+	{
+		CNetObj_ClientInfo ClientInfo = {};
+		BrainTeeSnapStrToInts(ClientInfo.m_aName, std::size(ClientInfo.m_aName), "Гид");
+		BrainTeeSnapStrToInts(ClientInfo.m_aClan, std::size(ClientInfo.m_aClan), "Обучение");
+		BrainTeeSnapStrToInts(ClientInfo.m_aSkin, std::size(ClientInfo.m_aSkin), "default");
+		ClientInfo.m_Country = 0;
+		ClientInfo.m_UseCustomColor = 0;
+		m_pGameContext->Server()->SnapNewItem(TUTORIAL_GUIDE_CLIENT_ID, ClientInfo);
+	}
+
+	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
+	if(!pAcc || pAcc->m_TutorialStage != 0 || m_aTutorialTargetBase[ClientId] < 0)
+		return;
+	const SBrainTeeBase *pBase = m_Bases.GetBase(m_aTutorialTargetBase[ClientId]);
+	CCharacter *pChr = m_pGameContext->GetPlayerChar(ClientId);
+	if(!pBase || pBase->m_aOwnerLogin[0] || !pChr)
+		return;
+
+	const vec2 From = pChr->m_Pos;
+	const vec2 To = pBase->m_AnchorPos;
+	const float Distance = distance(From, To);
+	const int NumPoints = std::clamp((int)std::ceil(Distance / 32.0f), 2, TUTORIAL_LINE_MAX_POINTS);
+	for(int i = 0; i < NumPoints; i++)
+	{
+		std::optional<int> &SnapId = m_aaTutorialLineSnapIds[ClientId][i];
+		if(!SnapId.has_value())
+			SnapId = m_pGameContext->Server()->SnapNewId();
+		if(!SnapId.has_value())
+			continue;
+		const vec2 Pos = mix(From, To, (i + 1.0f) / NumPoints);
+		BrainTeeSnapTutorialPoint(m_pGameContext, ClientId, SnapId.value(), Pos);
+	}
+}
+
+void CBrainTeeManager::LoadJails()
+{
+	m_vJails.clear();
+	if(!m_pGameContext || !m_pGameContext->Storage())
+		return;
+
+	IOHANDLE File = m_pGameContext->Storage()->OpenFile(BRAINTEE_JAIL_FILE, IOFLAG_READ, IStorage::TYPE_SAVE);
+	if(!File)
+		return;
+	char *pData = io_read_all_str(File);
+	io_close(File);
+	if(!pData)
+		return;
+
+	std::istringstream Input(pData);
+	std::string Line;
+	const int64_t Now = time_timestamp();
+	while(std::getline(Input, Line))
+	{
+		std::istringstream Row(Line);
+		SJailRecord Record;
+		std::string Login;
+		std::string Ip;
+		std::string TimeoutDigits;
+		if(!(Row >> Record.m_Until >> Login >> Ip >> TimeoutDigits) || Record.m_Until <= Now)
+			continue;
+		std::string Reason;
+		std::getline(Row >> std::ws, Reason);
+		if(Login != "-")
+			str_copy(Record.m_aLogin, Login.c_str());
+		if(Ip != "-")
+			str_copy(Record.m_aIp, Ip.c_str());
+		if(TimeoutDigits != "-")
+			str_copy(Record.m_aTimeoutDigits, TimeoutDigits.c_str());
+		if(!Reason.empty())
+			str_copy(Record.m_aReason, Reason.c_str());
+		if(Record.m_aLogin[0] || Record.m_aIp[0] || Record.m_aTimeoutDigits[0])
+			m_vJails.push_back(Record);
+	}
+	free(pData);
+	log_info("braintee", "loaded %d active jail records", (int)m_vJails.size());
+}
+
+bool CBrainTeeManager::SaveJails() const
+{
+	if(!m_pGameContext || !m_pGameContext->Storage())
+		return false;
+	IOHANDLE File = m_pGameContext->Storage()->OpenFile(BRAINTEE_JAIL_FILE, IOFLAG_WRITE, IStorage::TYPE_SAVE);
+	if(!File)
+		return false;
+	for(const SJailRecord &Record : m_vJails)
+	{
+		if(Record.m_Until <= time_timestamp())
+			continue;
+		char aReason[sizeof(Record.m_aReason)];
+		str_copy(aReason, Record.m_aReason[0] ? Record.m_aReason : "Причина не указана");
+		for(int i = 0; aReason[i]; i++)
+		{
+			if(aReason[i] == '\r' || aReason[i] == '\n' || aReason[i] == '\t')
+				aReason[i] = ' ';
+		}
+		char aLine[512];
+		str_format(aLine, sizeof(aLine), "%lld %s %s %s %s\n", (long long)Record.m_Until,
+			Record.m_aLogin[0] ? Record.m_aLogin : "-",
+			Record.m_aIp[0] ? Record.m_aIp : "-",
+			Record.m_aTimeoutDigits[0] ? Record.m_aTimeoutDigits : "-", aReason);
+		io_write(File, aLine, str_length(aLine));
+	}
+	io_close(File);
+	return true;
+}
+
+int CBrainTeeManager::ResolveJailForClient(int ClientId, bool UpdateIdentity)
+{
+	if(!m_pGameContext || ClientId < 0 || ClientId >= SERVER_MAX_CLIENTS ||
+		!m_pGameContext->m_apPlayers[ClientId] || m_pGameContext->Server()->ClientSlotEmpty(ClientId))
+		return -1;
+
+	char aLogin[64] = "";
+	char aIp[48] = "";
+	char aTimeoutDigits[64] = "";
+	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
+	if(pAcc)
+		str_copy(aLogin, pAcc->m_aLogin);
+	BrainTeeFormatClientIp(m_pGameContext->Server()->ClientAddr(ClientId), aIp, sizeof(aIp));
+	BrainTeeTimeoutDigits(m_pGameContext->m_apPlayers[ClientId]->m_aTimeoutCode, aTimeoutDigits, sizeof(aTimeoutDigits));
+
+	int RecordIndex = m_aClientJailRecord[ClientId];
+	if(RecordIndex < 0 || RecordIndex >= (int)m_vJails.size() || m_vJails[RecordIndex].m_Until <= time_timestamp())
+	{
+		RecordIndex = -1;
+		for(int i = 0; i < (int)m_vJails.size(); i++)
+		{
+			const SJailRecord &Record = m_vJails[i];
+			if(Record.m_Until <= time_timestamp())
+				continue;
+			const bool LoginMatch = aLogin[0] && Record.m_aLogin[0] && str_comp(aLogin, Record.m_aLogin) == 0;
+			const bool IpMatch = aIp[0] && Record.m_aIp[0] && str_comp(aIp, Record.m_aIp) == 0;
+			const bool TimeoutMatch = aTimeoutDigits[0] && Record.m_aTimeoutDigits[0] && str_comp(aTimeoutDigits, Record.m_aTimeoutDigits) == 0;
+			if(LoginMatch || IpMatch || TimeoutMatch)
+			{
+				RecordIndex = i;
+				break;
+			}
+		}
+		m_aClientJailRecord[ClientId] = RecordIndex;
+	}
+	if(RecordIndex < 0)
+		return -1;
+
+	if(UpdateIdentity)
+	{
+		SJailRecord &Record = m_vJails[RecordIndex];
+		const bool SameIp = Record.m_aIp[0] && aIp[0] && str_comp(Record.m_aIp, aIp) == 0;
+		// Different accounts on the same IP are one jail group, not evasion.
+		// A changed IP matched by account or /timeout still extends the term.
+		const bool Mismatch = !SameIp && (
+			(Record.m_aLogin[0] && aLogin[0] && str_comp(Record.m_aLogin, aLogin) != 0) ||
+			(Record.m_aIp[0] && aIp[0] && str_comp(Record.m_aIp, aIp) != 0) ||
+			(Record.m_aTimeoutDigits[0] && aTimeoutDigits[0] && str_comp(Record.m_aTimeoutDigits, aTimeoutDigits) != 0));
+		bool Changed = false;
+		if(aLogin[0] && (!Record.m_aLogin[0] || !SameIp) && str_comp(Record.m_aLogin, aLogin) != 0)
+		{
+			str_copy(Record.m_aLogin, aLogin);
+			Changed = true;
+		}
+		if(aIp[0] && str_comp(Record.m_aIp, aIp) != 0)
+		{
+			str_copy(Record.m_aIp, aIp);
+			Changed = true;
+		}
+		if(aTimeoutDigits[0] && (!Record.m_aTimeoutDigits[0] || !SameIp) && str_comp(Record.m_aTimeoutDigits, aTimeoutDigits) != 0)
+		{
+			str_copy(Record.m_aTimeoutDigits, aTimeoutDigits);
+			Changed = true;
+		}
+		if(Mismatch)
+		{
+			Record.m_Until += BRAINTEE_JAIL_EVASION_SECONDS;
+			m_pGameContext->SendChatTarget(ClientId, "Jail evasion detected: +1 hour");
+			Changed = true;
+		}
+		if(Changed)
+			SaveJails();
+	}
+	return RecordIndex;
+}
+
+void CBrainTeeManager::ReleaseBaseForJail(int ClientId)
+{
+	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
+	if(!pAcc || !pAcc->m_OwnsBase || pAcc->m_BaseId < 0)
+		return;
+	char aLogin[sizeof(pAcc->m_aLogin)];
+	str_copy(aLogin, pAcc->m_aLogin);
+	const int BaseId = pAcc->m_BaseId;
+	PersistBaseInventory(aLogin);
+	ClearRuntimeBase(BaseId, aLogin);
+	m_Bases.ReleaseBase(BaseId);
+	m_Accounts.ClearBaseOwnership(aLogin);
+}
+
+bool CBrainTeeManager::JailPlayer(int ClientId, int Hours, const char *pReason, std::string &ErrorOut)
+{
+	if(!m_pGameContext || ClientId < 0 || ClientId >= SERVER_MAX_CLIENTS || !m_pGameContext->m_apPlayers[ClientId])
+	{
+		ErrorOut = "Player not found";
+		return false;
+	}
+	if(m_vJailSpawns.empty())
+	{
+		ErrorOut = "Map has no jail tile 200";
+		return false;
+	}
+	Hours = std::clamp(Hours, 1, 24 * 365);
+	int RecordIndex = ResolveJailForClient(ClientId, false);
+	if(RecordIndex < 0)
+	{
+		SJailRecord Record;
+		m_vJails.push_back(Record);
+		RecordIndex = (int)m_vJails.size() - 1;
+		m_aClientJailRecord[ClientId] = RecordIndex;
+	}
+	SJailRecord &Record = m_vJails[RecordIndex];
+	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
+	if(pAcc)
+		str_copy(Record.m_aLogin, pAcc->m_aLogin);
+	BrainTeeFormatClientIp(m_pGameContext->Server()->ClientAddr(ClientId), Record.m_aIp, sizeof(Record.m_aIp));
+	BrainTeeTimeoutDigits(m_pGameContext->m_apPlayers[ClientId]->m_aTimeoutCode, Record.m_aTimeoutDigits, sizeof(Record.m_aTimeoutDigits));
+	str_copy(Record.m_aReason, pReason && pReason[0] ? pReason : "Причина не указана");
+	Record.m_Until = std::max<int64_t>(Record.m_Until, time_timestamp()) + (int64_t)Hours * 60 * 60;
+	SaveJails();
+
+	// The ID only selects an IP. Jail every connected player sharing it.
+	for(int OtherId = 0; OtherId < SERVER_MAX_CLIENTS; OtherId++)
+	{
+		if(!m_pGameContext->m_apPlayers[OtherId] || m_pGameContext->Server()->ClientSlotEmpty(OtherId))
+			continue;
+		char aOtherIp[48];
+		BrainTeeFormatClientIp(m_pGameContext->Server()->ClientAddr(OtherId), aOtherIp, sizeof(aOtherIp));
+		if(str_comp(aOtherIp, Record.m_aIp) != 0)
+			continue;
+		m_aClientJailRecord[OtherId] = RecordIndex;
+		m_aClientJailApplied[OtherId] = true;
+		ReleaseBaseForJail(OtherId);
+		CPlayer *pPlayer = m_pGameContext->m_apPlayers[OtherId];
+		pPlayer->KillCharacter(WEAPON_GAME);
+		pPlayer->Respawn();
+	}
+	return true;
+}
+
+bool CBrainTeeManager::UnjailPlayer(int ClientId, std::string &ErrorOut)
+{
+	const int RecordIndex = ResolveJailForClient(ClientId, false);
+	if(RecordIndex < 0)
+	{
+		ErrorOut = "Player is not jailed";
+		return false;
+	}
+	bool aReleasedClients[SERVER_MAX_CLIENTS] = {};
+	for(int OtherId = 0; OtherId < SERVER_MAX_CLIENTS; OtherId++)
+	{
+		if(m_pGameContext->m_apPlayers[OtherId] && ResolveJailForClient(OtherId, false) == RecordIndex)
+			aReleasedClients[OtherId] = true;
+	}
+	m_vJails.erase(m_vJails.begin() + RecordIndex);
+	std::fill(std::begin(m_aClientJailRecord), std::end(m_aClientJailRecord), -1);
+	SaveJails();
+	for(int OtherId = 0; OtherId < SERVER_MAX_CLIENTS; OtherId++)
+	{
+		if(!aReleasedClients[OtherId])
+			continue;
+		m_aClientJailApplied[OtherId] = false;
+		CPlayer *pPlayer = m_pGameContext->m_apPlayers[OtherId];
+		pPlayer->KillCharacter(WEAPON_GAME);
+		pPlayer->Respawn();
+	}
+	return true;
+}
+
+int64_t CBrainTeeManager::JailUntil(int ClientId)
+{
+	const int RecordIndex = ResolveJailForClient(ClientId, false);
+	return RecordIndex >= 0 ? m_vJails[RecordIndex].m_Until : 0;
+}
+
+bool CBrainTeeManager::JailSpawnForClient(int ClientId, vec2 &SpawnPos)
+{
+	if(m_vJailSpawns.empty() || ResolveJailForClient(ClientId, false) < 0)
+		return false;
+	const int Index = (m_pGameContext->Server()->Tick() + ClientId) % (int)m_vJailSpawns.size();
+	SpawnPos = m_vJailSpawns[Index];
+	return true;
+}
+
+void CBrainTeeManager::ProcessJails()
+{
+	if(!m_pGameContext)
+		return;
+	const int CurrentTick = m_pGameContext->Server()->Tick();
+	const int TickSpeed = m_pGameContext->Server()->TickSpeed();
+	if(CurrentTick - m_LastJailBroadcastTick < TickSpeed)
+		return;
+	m_LastJailBroadcastTick = CurrentTick;
+
+	const int64_t Now = time_timestamp();
+	bool aReleasedClients[SERVER_MAX_CLIENTS] = {};
+	for(int ClientId = 0; ClientId < SERVER_MAX_CLIENTS; ClientId++)
+	{
+		const int RecordIndex = m_aClientJailRecord[ClientId];
+		if(RecordIndex >= 0 && RecordIndex < (int)m_vJails.size() && m_vJails[RecordIndex].m_Until <= Now)
+			aReleasedClients[ClientId] = true;
+	}
+	bool Removed = false;
+	for(auto It = m_vJails.begin(); It != m_vJails.end();)
+	{
+		if(It->m_Until <= Now)
+		{
+			It = m_vJails.erase(It);
+			Removed = true;
+		}
+		else
+			++It;
+	}
+	if(Removed)
+	{
+		std::fill(std::begin(m_aClientJailRecord), std::end(m_aClientJailRecord), -1);
+		SaveJails();
+	}
+	for(int ClientId = 0; ClientId < SERVER_MAX_CLIENTS; ClientId++)
+	{
+		if(!aReleasedClients[ClientId] || !m_pGameContext->m_apPlayers[ClientId])
+			continue;
+		m_pGameContext->SendBroadcast("", ClientId, false);
+		m_pGameContext->SendChatTarget(ClientId, "Jail time is over");
+		m_aClientJailApplied[ClientId] = false;
+		CPlayer *pPlayer = m_pGameContext->m_apPlayers[ClientId];
+		pPlayer->KillCharacter(WEAPON_GAME);
+		pPlayer->Respawn();
+	}
+
+	for(int ClientId = 0; ClientId < SERVER_MAX_CLIENTS; ClientId++)
+	{
+		const int RecordIndex = ResolveJailForClient(ClientId, false);
+		if(RecordIndex < 0)
+			continue;
+		if(!m_aClientJailApplied[ClientId])
+		{
+			m_aClientJailApplied[ClientId] = true;
+			ReleaseBaseForJail(ClientId);
+			CPlayer *pPlayer = m_pGameContext->m_apPlayers[ClientId];
+			pPlayer->KillCharacter(WEAPON_GAME);
+			pPlayer->Respawn();
+		}
+		int64_t Seconds = std::max<int64_t>(0, m_vJails[RecordIndex].m_Until - Now);
+		const int Days = (int)(Seconds / 86400);
+		Seconds %= 86400;
+		const int Hours = (int)(Seconds / 3600);
+		Seconds %= 3600;
+		const int Minutes = (int)(Seconds / 60);
+		const int Secs = (int)(Seconds % 60);
+		char aBuf[256];
+		const char *pReason = m_vJails[RecordIndex].m_aReason[0] ? m_vJails[RecordIndex].m_aReason : "Причина не указана";
+		if(Days > 0)
+			str_format(aBuf, sizeof(aBuf), "Осталось %dд %02dч %02dм [%s]", Days, Hours, Minutes, pReason);
+		else
+			str_format(aBuf, sizeof(aBuf), "Осталось %02dч %02dм %02dс [%s]", Hours, Minutes, Secs, pReason);
+		m_pGameContext->SendBroadcast(aBuf, ClientId, false);
+	}
+}
+
 bool CBrainTeeManager::SetBaseForClient(int ClientId, int BaseId)
 {
 	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
@@ -2763,12 +3739,14 @@ bool CBrainTeeManager::SetBaseForClient(int ClientId, int BaseId)
 void CBrainTeeManager::Tick()
 {
 	ProcessServerLuck();
+	ProcessTutorials();
 	m_Bases.Tick();
 	ProcessSessionIntegrity();
 	ProcessHookDenials();
 	ProcessBaseClaims();
 	ProcessSpawns();
 	ProcessGlobalHardSpawn();
+	ProcessGuaranteedGodSpawn();
 	ProcessIncome();
 	ProcessSellTiles();
 	ProcessBaseWeaponLoadouts();
@@ -2778,6 +3756,7 @@ void CBrainTeeManager::Tick()
 	m_Mount.Tick(*this);
 	ProcessStolenReturns();
 	ProcessHoverInfo();
+	ProcessJails();
 	ProcessPeriodicPersist();
 
 	for(int ClientId = 0; ClientId < SERVER_MAX_CLIENTS; ClientId++)

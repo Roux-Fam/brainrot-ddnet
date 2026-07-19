@@ -14,6 +14,7 @@ void CBrainTeeSpawner::Init(const CBrainTeeRegistry *pRegistry, CPrng *pPrng)
 {
 	m_pRegistry = pRegistry;
 	m_pPrng = pPrng;
+	m_LuckMultiplier = 1;
 }
 
 void CBrainTeeSpawner::SetLuckMultiplier(int Multiplier)
@@ -39,9 +40,15 @@ static EBrainTeeMutation PickMutation(CPrng *pPrng)
 
 static int ApplyLuckWeight(int Weight, EBrainTeeRarity Rarity, int LuckMultiplier)
 {
-	if(Weight <= 0 || LuckMultiplier <= 1)
+	if(Weight <= 0)
 		return Weight;
 	if(Rarity == EBrainTeeRarity::BASIC || Rarity == EBrainTeeRarity::COMMON)
+		return Weight;
+
+	// Give every naturally rare BrainTee a small permanent boost without
+	// noticeably flattening the configured rarity progression.
+		Weight = std::max(1, (Weight * 6 + 4) / 5);
+	if(LuckMultiplier <= 1)
 		return Weight;
 
 	const int RarityIndex = (int)Rarity;

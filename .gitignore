@@ -29,6 +29,7 @@ SAN.*
 _CPack_Packages/
 build.ninja
 checksummed_*
+!cmake/checksummed_extra.txt
 cmake_install.cmake
 debug
 gmock.pc
@@ -91,6 +92,7 @@ generated
 target
 
 /build*
+!/build_server_msvc.bat
 !/build_server_ubuntu.sh
 /integration_test/*
 /source_date_epoch
@@ -108,6 +110,11 @@ target
 .settings
 .vs
 .vscode
+!/.vscode/
+!/.vscode/extensions.json
+!/.vscode/launch.json
+!/.vscode/settings.json
+!/.vscode/tasks.json
 compile_commands.json
 cmake-build-*/*
 cscope.files

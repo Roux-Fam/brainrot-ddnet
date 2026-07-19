@@ -35,7 +35,7 @@ struct SBrainTeeAccount
 	char m_aPasswordHash[128] = "";
 	int m_Balance = 0;
 	int m_Rubles = 0;
-	bool m_Vip = false;
+	int64_t m_VipUntil = 0;
 	bool m_VipPrefixEnabled = false;
 	int m_BaseId = -1;
 	bool m_OwnsBase = false;
@@ -46,12 +46,16 @@ struct SBrainTeeAccount
 	int64_t m_HammerStrengthUntil = 0;
 	int64_t m_HammerCritChanceUntil = 0;
 	int64_t m_HammerCritPowerUntil = 0;
+	int m_HammerMode = 0;
 	bool m_BaseShotgunPurchased = false;
 	bool m_BaseGrenadePurchased = false;
 	bool m_BaseLaserPurchased = false;
 	int m_BaseShotgunUses = 0;
 	int m_BaseGrenadeUses = 0;
 	int m_BaseLaserUses = 0;
+	int64_t m_BaseShotgunUntil = 0;
+	int64_t m_BaseGrenadeUntil = 0;
+	int64_t m_BaseLaserUntil = 0;
 	bool m_BaseShotgunEnabled = true;
 	bool m_BaseGrenadeEnabled = true;
 	bool m_BaseLaserEnabled = true;
@@ -66,6 +70,7 @@ struct SBrainTeeAccount
 	bool m_WeaponGorgoneEnabled = true;
 	bool m_WeaponTelekinesisEnabled = true;
 	int m_RespawnMode = 0;
+	int m_TutorialStage = 0;
 	bool m_AutoLogin = true;
 	int m_DoorTokens = 0;
 	bool m_DoorTokenEnabled = false;
@@ -77,6 +82,8 @@ struct SBrainTeeAccount
 	char m_aTeamLeaderLogin[64] = "";
 	std::vector<std::string> m_Members;
 	std::vector<SBrainTeeSavedSlot> m_SavedBaseBrainTees;
+
+	bool IsVipActive() const;
 };
 
 struct SBrainTeeTeamInvite
@@ -119,7 +126,7 @@ public:
 	bool AddRubles(const char *pLogin, int Amount);
 	bool SetRubles(const char *pLogin, int Amount);
 	bool SpendRubles(const char *pLogin, int Amount);
-	bool SetVip(const char *pLogin, bool Enabled);
+	bool SetVipUntil(const char *pLogin, int64_t Until);
 	bool SetVipPrefixEnabled(const char *pLogin, bool Enabled);
 	bool AddDoorTokens(const char *pLogin, int Amount);
 	bool SpendDoorToken(const char *pLogin);
@@ -136,12 +143,16 @@ public:
 	bool SetHammerStrengthUntil(const char *pLogin, int64_t Until);
 	bool SetHammerCritChanceUntil(const char *pLogin, int64_t Until);
 	bool SetHammerCritPowerUntil(const char *pLogin, int64_t Until);
+	bool SetHammerMode(const char *pLogin, int Mode);
 	bool SetBaseShotgunPurchased(const char *pLogin, bool Purchased);
 	bool SetBaseGrenadePurchased(const char *pLogin, bool Purchased);
 	bool SetBaseLaserPurchased(const char *pLogin, bool Purchased);
 	bool SetBaseShotgunUses(const char *pLogin, int Uses);
 	bool SetBaseGrenadeUses(const char *pLogin, int Uses);
 	bool SetBaseLaserUses(const char *pLogin, int Uses);
+	bool SetBaseShotgunUntil(const char *pLogin, int64_t Until);
+	bool SetBaseGrenadeUntil(const char *pLogin, int64_t Until);
+	bool SetBaseLaserUntil(const char *pLogin, int64_t Until);
 	bool SetBaseShotgunEnabled(const char *pLogin, bool Enabled);
 	bool SetBaseGrenadeEnabled(const char *pLogin, bool Enabled);
 	bool SetBaseLaserEnabled(const char *pLogin, bool Enabled);
@@ -156,6 +167,7 @@ public:
 	bool SetWeaponGorgoneEnabled(const char *pLogin, bool Enabled);
 	bool SetWeaponTelekinesisEnabled(const char *pLogin, bool Enabled);
 	bool SetRespawnMode(const char *pLogin, int Mode);
+	bool SetTutorialStage(const char *pLogin, int Stage);
 	bool SetAutoLogin(const char *pLogin, bool Enabled);
 	bool SetRconRole(const char *pLogin, EBrainTeeAccountRole Role);
 	bool SetVanish(const char *pLogin, bool Enabled);
