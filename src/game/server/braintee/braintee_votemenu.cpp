@@ -41,6 +41,8 @@ static const char *SHOP_WEAPON_TELEKINESIS_PAGE = "Телекинез";
 static const char *SHOP_DONATE_PAGE = "Донат";
 static const char *SHOP_DONATE_VIP_PAGE = "VIP";
 static const char *SHOP_DONATE_LUCK_PAGE = "Удача";
+static const char *SHOP_DONATE_MODERATOR_PAGE = "Модерка";
+static const char *SHOP_DONATE_DOOR_KEY_PAGE = "Door Key";
 static const char *SHOP_DONATE_BUY_MODERATOR = "Купить модерку - 500 рублей";
 static const char *SHOP_DONATE_BUY_DOOR_KEY = "Купить Door Key - 25 рублей";
 static const char *SHOP_DONATE_BUY_VIP = "Купить VIP - 150 RUB";
@@ -721,20 +723,13 @@ void CBrainTeeVoteMenu::PrepareShop(int ClientId)
 		str_format(aBuf, sizeof(aBuf), "VIP: %s", pAcc && pAcc->m_Vip ? "активен" : "нет");
 		AddVoteText(aBuf);
 		AddVoteSeparator();
-		AddVoteText("-----------------------------");
-		AddVoteText("Чтобы купить рубли пишите в Telegram:");
-		AddVoteText("@goder041202 или @larryones");
-		AddVoteText("После оплаты напишите ник и что покупаете.");
-		AddVoteText("-----------------------------");
+		AddVoteText("Рубли: Telegram @goder041202 / @larryones");
+		AddVoteText("После оплаты напишите ник и покупку.");
 		AddVoteSeparator();
 		AddVoteText(SHOP_DONATE_VIP_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
 		AddVoteText(SHOP_DONATE_LUCK_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
-		AddVoteText(SHOP_DONATE_BUY_MODERATOR, EBrainTeeVotePrefix::ARROWHEAD);
-		AddVoteText(SHOP_DONATE_BUY_DOOR_KEY, EBrainTeeVotePrefix::ARROWHEAD);
-		AddVoteSeparator();
-		AddVoteText("Как открыть дверь Door Key:");
-		AddVoteText("Активируйте жетон в инвентаре.");
-		AddVoteText("Подойдите к двери базы противника и ударьте по двери молотком.");
+		AddVoteText(SHOP_DONATE_MODERATOR_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
+		AddVoteText(SHOP_DONATE_DOOR_KEY_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
 		return;
 	}
 	if(SubPage == SUB_SHOP_DONATE_VIP)
@@ -785,6 +780,38 @@ void CBrainTeeVoteMenu::PrepareShop(int ClientId)
 		AddVoteText(SHOP_DONATE_BUY_LUCK_X4, EBrainTeeVotePrefix::ARROWHEAD);
 		AddVoteText(SHOP_DONATE_BUY_LUCK_X5, EBrainTeeVotePrefix::ARROWHEAD);
 		AddVoteText(SHOP_DONATE_BUY_LUCK_X6, EBrainTeeVotePrefix::ARROWHEAD);
+		return;
+	}
+	if(SubPage == SUB_SHOP_DONATE_MODERATOR)
+	{
+		const SBrainTeeAccount *pAcc = pManager->Accounts()->GetByClient(ClientId);
+		char aBuf[VOTE_DESC_LENGTH];
+		AddVoteSubheader("Модерка");
+		str_format(aBuf, sizeof(aBuf), "Ваши рубли: %d", pAcc ? pAcc->m_Rubles : 0);
+		AddVoteText(aBuf);
+		str_format(aBuf, sizeof(aBuf), "Статус: %s", pAcc && pAcc->m_RconRole != EBrainTeeAccountRole::NONE ? "уже есть доступ" : "не куплена");
+		AddVoteText(aBuf);
+		AddVoteSeparator();
+		AddVoteText("Дает moderator-доступ к RCON.");
+		AddVoteText("Команды: status, kick, kill_pl, ban, mute.");
+		AddVoteSeparator();
+		AddVoteText(SHOP_DONATE_BUY_MODERATOR, EBrainTeeVotePrefix::ARROWHEAD);
+		return;
+	}
+	if(SubPage == SUB_SHOP_DONATE_DOOR_KEY)
+	{
+		const SBrainTeeAccount *pAcc = pManager->Accounts()->GetByClient(ClientId);
+		char aBuf[VOTE_DESC_LENGTH];
+		AddVoteSubheader("Door Key");
+		str_format(aBuf, sizeof(aBuf), "Ваши рубли: %d", pAcc ? pAcc->m_Rubles : 0);
+		AddVoteText(aBuf);
+		str_format(aBuf, sizeof(aBuf), "Ваши Door Key: %d", pAcc ? pAcc->m_DoorTokens : 0);
+		AddVoteText(aBuf);
+		AddVoteSeparator();
+		AddVoteText("Одноразовый ключ для двери базы противника.");
+		AddVoteText("Цена: 25 рублей.");
+		AddVoteSeparator();
+		AddVoteText(SHOP_DONATE_BUY_DOOR_KEY, EBrainTeeVotePrefix::ARROWHEAD);
 		return;
 	}
 
@@ -1065,7 +1092,7 @@ bool CBrainTeeVoteMenu::IsCustomVoteOption(const CNetMsg_Cl_CallVote *pMsg, int 
 			SetShopSubPage(ClientId, SUB_SHOP_WEAPONS);
 			return true;
 		}
-		if(SubPage == SUB_SHOP_DONATE_VIP || SubPage == SUB_SHOP_DONATE_LUCK)
+		if(SubPage == SUB_SHOP_DONATE_VIP || SubPage == SUB_SHOP_DONATE_LUCK || SubPage == SUB_SHOP_DONATE_MODERATOR || SubPage == SUB_SHOP_DONATE_DOOR_KEY)
 		{
 			SetShopSubPage(ClientId, SUB_SHOP_DONATE);
 			return true;
@@ -1202,6 +1229,16 @@ bool CBrainTeeVoteMenu::IsCustomVoteOption(const CNetMsg_Cl_CallVote *pMsg, int 
 		if(IsOption(pVote, SHOP_DONATE_LUCK_PAGE))
 		{
 			SetShopSubPage(ClientId, SUB_SHOP_DONATE_LUCK);
+			return true;
+		}
+		if(IsOption(pVote, SHOP_DONATE_MODERATOR_PAGE))
+		{
+			SetShopSubPage(ClientId, SUB_SHOP_DONATE_MODERATOR);
+			return true;
+		}
+		if(IsOption(pVote, SHOP_DONATE_DOOR_KEY_PAGE))
+		{
+			SetShopSubPage(ClientId, SUB_SHOP_DONATE_DOOR_KEY);
 			return true;
 		}
 		if(IsOption(pVote, SHOP_DONATE_BUY_MODERATOR))
