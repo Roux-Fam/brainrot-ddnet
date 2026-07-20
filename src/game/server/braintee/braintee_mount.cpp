@@ -176,7 +176,7 @@ void CBrainTeeMount::Snap(CBrainTeeManager &Manager, int SnappingClient)
 
 		CNetObj_PlayerInfo PlayerInfo = {};
 		PlayerInfo.m_ClientId = SnapId;
-		PlayerInfo.m_Team = TEAM_RED;
+		PlayerInfo.m_Team = TEAM_BLUE;
 		PlayerInfo.m_Score = -1;
 		PlayerInfo.m_Latency = 0;
 		PlayerInfo.m_Local = 0;
