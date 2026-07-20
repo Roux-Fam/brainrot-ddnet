@@ -9,6 +9,7 @@
 
 #include <base/types.h>
 
+#include "braintee/braintee_lobby.h"
 #include "braintee/braintee_manager.h"
 #include "braintee/braintee_votemenu.h"
 
@@ -237,6 +238,7 @@ public:
 
 	IGameController *m_pController;
 	CBrainTeeManager m_BrainTeeManager;
+	CBrainTeeLobby m_BrainTeeLobby;
 	CGameWorld m_World;
 	CBrainTeeVoteMenu m_BrainTeeVoteMenu;
 
@@ -426,6 +428,8 @@ public:
 	bool RateLimitPlayerMapVote(int ClientId) const;
 
 	void OnUpdatePlayerServerInfo(CJsonWriter *pJsonWriter, int ClientId) override;
+	bool GetExternalServerInfoCounts(int *pPlayerCount, int *pMaxPlayers, int *pClientCount, int *pMaxClients) const override;
+	bool OnUpdateExternalServerInfo(CJsonWriter *pJsonWriter) override;
 	void ReadCensorList();
 
 	bool PracticeByDefault() const;
@@ -692,6 +696,7 @@ public:
 	CLayers *Layers() { return &m_Layers; }
 	CScore *Score() { return m_pScore; }
 	CBrainTeeManager *BrainTeeManager() { return &m_BrainTeeManager; }
+	CBrainTeeLobby *BrainTeeLobby() { return &m_BrainTeeLobby; }
 	void ClearVotes(int ClientId);
 
 	enum

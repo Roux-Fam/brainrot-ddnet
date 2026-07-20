@@ -1181,6 +1181,19 @@ void CGameContext::OnPreTickTeehistorian()
 
 void CGameContext::OnTick()
 {
+	if(g_Config.m_SvBrainTeeLobby)
+	{
+		for(int i = 0; i < MAX_CLIENTS; i++)
+		{
+			if(m_apPlayers[i] && m_apPlayers[i]->GetCharacter())
+			{
+				auto *pChr = m_apPlayers[i]->GetCharacter();
+				pChr->SetSolo(true);
+				pChr->SetCollisionDisabled(true);
+				pChr->SetHookHitDisabled(true);
+			}
+		}
+	}
 	if(m_TeeHistorianActive)
 	{
 		int Error = aio_error(m_pTeeHistorianFile);
@@ -1203,8 +1216,13 @@ void CGameContext::OnTick()
 	*m_World.GetTuning(0) = m_aTuningList[0];
 	m_World.Tick();
 
-	m_BrainTeeManager.Tick();
-	m_BrainTeeVoteMenu.OnTick();
+	if(g_Config.m_SvBrainTeeLobby)
+		m_BrainTeeLobby.Tick();
+	else
+	{
+		m_BrainTeeManager.Tick();
+		m_BrainTeeVoteMenu.OnTick();
+	}
 
 	UpdatePlayerMaps();
 
@@ -1547,6 +1565,8 @@ void CGameContext::OnClientDirectInput(int ClientId, const void *pInput)
 
 	if(!m_pController->IsGamePaused())
 		m_apPlayers[ClientId]->OnDirectInput(pPlayerInput);
+
+	m_BrainTeeLobby.OnClientDirectInput(ClientId, pPlayerInput);
 
 	int Flags = pPlayerInput->m_PlayerFlags;
 	if((Flags & 256) || (Flags & 512))
@@ -2518,6 +2538,12 @@ void CGameContext::OnSayNetMessage(const CNetMsg_Cl_Say *pMsg, int ClientId, con
 
 void CGameContext::OnCallVoteNetMessage(const CNetMsg_Cl_CallVote *pMsg, int ClientId)
 {
+	if(g_Config.m_SvBrainTeeLobby)
+	{
+		SendChatTarget(ClientId, "Votes are disabled in the lobby");
+		return;
+	}
+
 	if(m_VoteCloseTime)
 		return;
 
@@ -4414,6 +4440,8 @@ void CGameContext::ConBrainTeeReload(IConsole::IResult *pResult, void *pUserData
 
 void CGameContext::ConBrainTeeRegister(IConsole::IResult *pResult, void *pUserData)
 {
+        if(g_Config.m_SvBrainTeeLobby)
+                return;
 	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
 	const int ClientId = pResult->m_ClientId;
 	if(pResult->NumArguments() < 2)
@@ -4431,6 +4459,8 @@ void CGameContext::ConBrainTeeRegister(IConsole::IResult *pResult, void *pUserDa
 
 void CGameContext::ConBrainTeeTimeout(IConsole::IResult *pResult, void *pUserData)
 {
+        if(g_Config.m_SvBrainTeeLobby)
+                return;
 	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
 	const int ClientId = pResult->m_ClientId;
 
@@ -4447,6 +4477,8 @@ void CGameContext::ConBrainTeeTimeout(IConsole::IResult *pResult, void *pUserDat
 
 void CGameContext::ConBrainTeeLogin(IConsole::IResult *pResult, void *pUserData)
 {
+        if(g_Config.m_SvBrainTeeLobby)
+                return;
 	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
 	const int ClientId = pResult->m_ClientId;
 	if(pResult->NumArguments() < 2)
@@ -4471,6 +4503,8 @@ void CGameContext::ConBrainTeeLogin(IConsole::IResult *pResult, void *pUserData)
 
 void CGameContext::ConBrainTeePay(IConsole::IResult *pResult, void *pUserData)
 {
+        if(g_Config.m_SvBrainTeeLobby)
+                return;
 	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
 	const int ClientId = pResult->m_ClientId;
 	if(pResult->NumArguments() < 2)
@@ -4524,6 +4558,8 @@ static int FindBrainTeePlayerByName(CGameContext *pSelf, const char *pName)
 
 void CGameContext::ConBrainTeeTeamAdd(IConsole::IResult *pResult, void *pUserData)
 {
+        if(g_Config.m_SvBrainTeeLobby)
+                return;
 	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
 	const int ClientId = pResult->m_ClientId;
 	if(pResult->NumArguments() < 1)
@@ -4567,6 +4603,8 @@ void CGameContext::ConBrainTeeTeamAdd(IConsole::IResult *pResult, void *pUserDat
 
 void CGameContext::ConBrainTeeTeamAccept(IConsole::IResult *pResult, void *pUserData)
 {
+        if(g_Config.m_SvBrainTeeLobby)
+                return;
 	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
 	const int ClientId = pResult->m_ClientId;
 
@@ -4584,6 +4622,8 @@ void CGameContext::ConBrainTeeTeamAccept(IConsole::IResult *pResult, void *pUser
 
 void CGameContext::ConBrainTeeTeamDecline(IConsole::IResult *pResult, void *pUserData)
 {
+        if(g_Config.m_SvBrainTeeLobby)
+                return;
 	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
 	const int ClientId = pResult->m_ClientId;
 
@@ -4612,6 +4652,8 @@ void CGameContext::ConBrainTeeTeamDecline(IConsole::IResult *pResult, void *pUse
 
 void CGameContext::ConBrainTeeTeamDel(IConsole::IResult *pResult, void *pUserData)
 {
+        if(g_Config.m_SvBrainTeeLobby)
+                return;
 	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
 	const int ClientId = pResult->m_ClientId;
 	if(pResult->NumArguments() < 1)
@@ -4661,6 +4703,8 @@ void CGameContext::ConBrainTeeTeamDel(IConsole::IResult *pResult, void *pUserDat
 
 void CGameContext::ConBrainTeeTeamLeave(IConsole::IResult *pResult, void *pUserData)
 {
+        if(g_Config.m_SvBrainTeeLobby)
+                return;
 	(void)pResult;
 	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
 	const int ClientId = pResult->m_ClientId;
@@ -4766,15 +4810,18 @@ void CGameContext::OnConsoleInit()
 	Console()->Register("heli_companion", "v[id]", CFGFLAG_SERVER, ConHeliCompanion, this, "Give helicopter companion to player");
 	Console()->Register("unheli_companion", "v[id]", CFGFLAG_SERVER, ConUnHeliCompanion, this, "Remove helicopter companion from player");
 
-	Console()->Register("add_vote", "s[name] r[command]", CFGFLAG_SERVER, ConAddVote, this, "Add a voting option");
-	Console()->Register("remove_vote", "r[name]", CFGFLAG_SERVER, ConRemoveVote, this, "remove a voting option");
-	Console()->Register("force_vote", "s[name] s[command] ?r[reason]", CFGFLAG_SERVER, ConForceVote, this, "Force a voting option");
-	Console()->Register("clear_votes", "", CFGFLAG_SERVER, ConClearVotes, this, "Clears the voting options");
-	Console()->Register("add_map_votes", "?s[directory]", CFGFLAG_SERVER, ConAddMapVotes, this, "Automatically adds voting options for all maps");
-	Console()->Register("vote", "r['yes'|'no']", CFGFLAG_SERVER, ConVote, this, "Force a vote to yes/no");
-	Console()->Register("votes", "?i[page]", CFGFLAG_SERVER, ConVotes, this, "Show all votes (page 0 by default, 20 entries per page)");
-	Console()->Register("dump_antibot", "", CFGFLAG_SERVER | CFGFLAG_STORE, ConDumpAntibot, this, "Dumps the antibot status");
-	Console()->Register("antibot", "r[command]", CFGFLAG_SERVER | CFGFLAG_STORE, ConAntibot, this, "Sends a command to the antibot");
+	if(!g_Config.m_SvBrainTeeLobby)
+        {
+                Console()->Register("add_vote", "s[name] r[command]", CFGFLAG_SERVER, ConAddVote, this, "Add a voting option");
+                Console()->Register("remove_vote", "r[name]", CFGFLAG_SERVER, ConRemoveVote, this, "remove a voting option");
+                Console()->Register("force_vote", "s[name] s[command] ?r[reason]", CFGFLAG_SERVER, ConForceVote, this, "Force a voting option");
+                Console()->Register("clear_votes", "", CFGFLAG_SERVER, ConClearVotes, this, "Clears the voting options");
+                Console()->Register("add_map_votes", "?s[directory]", CFGFLAG_SERVER, ConAddMapVotes, this, "Automatically adds voting options for all maps");
+                Console()->Register("vote", "r['yes'|'no']", CFGFLAG_SERVER, ConVote, this, "Force a vote to yes/no");
+                Console()->Register("votes", "?i[page]", CFGFLAG_SERVER, ConVotes, this, "Show all votes (page 0 by default, 20 entries per page)");
+                Console()->Register("dump_antibot", "", CFGFLAG_SERVER | CFGFLAG_STORE, ConDumpAntibot, this, "Dumps the antibot status");
+        }
+Console()->Register("antibot", "r[command]", CFGFLAG_SERVER | CFGFLAG_STORE, ConAntibot, this, "Sends a command to the antibot");
 
 	Console()->Chain("sv_motd", ConchainSpecialMotdupdate, this);
 
@@ -4789,6 +4836,8 @@ void CGameContext::OnConsoleInit()
 
 void CGameContext::RegisterDDRaceCommands()
 {
+	if(g_Config.m_SvBrainTeeLobby)
+		return;
 	Console()->Register("kill_pl", "v[id] ?r[reason]", CFGFLAG_SERVER, ConKillPlayer, this, "Kills a player and announces the kill");
 	Console()->Register("totele", "i[number]", CFGFLAG_SERVER | CMDFLAG_TEST, ConToTeleporter, this, "Teleports you to teleporter i");
 	Console()->Register("totelecp", "i[number]", CFGFLAG_SERVER | CMDFLAG_TEST, ConToCheckTeleporter, this, "Teleports you to checkpoint teleporter i");
@@ -4873,6 +4922,8 @@ void CGameContext::RegisterDDRaceCommands()
 
 void CGameContext::RegisterChatCommands()
 {
+        if(g_Config.m_SvBrainTeeLobby)
+                return;
 	Console()->Register("credits", "", CFGFLAG_CHAT | CFGFLAG_SERVER, ConCredits, this, "Shows the credits of the DDNet mod");
 	Console()->Register("rules", "", CFGFLAG_CHAT | CFGFLAG_SERVER, ConRules, this, "Shows the server rules");
 	Console()->Register("emote", "?s[emote name] i[duration in seconds]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConEyeEmote, this, "Sets your tee's eye emote");
@@ -4981,16 +5032,19 @@ void CGameContext::RegisterChatCommands()
 
 	Console()->Register("kill", "", CFGFLAG_CHAT | CFGFLAG_SERVER, ConProtectedKill, this, "Kill yourself when kill-protected during a long game (use f1, kill for regular kill)");
 
-	Console()->Register("register", "s[login] s[password]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeRegister, this, "Register a BrainTee account");
-	Console()->Register("login", "s[login] s[password]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeLogin, this, "Login to BrainTee account");
-	Console()->Register("money", "", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeMoney, this, "Show your balance");
-	Console()->Register("status", "?r[player name or id]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeStatus, this, "Show BrainTee account status");
-	Console()->Register("team_add", "r[player name]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeTeamAdd, this, "Invite player to your team");
-	Console()->Register("team_accept", "", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeTeamAccept, this, "Accept the latest team invite");
-	Console()->Register("team_decline", "?r[player name]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeTeamDecline, this, "Decline team invite");
-	Console()->Register("team_del", "r[player name]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeTeamDel, this, "Remove player from your team");
-	Console()->Register("team_leave", "", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeTeamLeave, this, "Leave your team");
-	Console()->Register("home", "", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeHome, this, "Toggle respawn between spawn and base");
+        if(!g_Config.m_SvBrainTeeLobby)
+        {
+        Console()->Register("register", "s[login] s[password]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeRegister, this, "Register a BrainTee account");
+        Console()->Register("login", "s[login] s[password]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeLogin, this, "Login to BrainTee account");
+        Console()->Register("money", "", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeMoney, this, "Show your balance");
+        Console()->Register("status", "?r[player name or id]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeStatus, this, "Show BrainTee account status");
+        Console()->Register("team_add", "r[player name]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeTeamAdd, this, "Invite player to your team");
+        Console()->Register("team_accept", "", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeTeamAccept, this, "Accept the latest team invite");
+        Console()->Register("team_decline", "?r[player name]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeTeamDecline, this, "Decline team invite");
+        Console()->Register("team_del", "r[player name]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeTeamDel, this, "Remove player from your team");
+        Console()->Register("team_leave", "", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeTeamLeave, this, "Leave your team");
+        Console()->Register("home", "", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeHome, this, "Toggle respawn between spawn and base");
+        }
 }
 
 void CGameContext::OnInit(const void *pPersistentData)
@@ -5200,8 +5254,12 @@ void CGameContext::OnInit(const void *pPersistentData)
 
 	// create all entities from the game layer
 	BrainTeeDbg("OnInit: BrainTeeManager.Init");
-	m_BrainTeeManager.Init(this);
-	m_BrainTeeVoteMenu.Init(this);
+	m_BrainTeeLobby.Init(this);
+	if(!g_Config.m_SvBrainTeeLobby)
+	{
+		m_BrainTeeManager.Init(this);
+		m_BrainTeeVoteMenu.Init(this);
+	}
 	BrainTeeDbg("OnInit: CreateAllEntities");
 	CreateAllEntities(true);
 	BrainTeeDbg("OnInit: CreateAllEntities done");
@@ -5220,17 +5278,22 @@ void CGameContext::CreateAllEntities(bool Initial)
 	const CSwitchTile *pSwitch = m_Collision.SwitchLayer();
 	const CTuneTile *pTune = m_Collision.TuneLayer();
 	(void)pTune;
+        std::array<int, 256> aLobbyTileCounts = {};
 
 	if(!pTiles)
 	{
 		log_error("braintee", "map game layer missing, skipping entity creation");
 		if(Initial)
 			m_BrainTeeManager.BuildBases();
+		m_BrainTeeLobby.FinalizeMapTiles();
 		return;
 	}
 
 	if(!Initial)
+	{
 		m_BrainTeeManager.Reset();
+		m_BrainTeeLobby.Reset();
+	}
 
 	for(int y = 0; y < m_Collision.GetHeight(); y++)
 	{
@@ -5241,6 +5304,19 @@ void CGameContext::CreateAllEntities(bool Initial)
 			// Game layer
 			{
 				const int GameIndex = pTiles[Index].m_Index;
+				if(g_Config.m_SvBrainTeeLobby)
+				{
+					if(GameIndex >= 0 && GameIndex < 256)
+						aLobbyTileCounts[GameIndex]++;
+					m_BrainTeeLobby.OnGameTile(GameIndex, vec2(x * 32.0f + 16.0f, y * 32.0f + 16.0f));
+					if(pFront)
+					{
+						const int FrontIndex = pFront[Index].m_Index;
+						if(FrontIndex >= 0 && FrontIndex < 256)
+							aLobbyTileCounts[FrontIndex]++;
+						m_BrainTeeLobby.OnGameTile(FrontIndex, vec2(x * 32.0f + 16.0f, y * 32.0f + 16.0f));
+					}
+				}
 				if(GameIndex == TILE_OLDLASER)
 				{
 					g_Config.m_SvOldLaser = 1;
@@ -5331,10 +5407,28 @@ void CGameContext::CreateAllEntities(bool Initial)
 		}
 	}
 
-	if(Initial)
-		m_BrainTeeManager.BuildBases();
-}
+        if(g_Config.m_SvBrainTeeLobby)
+        {
+                const int aLobbyTiles[] = {180, 181};
+                int FoundTiles = 0;
+                for(int i : aLobbyTiles)
+                {
+                        if(aLobbyTileCounts[i])
+                        {
+                                FoundTiles++;
+                                log_info("braintee_lobby", "MapTileCount: tile=%d count=%d", i, aLobbyTileCounts[i]);
+                        }
+                }
+                log_info("braintee_lobby", "MapTileSummary: lobby_tile_kinds=%d", FoundTiles);
+        }
 
+
+        if(Initial)
+        {
+                m_BrainTeeManager.BuildBases();
+                m_BrainTeeLobby.FinalizeMapTiles();
+        }
+}
 CPlayer *CGameContext::CreatePlayer(int ClientId, int StartTeam, bool Afk, int LastWhisperTo)
 {
 	BrainTeeDbg("CreatePlayer: cid=%d start_team=%d afk=%d last_whisper=%d existing=%d", ClientId, StartTeam, (int)Afk, LastWhisperTo, m_apPlayers[ClientId] != nullptr);
@@ -5605,6 +5699,8 @@ void CGameContext::OnSnap(int ClientId, bool GlobalSnap, bool RecordingDemo)
 	if(m_BrainTeeManager.Registry().IsLoaded())
 		m_BrainTeeManager.Mount()->Snap(m_BrainTeeManager, ClientId);
 	m_BrainTeeManager.SnapTutorial(ClientId);
+	if(g_Config.m_SvBrainTeeLobby)
+		m_BrainTeeLobby.Snap(ClientId);
 
 	// events are only sent on global snapshots
 	if(GlobalSnap)
@@ -6386,6 +6482,21 @@ void CGameContext::OnUpdatePlayerServerInfo(CJsonWriter *pJsonWriter, int Client
 
 	pJsonWriter->WriteAttribute("team");
 	pJsonWriter->WriteIntValue(Team);
+}
+
+
+bool CGameContext::GetExternalServerInfoCounts(int *pPlayerCount, int *pMaxPlayers, int *pClientCount, int *pMaxClients) const
+{
+if(g_Config.m_SvBrainTeeLobby)
+return m_BrainTeeLobby.GetExternalServerInfoCounts(pPlayerCount, pMaxPlayers, pClientCount, pMaxClients);
+return false;
+}
+
+bool CGameContext::OnUpdateExternalServerInfo(CJsonWriter *pJsonWriter)
+{
+if(g_Config.m_SvBrainTeeLobby)
+return m_BrainTeeLobby.WriteExternalServerInfo(pJsonWriter);
+return false;
 }
 
 void CGameContext::ReadCensorList()

@@ -3570,79 +3570,102 @@ void CBrainTeeManager::ProcessVanish()
 	}
 }
 
+CBrainTeeEntity *CBrainTeeManager::HoverTarget(int ClientId) const
+{
+        if(ClientId < 0 || ClientId >= SERVER_MAX_CLIENTS)
+                return nullptr;
+        return m_apHoverTarget[ClientId];
+}
+
 void CBrainTeeManager::ProcessHoverInfo()
 {
-	if(!m_pGameContext)
-		return;
+        if(!m_pGameContext)
+                return;
 
-	static bool s_aHoverBroadcastActive[SERVER_MAX_CLIENTS] = {};
-	const int CurrentTick = m_pGameContext->Server()->Tick();
-	const int TickSpeed = m_pGameContext->Server()->TickSpeed();
-	if(CurrentTick % std::max(1, TickSpeed / 5) != 0)
-		return;
+        static bool s_aHoverBroadcastActive[SERVER_MAX_CLIENTS] = {};
+        const int CurrentTick = m_pGameContext->Server()->Tick();
+        if(CurrentTick % 10 != 0)
+                return;
 
-	for(int ClientId = 0; ClientId < SERVER_MAX_CLIENTS; ClientId++)
-	{
-		CCharacter *pChr = m_pGameContext->GetPlayerChar(ClientId);
-		if(!pChr)
-		{
-			s_aHoverBroadcastActive[ClientId] = false;
-			continue;
-		}
-		if(m_Accounts.IsVanished(ClientId))
-		{
-			if(s_aHoverBroadcastActive[ClientId])
-				m_pGameContext->SendBroadcast("", ClientId);
-			s_aHoverBroadcastActive[ClientId] = false;
-			continue;
-		}
+        for(int ClientId = 0; ClientId < SERVER_MAX_CLIENTS; ClientId++)
+        {
+                m_apHoverTarget[ClientId] = nullptr;
+                CCharacter *pChr = m_pGameContext->GetPlayerChar(ClientId);
+                if(!pChr)
+                {
+                        if(s_aHoverBroadcastActive[ClientId])
+                                m_pGameContext->SendBroadcast("", ClientId, false);
+                        s_aHoverBroadcastActive[ClientId] = false;
+                        continue;
+                }
+                if(m_Accounts.IsVanished(ClientId))
+                {
+                        if(s_aHoverBroadcastActive[ClientId])
+                                m_pGameContext->SendBroadcast("", ClientId, false);
+                        s_aHoverBroadcastActive[ClientId] = false;
+                        continue;
+                }
 
-		const CCharacterCore *pCore = pChr->Core();
-		if(!pCore)
-			continue;
+                const CCharacterCore *pCore = pChr->Core();
+                if(!pCore)
+                        continue;
 
-		const vec2 CursorPos = pChr->m_Pos + vec2(pCore->m_Input.m_TargetX, pCore->m_Input.m_TargetY);
-		CBrainTeeEntity *pBest = nullptr;
-		float BestDistance = 64.0f;
-		for(CBrainTeeEntity *pEntity : m_vpEntities)
-		{
-			if(!pEntity || pEntity->IsMarkedForDestroy())
-				continue;
-			const float Dist = distance(CursorPos, pEntity->m_Pos);
-			if(Dist < BestDistance)
-			{
-				BestDistance = Dist;
-				pBest = pEntity;
-			}
-		}
+                const vec2 Target = vec2(pCore->m_Input.m_TargetX, pCore->m_Input.m_TargetY);
+                if(length(Target) < 0.001f)
+                {
+                        if(s_aHoverBroadcastActive[ClientId])
+                        {
+                                m_pGameContext->SendBroadcast("", ClientId, false);
+                                s_aHoverBroadcastActive[ClientId] = false;
+                        }
+                        continue;
+                }
 
-		if(!pBest)
-		{
-			if(s_aHoverBroadcastActive[ClientId])
-			{
-				m_pGameContext->SendBroadcast("", ClientId, false);
-				s_aHoverBroadcastActive[ClientId] = false;
-			}
-			continue;
-		}
+                const vec2 CursorPos = pChr->m_Pos + Target;
+                CBrainTeeEntity *pBest = nullptr;
+                float BestDistance = 64.0f;
+                for(CBrainTeeEntity *pEntity : m_vpEntities)
+                {
+                        if(!pEntity || pEntity->IsMarkedForDestroy())
+                                continue;
+                        const float Dist = distance(CursorPos, pEntity->m_Pos);
+                        if(Dist < BestDistance)
+                        {
+                                BestDistance = Dist;
+                                pBest = pEntity;
+                        }
+                }
 
-		char aBuf[512];
-		str_format(aBuf, sizeof(aBuf),
-			"BrainTee\n"
-			"%s\n"
-			"Редкость: %s\n"
-			"Мутация: %s\n"
-			"Доход: %d/сек | Цена: %d\n"
-			"Накоплено: %d",
-			pBest->Definition().m_aName,
-			BrainTeeRarityNameRu(pBest->Definition().m_Rarity),
-			BrainTeeMutationNameRu(pBest->Mutation()),
-			pBest->EffectiveIncome(),
-			pBest->EffectiveCost(),
-			pBest->StoredBalance());
-		m_pGameContext->SendBroadcast(aBuf, ClientId, false);
-		s_aHoverBroadcastActive[ClientId] = true;
-	}
+                if(!pBest)
+                {
+                        if(s_aHoverBroadcastActive[ClientId])
+                        {
+                                m_pGameContext->SendBroadcast("", ClientId, false);
+                                s_aHoverBroadcastActive[ClientId] = false;
+                        }
+                        continue;
+                }
+
+                m_apHoverTarget[ClientId] = pBest;
+
+                char aBuf[1024];
+                str_format(aBuf, sizeof(aBuf),
+                        "BrainTee\n"
+                        "%s\n"
+                        "Редкость: %s\n"
+                        "Мутация: %s\n"
+                        "Доход: %d/сек | Цена: %d\n"
+                        "Накоплено: %d                                                                                                                                                                                                                                                                                                            ",
+                        pBest->Definition().m_aName,
+                        BrainTeeRarityNameRu(pBest->Definition().m_Rarity),
+                        BrainTeeMutationNameRu(pBest->Mutation()),
+                        pBest->EffectiveIncome(),
+                        pBest->EffectiveCost(),
+                        pBest->StoredBalance());
+                m_pGameContext->SendBroadcast(aBuf, ClientId, false);
+                s_aHoverBroadcastActive[ClientId] = true;
+}
+
 }
 
 void CBrainTeeManager::LoadTutorialIps()

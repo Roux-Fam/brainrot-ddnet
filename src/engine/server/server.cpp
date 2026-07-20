@@ -1420,6 +1420,7 @@ void CServer::SendCapabilities(int ClientId)
 void CServer::SendMap(int ClientId)
 {
 	int MapType = IsSixup(ClientId) ? MAP_TYPE_SIXUP : MAP_TYPE_SIX;
+	if(!Config()->m_SvBrainTeeLobby)
 	{
 		CMsgPacker Msg(NETMSG_MAP_DETAILS, true);
 		Msg.AddString(GameServer()->Map()->BaseName(), 0);
@@ -2359,6 +2360,10 @@ void CServer::CacheServerInfo(CCache *pCache, int Type, bool SendClients)
 		}
 	}
 
+	int MaxPlayersOverride = std::max(m_NetServer.MaxClients() - std::max(Config()->m_SvSpectatorSlots, Config()->m_SvReservedSlots), PlayerCount);
+	int MaxClientsOverride = std::max(m_NetServer.MaxClients() - Config()->m_SvReservedSlots, ClientCount);
+	GameServer()->GetExternalServerInfoCounts(&PlayerCount, &MaxPlayersOverride, &ClientCount, &MaxClientsOverride);
+
 	p.Reset();
 
 #define ADD_RAW(p, x) (p).AddRaw(x, sizeof(x))
@@ -2401,7 +2406,7 @@ void CServer::CacheServerInfo(CCache *pCache, int Type, bool SendClients)
 	// flags
 	ADD_INT(p, Config()->m_Password[0] ? SERVER_FLAG_PASSWORD : 0);
 
-	int MaxClients = m_NetServer.MaxClients();
+	int MaxClients = std::max(MaxClientsOverride + Config()->m_SvReservedSlots, m_NetServer.MaxClients());
 	// How many clients the used serverinfo protocol supports, has to be tracked
 	// separately to make sure we don't subtract the reserved slots from it
 	int MaxClientsProtocol = MAX_CLIENTS;
@@ -2420,9 +2425,9 @@ void CServer::CacheServerInfo(CCache *pCache, int Type, bool SendClients)
 	}
 
 	ADD_INT(p, PlayerCount); // num players
-	ADD_INT(p, std::min(MaxClientsProtocol, std::max(MaxClients - std::max(Config()->m_SvSpectatorSlots, Config()->m_SvReservedSlots), PlayerCount))); // max players
+	ADD_INT(p, std::min(MaxClientsProtocol, std::max(MaxPlayersOverride, PlayerCount))); // max players
 	ADD_INT(p, ClientCount); // num clients
-	ADD_INT(p, std::min(MaxClientsProtocol, std::max(MaxClients - Config()->m_SvReservedSlots, ClientCount))); // max clients
+	ADD_INT(p, std::min(MaxClientsProtocol, std::max(MaxClientsOverride, ClientCount))); // max clients
 
 	if(Type == SERVERINFO_EXTENDED)
 		p.AddString("", 0); // extra info, reserved
@@ -2577,6 +2582,10 @@ void CServer::CacheServerInfoSixup(CCache *pCache, bool SendClients, int MaxCons
 		}
 	}
 
+	int MaxPlayersOverride = std::max(m_NetServer.MaxClients() - std::max(Config()->m_SvSpectatorSlots, Config()->m_SvReservedSlots), PlayerCount);
+	int MaxClientsOverride = std::max(m_NetServer.MaxClients() - Config()->m_SvReservedSlots, ClientCount);
+	GameServer()->GetExternalServerInfoCounts(&PlayerCount, &MaxPlayersOverride, &ClientCount, &MaxClientsOverride);
+
 	char aVersion[32];
 	str_format(aVersion, sizeof(aVersion), "0.7↔%s", GameServer()->Version());
 	Packer.AddString(aVersion, 32);
@@ -2602,12 +2611,11 @@ void CServer::CacheServerInfoSixup(CCache *pCache, bool SendClients, int MaxCons
 		Flags |= SERVER_FLAG_PASSWORD;
 	Packer.AddInt(Flags);
 
-	int MaxClients = m_NetServer.MaxClients();
 	Packer.AddInt(Config()->m_SvSkillLevel); // server skill level
 	Packer.AddInt(PlayerCount); // num players
-	Packer.AddInt(std::max(MaxClients - std::max(Config()->m_SvSpectatorSlots, Config()->m_SvReservedSlots), PlayerCount)); // max players
+	Packer.AddInt(std::max(MaxPlayersOverride, PlayerCount)); // max players
 	Packer.AddInt(ClientCount); // num clients
-	Packer.AddInt(std::max(MaxClients - Config()->m_SvReservedSlots, ClientCount)); // max clients
+	Packer.AddInt(std::max(MaxClientsOverride, ClientCount)); // max clients
 
 	if(SendClients)
 	{
@@ -2757,6 +2765,7 @@ void CServer::UpdateRegisterServerInfo()
 
 	int MaxPlayers = std::max(m_NetServer.MaxClients() - std::max(g_Config.m_SvSpectatorSlots, g_Config.m_SvReservedSlots), PlayerCount);
 	int MaxClients = std::max(m_NetServer.MaxClients() - g_Config.m_SvReservedSlots, ClientCount);
+	GameServer()->GetExternalServerInfoCounts(&PlayerCount, &MaxPlayers, &ClientCount, &MaxClients);
 	char aMapSha256[SHA256_MAXSTRSIZE];
 
 	sha256_str(m_aCurrentMapSha256[MAP_TYPE_SIX], aMapSha256, sizeof(aMapSha256));
@@ -2844,30 +2853,33 @@ void CServer::UpdateRegisterServerInfo()
 	JsonWriter.WriteAttribute("clients");
 	JsonWriter.BeginArray();
 
-	for(int i = 0; i < MAX_CLIENTS; i++)
+	if(!GameServer()->OnUpdateExternalServerInfo(&JsonWriter))
 	{
-		if(m_aClients[i].IncludedInServerInfo())
+		for(int i = 0; i < MAX_CLIENTS; i++)
 		{
-			JsonWriter.BeginObject();
+			if(m_aClients[i].IncludedInServerInfo())
+			{
+				JsonWriter.BeginObject();
 
-			JsonWriter.WriteAttribute("name");
-			JsonWriter.WriteStrValue(ClientName(i));
+				JsonWriter.WriteAttribute("name");
+				JsonWriter.WriteStrValue(ClientName(i));
 
-			JsonWriter.WriteAttribute("clan");
-			JsonWriter.WriteStrValue(ClientClan(i));
+				JsonWriter.WriteAttribute("clan");
+				JsonWriter.WriteStrValue(ClientClan(i));
 
-			JsonWriter.WriteAttribute("country");
-			JsonWriter.WriteIntValue(m_aClients[i].m_Country); // ISO 3166-1 numeric
+				JsonWriter.WriteAttribute("country");
+				JsonWriter.WriteIntValue(m_aClients[i].m_Country); // ISO 3166-1 numeric
 
-			JsonWriter.WriteAttribute("score");
-			JsonWriter.WriteIntValue(m_aClients[i].m_Score.value_or(FinishTime::NOT_FINISHED_TIMESCORE));
+				JsonWriter.WriteAttribute("score");
+				JsonWriter.WriteIntValue(m_aClients[i].m_Score.value_or(FinishTime::NOT_FINISHED_TIMESCORE));
 
-			JsonWriter.WriteAttribute("is_player");
-			JsonWriter.WriteBoolValue(GameServer()->IsClientPlayer(i));
+				JsonWriter.WriteAttribute("is_player");
+				JsonWriter.WriteBoolValue(GameServer()->IsClientPlayer(i));
 
-			GameServer()->OnUpdatePlayerServerInfo(&JsonWriter, i);
+				GameServer()->OnUpdatePlayerServerInfo(&JsonWriter, i);
 
-			JsonWriter.EndObject();
+				JsonWriter.EndObject();
+			}
 		}
 	}
 

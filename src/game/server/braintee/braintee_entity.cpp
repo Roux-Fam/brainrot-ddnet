@@ -787,9 +787,16 @@ void CBrainTeeEntity::Snap(int SnappingClient)
 	SnapSafeStrToInts(ClientInfo.m_aClan, std::size(ClientInfo.m_aClan), aClan);
 	SnapSafeStrToInts(ClientInfo.m_aSkin, std::size(ClientInfo.m_aSkin), m_Definition.m_aSkin);
 	ClientInfo.m_Country = 0;
-	ClientInfo.m_UseCustomColor = m_Mutation != EBrainTeeMutation::NONE ? 1 : m_Definition.m_UseCustomColor;
-	ClientInfo.m_ColorBody = MutationColor(0, false);
-	ClientInfo.m_ColorFeet = MutationColor(0, true);
+	        auto Brighten = [](int Color) {
+	                const int R = std::min(255, ((Color >> 16) & 255) + 48);
+	                const int G = std::min(255, ((Color >> 8) & 255) + 48);
+	                const int B = std::min(255, (Color & 255) + 48);
+	                return (R << 16) | (G << 8) | B;
+	        };
+	        const bool HoveredForClient = GameServer()->BrainTeeManager() && GameServer()->BrainTeeManager()->HoverTarget(SnappingClient) == this;
+	        ClientInfo.m_UseCustomColor = 1;
+	        ClientInfo.m_ColorBody = HoveredForClient ? Brighten(MutationColor(0, false)) : MutationColor(0, false);
+	        ClientInfo.m_ColorFeet = HoveredForClient ? Brighten(MutationColor(0, true)) : MutationColor(0, true);
 	Server()->SnapNewItem(SnapId, ClientInfo);
 	SnapMutationEffect(SnappingClient);
 

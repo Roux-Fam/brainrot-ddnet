@@ -93,6 +93,7 @@ class CBrainTeeManager
 	bool m_aTutorialWaitingForBase[SERVER_MAX_CLIENTS] = {};
 	int m_aTutorialTargetBase[SERVER_MAX_CLIENTS] = {};
 	std::array<std::optional<int>, TUTORIAL_LINE_MAX_POINTS> m_aaTutorialLineSnapIds[SERVER_MAX_CLIENTS];
+	CBrainTeeEntity *m_apHoverTarget[SERVER_MAX_CLIENTS] = {};
 
 	std::vector<SBrainTeeSavedSlot> CollectBaseBrainTees(int BaseId, const char *pOwnerLogin) const;
 	void PersistBaseInventory(const char *pOwnerLogin);
@@ -167,6 +168,7 @@ public:
 	void Reset();
 	void PrepareMapShutdown();
 	void BuildBases();
+	CBrainTeeEntity *HoverTarget(int ClientId) const;
 
 	void OnSpawnTile(int EntityIndex, vec2 Pos);
 	void OnGameTile(int TileIndex, vec2 Pos);

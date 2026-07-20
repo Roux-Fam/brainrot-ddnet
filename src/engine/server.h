@@ -402,6 +402,9 @@ public:
 	 * @param ClientId The client ID.
 	 */
 	virtual void OnUpdatePlayerServerInfo(CJsonWriter *pJsonWriter, int ClientId) = 0;
+
+	virtual bool GetExternalServerInfoCounts(int *pPlayerCount, int *pMaxPlayers, int *pClientCount, int *pMaxClients) const = 0;
+	virtual bool OnUpdateExternalServerInfo(CJsonWriter *pJsonWriter) = 0;
 };
 
 extern IGameServer *CreateGameServer();
