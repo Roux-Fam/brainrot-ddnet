@@ -52,6 +52,7 @@ private:
 	int m_BaseId;
 	int m_SlotIndex;
 	char m_aOwnerLogin[64];
+	char m_aLastOwnerLogin[64];
 	int m_CarrierClientId;
 	int m_AbandonStartTick;
 	EAbandonReason m_AbandonReason;
@@ -103,6 +104,8 @@ public:
 	int BaseId() const { return m_BaseId; }
 	int SlotIndex() const { return m_SlotIndex; }
 	const char *OwnerLogin() const { return m_aOwnerLogin; }
+	const char *LastOwnerLogin() const { return m_aLastOwnerLogin; }
+	void ClearLastOwnerLogin() { m_aLastOwnerLogin[0] = '\0'; }
 	int CarrierClientId() const { return m_CarrierClientId; }
 	int AbandonStartTick() const { return m_AbandonStartTick; }
 	EAbandonReason AbandonReason() const { return m_AbandonReason; }

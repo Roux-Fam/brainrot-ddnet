@@ -84,6 +84,7 @@ CBrainTeeEntity::CBrainTeeEntity(CGameWorld *pGameWorld, vec2 Pos, const SBrainT
 	m_BaseId = -1;
 	m_SlotIndex = -1;
 	m_aOwnerLogin[0] = '\0';
+	m_aLastOwnerLogin[0] = '\0';
 	m_CarrierClientId = -1;
 	m_AbandonStartTick = -1;
 	m_AbandonReason = EAbandonReason::FROM_BASE;
@@ -574,9 +575,15 @@ void CBrainTeeEntity::SetBased(int BaseId, int SlotIndex, const char *pOwnerLogi
 	m_CarrierClientId = -1;
 	m_ClaimedSolo = false;
 	if(pOwnerLogin)
+	{
 		str_copy(m_aOwnerLogin, pOwnerLogin);
+		str_copy(m_aLastOwnerLogin, pOwnerLogin);
+	}
 	else
+	{
 		m_aOwnerLogin[0] = '\0';
+		m_aLastOwnerLogin[0] = '\0';
+	}
 	m_AbandonStartTick = -1;
 	ResetHammerHits();
 	ResetUnpinHits();
@@ -591,7 +598,11 @@ void CBrainTeeEntity::SetClaimed(int CarrierClientId, const char *pOwnerLogin, b
 	m_BaseId = -1;
 	m_SlotIndex = -1;
 	if(pOwnerLogin && pOwnerLogin[0])
+	{
 		str_copy(m_aOwnerLogin, pOwnerLogin);
+		if(FromStand)
+			str_copy(m_aLastOwnerLogin, pOwnerLogin);
+	}
 	else
 		m_aOwnerLogin[0] = '\0';
 	m_AbandonStartTick = -1;
@@ -637,6 +648,7 @@ void CBrainTeeEntity::SetFree()
 	m_BaseId = -1;
 	m_SlotIndex = -1;
 	m_aOwnerLogin[0] = '\0';
+	m_aLastOwnerLogin[0] = '\0';
 	m_CarrierClientId = -1;
 	m_ClaimedSolo = false;
 	m_AbandonStartTick = -1;

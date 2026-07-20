@@ -1065,6 +1065,9 @@ void CBrainTeeManager::ProcessSellTiles()
 		if(!pBase || !pBase->m_aOwnerLogin[0])
 			continue;
 
+		if(str_comp(pEntity->OwnerLogin(), pBase->m_aOwnerLogin) != 0)
+			continue;
+
 		SellBrainTee(pEntity, pBase->m_aOwnerLogin);
 	}
 }
@@ -1750,6 +1753,7 @@ void CBrainTeeManager::TryStealFromBase(CCharacter *pPlayer, CBrainTeeEntity *pE
 
 	if(m_Mount.TryMount(pPlayer, pEntity, true))
 	{
+		pEntity->ClearLastOwnerLogin();
 		const int VictimClientId = m_Accounts.FindClientByLogin(pEntity->OwnerLogin());
 		if(VictimClientId >= 0)
 		{
@@ -2459,6 +2463,7 @@ bool CBrainTeeManager::BuyRebirth(int ClientId, std::string &ErrorOut)
 		ErrorOut = "Сначала войдите в аккаунт";
 		return false;
 	}
+	const int RebirthBaseId = pAcc->m_BaseId;
 	const int Cost = RebirthCost(ClientId);
 	if(Cost < 0)
 	{
@@ -2490,7 +2495,10 @@ bool CBrainTeeManager::BuyRebirth(int ClientId, std::string &ErrorOut)
 	{
 		if(!pEntity || pEntity->IsMarkedForDestroy())
 			continue;
-		if(pEntity->OwnerLogin()[0] && str_comp(pEntity->OwnerLogin(), aLogin) == 0)
+		const bool OwnedByAccount = pEntity->OwnerLogin()[0] && str_comp(pEntity->OwnerLogin(), aLogin) == 0;
+		const bool LastOwnedByAccount = pEntity->LastOwnerLogin()[0] && str_comp(pEntity->LastOwnerLogin(), aLogin) == 0;
+		const bool OnAccountBase = RebirthBaseId >= 0 && m_Bases.BaseIdAt(pEntity->m_Pos) == RebirthBaseId;
+		if(OwnedByAccount || LastOwnedByAccount || OnAccountBase)
 			pEntity->ScheduleDestroy();
 	}
 	return true;
