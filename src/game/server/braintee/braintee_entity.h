@@ -61,8 +61,10 @@ private:
 	int m_UnpinHammerHits;
 	int m_LastUnpinHammerTick;
 	int m_UnpinReadyTick;
+	bool m_ClaimedSolo;
 	int m_ClaimFreezeStartTick;
 	int m_StoredBalance;
+	int m_IncomeTenthsRemainder = 0;
 	int m_SellImmuneUntilTick = -1;
 	std::array<std::optional<int>, BRAINTEE_MUTATION_PARTICLE_POINTS> m_aMutationSnapIds{};
 
@@ -114,6 +116,7 @@ public:
 	bool IsMarkedForDestroy() const { return m_MarkedForDestroy; }
 
 	void AddStoredIncome(int Amount);
+	void AddStoredIncomeTenths(int AmountTenths);
 	int TakeStoredBalance();
 	int TakeStoredBalanceAmount(int MaxAmount);
 
@@ -132,6 +135,7 @@ public:
 
 	void SetBased(int BaseId, int SlotIndex, const char *pOwnerLogin, bool Purchased);
 	void SetClaimed(int CarrierClientId, const char *pOwnerLogin = nullptr, bool FromStand = false);
+	void SetClaimedSolo(bool Solo);
 	void SetCarried(int CarrierClientId);
 	void SetFree();
 	void ReleaseToNeutral(int CurrentTick);

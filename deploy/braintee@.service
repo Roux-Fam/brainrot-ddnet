@@ -1,0 +1,18 @@
+[Unit]
+Description=BrainTee DDNet Server RUS %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=braintee
+Group=braintee
+WorkingDirectory=/opt/brainrot-ddnet
+ExecStart=/opt/brainrot-ddnet/build/DDNet-Server -f myServerconfig.cfg -f server-rus%i.cfg -f server-secrets.cfg
+Restart=on-failure
+RestartSec=5
+KillSignal=SIGINT
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target

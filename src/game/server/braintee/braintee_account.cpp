@@ -254,7 +254,9 @@ bool CBrainTeeAccountManager::LoadAccountFromDatabase(const char *pLogin)
 		if(str_comp(pName, "balance") == 0) Acc.m_Balance = (int)Value;
 		else if(str_comp(pName, "rubles") == 0) Acc.m_Rubles = (int)Value;
 		else if(str_comp(pName, "vip_until") == 0) Acc.m_VipUntil = Value;
+		else if(str_comp(pName, "offline_income_since") == 0) Acc.m_OfflineIncomeSince = Value;
 		else if(str_comp(pName, "vip_prefix_enabled") == 0) Acc.m_VipPrefixEnabled = Value != 0;
+		else if(str_comp(pName, "rebirths") == 0) Acc.m_Rebirths = std::max(0, (int)Value);
 		else if(str_comp(pName, "base_id") == 0) Acc.m_BaseId = (int)Value;
 		else if(str_comp(pName, "owns_base") == 0) Acc.m_OwnsBase = Value != 0;
 		else if(str_comp(pName, "base_timer_upgrade") == 0) Acc.m_BaseTimerUpgradeLevel = (int)Value;
@@ -268,12 +270,14 @@ bool CBrainTeeAccountManager::LoadAccountFromDatabase(const char *pLogin)
 		else if(str_comp(pName, "base_shotgun_purchased") == 0) Acc.m_BaseShotgunPurchased = Value != 0;
 		else if(str_comp(pName, "base_grenade_purchased") == 0) Acc.m_BaseGrenadePurchased = Value != 0;
 		else if(str_comp(pName, "base_laser_purchased") == 0) Acc.m_BaseLaserPurchased = Value != 0;
+		else if(str_comp(pName, "base_invisible_until") == 0) Acc.m_BaseInvisibleUntil = Value;
 		else if(str_comp(pName, "base_shotgun_uses") == 0) Acc.m_BaseShotgunUses = (int)Value;
 		else if(str_comp(pName, "base_grenade_uses") == 0) Acc.m_BaseGrenadeUses = (int)Value;
 		else if(str_comp(pName, "base_laser_uses") == 0) Acc.m_BaseLaserUses = (int)Value;
 		else if(str_comp(pName, "base_shotgun_until") == 0) Acc.m_BaseShotgunUntil = Value;
 		else if(str_comp(pName, "base_grenade_until") == 0) Acc.m_BaseGrenadeUntil = Value;
 		else if(str_comp(pName, "base_laser_until") == 0) Acc.m_BaseLaserUntil = Value;
+		else if(str_comp(pName, "braintee_transfer_until") == 0) Acc.m_BrainTeeTransferUntil = Value;
 		else if(str_comp(pName, "base_shotgun_enabled") == 0) Acc.m_BaseShotgunEnabled = Value != 0;
 		else if(str_comp(pName, "base_grenade_enabled") == 0) Acc.m_BaseGrenadeEnabled = Value != 0;
 		else if(str_comp(pName, "base_laser_enabled") == 0) Acc.m_BaseLaserEnabled = Value != 0;
@@ -462,6 +466,10 @@ bool CBrainTeeAccountManager::LoadLegacyJson()
 			const json_value *pVipPrefixEnabled = json_object_get(pObj, "vip_prefix_enabled");
 			if(pVipPrefixEnabled && (pVipPrefixEnabled->type == json_boolean || pVipPrefixEnabled->type == json_integer))
 				Acc.m_VipPrefixEnabled = JsonBool(pVipPrefixEnabled);
+
+			const json_value *pRebirths = json_object_get(pObj, "rebirths");
+			if(pRebirths && pRebirths->type == json_integer)
+				Acc.m_Rebirths = std::max(0, (int)json_int_get(pRebirths));
 			if(!Acc.IsVipActive())
 				Acc.m_VipPrefixEnabled = false;
 
@@ -527,6 +535,10 @@ bool CBrainTeeAccountManager::LoadLegacyJson()
 			const json_value *pBaseLaserPurchased = json_object_get(pObj, "base_laser_purchased");
 			if(pBaseLaserPurchased && (pBaseLaserPurchased->type == json_boolean || pBaseLaserPurchased->type == json_integer))
 				Acc.m_BaseLaserPurchased = JsonBool(pBaseLaserPurchased);
+
+			const json_value *pBaseInvisibleUntil = json_object_get(pObj, "base_invisible_until");
+			if(pBaseInvisibleUntil && pBaseInvisibleUntil->type == json_integer)
+				Acc.m_BaseInvisibleUntil = std::max<int64_t>(0, json_int_get(pBaseInvisibleUntil));
 
 			const json_value *pBaseShotgunUses = json_object_get(pObj, "base_shotgun_uses");
 			if(pBaseShotgunUses && pBaseShotgunUses->type == json_integer)
@@ -873,14 +885,14 @@ bool CBrainTeeAccountManager::SaveToDisk() const
 bool CBrainTeeAccountManager::AccountPersistedEqual(const SBrainTeeAccount &A, const SBrainTeeAccount &B) const
 {
 	if(str_comp(A.m_aPasswordHash, B.m_aPasswordHash) != 0 || A.m_Balance != B.m_Balance || A.m_Rubles != B.m_Rubles ||
-		A.m_VipUntil != B.m_VipUntil || A.m_VipPrefixEnabled != B.m_VipPrefixEnabled || A.m_BaseId != B.m_BaseId ||
+		A.m_VipUntil != B.m_VipUntil || A.m_OfflineIncomeSince != B.m_OfflineIncomeSince || A.m_VipPrefixEnabled != B.m_VipPrefixEnabled || A.m_Rebirths != B.m_Rebirths || A.m_BaseId != B.m_BaseId ||
 		A.m_OwnsBase != B.m_OwnsBase || A.m_BaseTimerUpgradeLevel != B.m_BaseTimerUpgradeLevel ||
 		A.m_HammerStrengthUpgradeLevel != B.m_HammerStrengthUpgradeLevel || A.m_HammerCritChanceUpgradeLevel != B.m_HammerCritChanceUpgradeLevel ||
 		A.m_HammerCritPowerUpgradeLevel != B.m_HammerCritPowerUpgradeLevel || A.m_HammerStrengthUntil != B.m_HammerStrengthUntil ||
 		A.m_HammerCritChanceUntil != B.m_HammerCritChanceUntil || A.m_HammerCritPowerUntil != B.m_HammerCritPowerUntil || A.m_HammerMode != B.m_HammerMode ||
-		A.m_BaseShotgunPurchased != B.m_BaseShotgunPurchased || A.m_BaseGrenadePurchased != B.m_BaseGrenadePurchased || A.m_BaseLaserPurchased != B.m_BaseLaserPurchased ||
+		A.m_BaseShotgunPurchased != B.m_BaseShotgunPurchased || A.m_BaseGrenadePurchased != B.m_BaseGrenadePurchased || A.m_BaseLaserPurchased != B.m_BaseLaserPurchased || A.m_BaseInvisibleUntil != B.m_BaseInvisibleUntil ||
 		A.m_BaseShotgunUses != B.m_BaseShotgunUses || A.m_BaseGrenadeUses != B.m_BaseGrenadeUses || A.m_BaseLaserUses != B.m_BaseLaserUses ||
-		A.m_BaseShotgunUntil != B.m_BaseShotgunUntil || A.m_BaseGrenadeUntil != B.m_BaseGrenadeUntil || A.m_BaseLaserUntil != B.m_BaseLaserUntil ||
+		A.m_BaseShotgunUntil != B.m_BaseShotgunUntil || A.m_BaseGrenadeUntil != B.m_BaseGrenadeUntil || A.m_BaseLaserUntil != B.m_BaseLaserUntil || A.m_BrainTeeTransferUntil != B.m_BrainTeeTransferUntil ||
 		A.m_BaseShotgunEnabled != B.m_BaseShotgunEnabled || A.m_BaseGrenadeEnabled != B.m_BaseGrenadeEnabled || A.m_BaseLaserEnabled != B.m_BaseLaserEnabled ||
 		A.m_WeaponVacuumUntil != B.m_WeaponVacuumUntil || A.m_WeaponSwapperUntil != B.m_WeaponSwapperUntil || A.m_WeaponHeliUntil != B.m_WeaponHeliUntil ||
 		A.m_WeaponGorgoneUntil != B.m_WeaponGorgoneUntil || A.m_WeaponTelekinesisUntil != B.m_WeaponTelekinesisUntil ||
@@ -919,7 +931,7 @@ bool CBrainTeeAccountManager::SaveAccountToDatabase(const SBrainTeeAccount &Acc)
 	};
 
 	if(Prepare("INSERT INTO accounts(login,password_hash,auth_ip,timeout_code,team_leader_login,rcon_role) VALUES(?1,?2,?3,?4,?5,?6) "
-		"ON CONFLICT(login) DO UPDATE SET password_hash=excluded.password_hash,auth_ip=excluded.auth_ip,timeout_code=excluded.timeout_code,team_leader_login=excluded.team_leader_login,rcon_role=excluded.rcon_role"))
+		"ON CONFLICT(login) DO UPDATE SET password_hash=excluded.password_hash,auth_ip=excluded.auth_ip,timeout_code=excluded.timeout_code,rcon_role=excluded.rcon_role"))
 	{
 		sqlite3_bind_text(pStmt, 1, Acc.m_aLogin, -1, SQLITE_TRANSIENT);
 		sqlite3_bind_text(pStmt, 2, Acc.m_aPasswordHash, -1, SQLITE_TRANSIENT);
@@ -952,13 +964,14 @@ bool CBrainTeeAccountManager::SaveAccountToDatabase(const SBrainTeeAccount &Acc)
 			return sqlite3_step(pStmt) == SQLITE_DONE;
 		};
 #define SAVE_ACCOUNT_VALUE(Name, Field) Success = Success && Value(Name, Acc.Field)
-		SAVE_ACCOUNT_VALUE("balance", m_Balance); SAVE_ACCOUNT_VALUE("rubles", m_Rubles); SAVE_ACCOUNT_VALUE("vip_until", m_VipUntil); SAVE_ACCOUNT_VALUE("vip_prefix_enabled", m_VipPrefixEnabled);
+		SAVE_ACCOUNT_VALUE("balance", m_Balance); SAVE_ACCOUNT_VALUE("rubles", m_Rubles); SAVE_ACCOUNT_VALUE("vip_until", m_VipUntil); SAVE_ACCOUNT_VALUE("offline_income_since", m_OfflineIncomeSince); SAVE_ACCOUNT_VALUE("vip_prefix_enabled", m_VipPrefixEnabled); SAVE_ACCOUNT_VALUE("rebirths", m_Rebirths);
 		SAVE_ACCOUNT_VALUE("base_id", m_BaseId); SAVE_ACCOUNT_VALUE("owns_base", m_OwnsBase); SAVE_ACCOUNT_VALUE("base_timer_upgrade", m_BaseTimerUpgradeLevel);
 		SAVE_ACCOUNT_VALUE("hammer_strength_upgrade", m_HammerStrengthUpgradeLevel); SAVE_ACCOUNT_VALUE("hammer_crit_chance_upgrade", m_HammerCritChanceUpgradeLevel); SAVE_ACCOUNT_VALUE("hammer_crit_power_upgrade", m_HammerCritPowerUpgradeLevel);
 		SAVE_ACCOUNT_VALUE("hammer_strength_until", m_HammerStrengthUntil); SAVE_ACCOUNT_VALUE("hammer_crit_chance_until", m_HammerCritChanceUntil); SAVE_ACCOUNT_VALUE("hammer_crit_power_until", m_HammerCritPowerUntil); SAVE_ACCOUNT_VALUE("hammer_mode", m_HammerMode);
 		SAVE_ACCOUNT_VALUE("base_shotgun_purchased", m_BaseShotgunPurchased); SAVE_ACCOUNT_VALUE("base_grenade_purchased", m_BaseGrenadePurchased); SAVE_ACCOUNT_VALUE("base_laser_purchased", m_BaseLaserPurchased);
+		SAVE_ACCOUNT_VALUE("base_invisible_until", m_BaseInvisibleUntil);
 		SAVE_ACCOUNT_VALUE("base_shotgun_uses", m_BaseShotgunUses); SAVE_ACCOUNT_VALUE("base_grenade_uses", m_BaseGrenadeUses); SAVE_ACCOUNT_VALUE("base_laser_uses", m_BaseLaserUses);
-		SAVE_ACCOUNT_VALUE("base_shotgun_until", m_BaseShotgunUntil); SAVE_ACCOUNT_VALUE("base_grenade_until", m_BaseGrenadeUntil); SAVE_ACCOUNT_VALUE("base_laser_until", m_BaseLaserUntil);
+		SAVE_ACCOUNT_VALUE("base_shotgun_until", m_BaseShotgunUntil); SAVE_ACCOUNT_VALUE("base_grenade_until", m_BaseGrenadeUntil); SAVE_ACCOUNT_VALUE("base_laser_until", m_BaseLaserUntil); SAVE_ACCOUNT_VALUE("braintee_transfer_until", m_BrainTeeTransferUntil);
 		SAVE_ACCOUNT_VALUE("base_shotgun_enabled", m_BaseShotgunEnabled); SAVE_ACCOUNT_VALUE("base_grenade_enabled", m_BaseGrenadeEnabled); SAVE_ACCOUNT_VALUE("base_laser_enabled", m_BaseLaserEnabled);
 		SAVE_ACCOUNT_VALUE("weapon_vacuum_until", m_WeaponVacuumUntil); SAVE_ACCOUNT_VALUE("weapon_swapper_until", m_WeaponSwapperUntil); SAVE_ACCOUNT_VALUE("weapon_heli_until", m_WeaponHeliUntil); SAVE_ACCOUNT_VALUE("weapon_gorgone_until", m_WeaponGorgoneUntil); SAVE_ACCOUNT_VALUE("weapon_telekinesis_until", m_WeaponTelekinesisUntil);
 		SAVE_ACCOUNT_VALUE("weapon_vacuum_enabled", m_WeaponVacuumEnabled); SAVE_ACCOUNT_VALUE("weapon_swapper_enabled", m_WeaponSwapperEnabled); SAVE_ACCOUNT_VALUE("weapon_heli_enabled", m_WeaponHeliEnabled); SAVE_ACCOUNT_VALUE("weapon_gorgone_enabled", m_WeaponGorgoneEnabled); SAVE_ACCOUNT_VALUE("weapon_telekinesis_enabled", m_WeaponTelekinesisEnabled);
@@ -972,26 +985,12 @@ bool CBrainTeeAccountManager::SaveAccountToDatabase(const SBrainTeeAccount &Acc)
 
 	auto DeleteChildren = [&](const char *pTable) {
 		char aSql[128];
-		str_format(aSql, sizeof(aSql), "DELETE FROM %s WHERE %s=?1", pTable, str_comp(pTable, "team_members") == 0 ? "owner_login" : "login");
+		str_format(aSql, sizeof(aSql), "DELETE FROM %s WHERE login=?1", pTable);
 		if(!Prepare(aSql)) return false;
 		sqlite3_bind_text(pStmt, 1, Acc.m_aLogin, -1, SQLITE_TRANSIENT);
 		return Done();
 	};
-	if(Success) Success = DeleteChildren("team_members");
 	if(Success) Success = DeleteChildren("saved_braintees");
-
-	if(Success && Prepare("INSERT INTO team_members(owner_login,member_login) VALUES(?1,?2)"))
-	{
-		for(const std::string &Member : Acc.m_Members)
-		{
-			sqlite3_reset(pStmt); sqlite3_clear_bindings(pStmt);
-			sqlite3_bind_text(pStmt, 1, Acc.m_aLogin, -1, SQLITE_TRANSIENT);
-			sqlite3_bind_text(pStmt, 2, Member.c_str(), -1, SQLITE_TRANSIENT);
-			if(sqlite3_step(pStmt) != SQLITE_DONE) { Success = false; break; }
-		}
-		sqlite3_finalize(pStmt); pStmt = nullptr;
-	}
-	else if(Success) Success = false;
 
 	if(Success && Prepare("INSERT INTO saved_braintees(login,slot_index,definition_id,purchased,mutation,stored_balance) VALUES(?1,?2,?3,?4,?5,?6)"))
 	{
@@ -1904,12 +1903,97 @@ bool CBrainTeeAccountManager::SetRespawnMode(const char *pLogin, int Mode)
 	return true;
 }
 
+bool CBrainTeeAccountManager::SetBaseInvisibleUntil(const char *pLogin, int64_t Until)
+{
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
+	if(!pAcc)
+		return false;
+	pAcc->m_BaseInvisibleUntil = std::max<int64_t>(0, Until);
+	SaveToDisk();
+	return true;
+}
+
+bool CBrainTeeAccountManager::PerformRebirth(const char *pLogin, int Cost, int MaxRebirths, std::string &ErrorOut)
+{
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
+	if(!pAcc)
+	{
+		ErrorOut = "Сначала войдите в аккаунт";
+		return false;
+	}
+	if(pAcc->m_Rebirths >= MaxRebirths)
+	{
+		ErrorOut = "Достигнут максимум перерождений";
+		return false;
+	}
+	if(Cost < 0 || pAcc->m_Balance < Cost)
+	{
+		ErrorOut = "Недостаточно монет";
+		return false;
+	}
+
+	const SBrainTeeAccount Backup = *pAcc;
+	pAcc->m_Rebirths++;
+	pAcc->m_Balance = BRAINTEE_START_BALANCE;
+	pAcc->m_BaseTimerUpgradeLevel = 0;
+	pAcc->m_HammerStrengthUpgradeLevel = 0;
+	pAcc->m_HammerCritChanceUpgradeLevel = 0;
+	pAcc->m_HammerCritPowerUpgradeLevel = 0;
+	pAcc->m_HammerStrengthUntil = 0;
+	pAcc->m_HammerCritChanceUntil = 0;
+	pAcc->m_HammerCritPowerUntil = 0;
+	pAcc->m_HammerMode = 0;
+	pAcc->m_BaseShotgunPurchased = false;
+	pAcc->m_BaseGrenadePurchased = false;
+	pAcc->m_BaseLaserPurchased = false;
+	pAcc->m_BaseShotgunUses = 0;
+	pAcc->m_BaseGrenadeUses = 0;
+	pAcc->m_BaseLaserUses = 0;
+	pAcc->m_BaseShotgunUntil = 0;
+	pAcc->m_BaseGrenadeUntil = 0;
+	pAcc->m_BaseLaserUntil = 0;
+	pAcc->m_BaseInvisibleUntil = 0;
+	pAcc->m_BrainTeeTransferUntil = 0;
+	pAcc->m_BaseShotgunEnabled = true;
+	pAcc->m_BaseGrenadeEnabled = true;
+	pAcc->m_BaseLaserEnabled = true;
+	pAcc->m_WeaponVacuumUntil = 0;
+	pAcc->m_WeaponSwapperUntil = 0;
+	pAcc->m_WeaponHeliUntil = 0;
+	pAcc->m_WeaponGorgoneUntil = 0;
+	pAcc->m_WeaponTelekinesisUntil = 0;
+	pAcc->m_WeaponVacuumEnabled = true;
+	pAcc->m_WeaponSwapperEnabled = true;
+	pAcc->m_WeaponHeliEnabled = true;
+	pAcc->m_WeaponGorgoneEnabled = true;
+	pAcc->m_WeaponTelekinesisEnabled = true;
+	pAcc->m_SavedBaseBrainTees.clear();
+
+	if(!SaveToDisk())
+	{
+		*pAcc = Backup;
+		ErrorOut = "Не удалось сохранить перерождение";
+		return false;
+	}
+	return true;
+}
+
 bool CBrainTeeAccountManager::SetTutorialStage(const char *pLogin, int Stage)
 {
 	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
 	if(!pAcc)
 		return false;
 	pAcc->m_TutorialStage = std::clamp(Stage, 0, 3);
+	SaveToDisk();
+	return true;
+}
+
+bool CBrainTeeAccountManager::SetOfflineIncomeSince(const char *pLogin, int64_t Since)
+{
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
+	if(!pAcc)
+		return false;
+	pAcc->m_OfflineIncomeSince = std::max<int64_t>(0, Since);
 	SaveToDisk();
 	return true;
 }
@@ -1938,6 +2022,15 @@ bool CBrainTeeAccountManager::SetBaseLaserUntil(const char *pLogin, int64_t Unti
 	if(!pAcc)
 		return false;
 	pAcc->m_BaseLaserUntil = std::max<int64_t>(0, Until);
+	return SaveToDisk();
+}
+
+bool CBrainTeeAccountManager::SetBrainTeeTransferUntil(const char *pLogin, int64_t Until)
+{
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
+	if(!pAcc)
+		return false;
+	pAcc->m_BrainTeeTransferUntil = std::max<int64_t>(0, Until);
 	return SaveToDisk();
 }
 
@@ -1994,6 +2087,140 @@ bool CBrainTeeAccountManager::IsVanished(int ClientId) const
 	return pAcc && pAcc->m_Vanish;
 }
 
+bool CBrainTeeAccountManager::GetDatabaseTeamLeader(const char *pMemberLogin, char *pOwnerLogin, int OwnerLoginSize) const
+{
+	if(pOwnerLogin && OwnerLoginSize > 0)
+		pOwnerLogin[0] = '\0';
+	if(!m_pDatabase || !pMemberLogin || !pMemberLogin[0] || !pOwnerLogin || OwnerLoginSize <= 0)
+		return false;
+
+	sqlite3_stmt *pStmt = nullptr;
+	if(sqlite3_prepare_v2(m_pDatabase,
+		"SELECT owner_login FROM team_members WHERE member_login=?1 COLLATE NOCASE LIMIT 1",
+		-1, &pStmt, nullptr) != SQLITE_OK)
+		return false;
+	sqlite3_bind_text(pStmt, 1, pMemberLogin, -1, SQLITE_TRANSIENT);
+	const bool Found = sqlite3_step(pStmt) == SQLITE_ROW;
+	if(Found)
+		str_copy(pOwnerLogin, (const char *)sqlite3_column_text(pStmt, 0), OwnerLoginSize);
+	sqlite3_finalize(pStmt);
+	return Found;
+}
+
+bool CBrainTeeAccountManager::DatabaseAreTeammates(const char *pLoginA, const char *pLoginB) const
+{
+	if(!m_pDatabase || !pLoginA || !pLoginB || !pLoginA[0] || !pLoginB[0])
+		return false;
+
+	sqlite3_stmt *pStmt = nullptr;
+	const char *pSql =
+		"WITH team_logins(login,owner_login) AS ("
+		" SELECT owner_login,owner_login FROM team_members"
+		" UNION SELECT member_login,owner_login FROM team_members"
+		") SELECT 1 FROM team_logins a JOIN team_logins b"
+		" ON a.owner_login=b.owner_login COLLATE NOCASE"
+		" WHERE a.login=?1 COLLATE NOCASE AND b.login=?2 COLLATE NOCASE LIMIT 1";
+	if(sqlite3_prepare_v2(m_pDatabase, pSql, -1, &pStmt, nullptr) != SQLITE_OK)
+		return false;
+	sqlite3_bind_text(pStmt, 1, pLoginA, -1, SQLITE_TRANSIENT);
+	sqlite3_bind_text(pStmt, 2, pLoginB, -1, SQLITE_TRANSIENT);
+	const bool Found = sqlite3_step(pStmt) == SQLITE_ROW;
+	sqlite3_finalize(pStmt);
+	return Found;
+}
+
+bool CBrainTeeAccountManager::AddDatabaseTeamMember(const char *pOwnerLogin, const char *pMemberLogin)
+{
+	if(!m_pDatabase || !BrainTeeSqlExec(m_pDatabase, "BEGIN IMMEDIATE", "begin team add"))
+		return false;
+
+	bool Success = true;
+	sqlite3_stmt *pStmt = nullptr;
+	if(sqlite3_prepare_v2(m_pDatabase,
+		"SELECT owner_login FROM team_members WHERE member_login=?1 COLLATE NOCASE LIMIT 1",
+		-1, &pStmt, nullptr) == SQLITE_OK)
+	{
+		sqlite3_bind_text(pStmt, 1, pMemberLogin, -1, SQLITE_TRANSIENT);
+		const int Result = sqlite3_step(pStmt);
+		Success = Result == SQLITE_DONE || (Result == SQLITE_ROW && str_comp_nocase((const char *)sqlite3_column_text(pStmt, 0), pOwnerLogin) == 0);
+	}
+	else
+		Success = false;
+	if(pStmt)
+		sqlite3_finalize(pStmt);
+
+	pStmt = nullptr;
+	if(Success && sqlite3_prepare_v2(m_pDatabase,
+		"INSERT OR IGNORE INTO team_members(owner_login,member_login) VALUES(?1,?2)",
+		-1, &pStmt, nullptr) == SQLITE_OK)
+	{
+		sqlite3_bind_text(pStmt, 1, pOwnerLogin, -1, SQLITE_TRANSIENT);
+		sqlite3_bind_text(pStmt, 2, pMemberLogin, -1, SQLITE_TRANSIENT);
+		Success = sqlite3_step(pStmt) == SQLITE_DONE;
+	}
+	else if(Success)
+		Success = false;
+	if(pStmt)
+		sqlite3_finalize(pStmt);
+
+	pStmt = nullptr;
+	if(Success && sqlite3_prepare_v2(m_pDatabase,
+		"UPDATE accounts SET team_leader_login=?1 WHERE login=?2 COLLATE NOCASE",
+		-1, &pStmt, nullptr) == SQLITE_OK)
+	{
+		sqlite3_bind_text(pStmt, 1, pOwnerLogin, -1, SQLITE_TRANSIENT);
+		sqlite3_bind_text(pStmt, 2, pMemberLogin, -1, SQLITE_TRANSIENT);
+		Success = sqlite3_step(pStmt) == SQLITE_DONE;
+	}
+	else if(Success)
+		Success = false;
+	if(pStmt)
+		sqlite3_finalize(pStmt);
+
+	if(!BrainTeeSqlExec(m_pDatabase, Success ? "COMMIT" : "ROLLBACK", Success ? "commit team add" : "rollback team add"))
+		Success = false;
+	return Success;
+}
+
+bool CBrainTeeAccountManager::RemoveDatabaseTeamMember(const char *pOwnerLogin, const char *pMemberLogin)
+{
+	if(!m_pDatabase || !BrainTeeSqlExec(m_pDatabase, "BEGIN IMMEDIATE", "begin team remove"))
+		return false;
+
+	bool Success = true;
+	sqlite3_stmt *pStmt = nullptr;
+	if(sqlite3_prepare_v2(m_pDatabase,
+		"DELETE FROM team_members WHERE owner_login=?1 COLLATE NOCASE AND member_login=?2 COLLATE NOCASE",
+		-1, &pStmt, nullptr) == SQLITE_OK)
+	{
+		sqlite3_bind_text(pStmt, 1, pOwnerLogin, -1, SQLITE_TRANSIENT);
+		sqlite3_bind_text(pStmt, 2, pMemberLogin, -1, SQLITE_TRANSIENT);
+		Success = sqlite3_step(pStmt) == SQLITE_DONE && sqlite3_changes(m_pDatabase) > 0;
+	}
+	else
+		Success = false;
+	if(pStmt)
+		sqlite3_finalize(pStmt);
+
+	pStmt = nullptr;
+	if(Success && sqlite3_prepare_v2(m_pDatabase,
+		"UPDATE accounts SET team_leader_login='' WHERE login=?1 COLLATE NOCASE AND team_leader_login=?2 COLLATE NOCASE",
+		-1, &pStmt, nullptr) == SQLITE_OK)
+	{
+		sqlite3_bind_text(pStmt, 1, pMemberLogin, -1, SQLITE_TRANSIENT);
+		sqlite3_bind_text(pStmt, 2, pOwnerLogin, -1, SQLITE_TRANSIENT);
+		Success = sqlite3_step(pStmt) == SQLITE_DONE;
+	}
+	else if(Success)
+		Success = false;
+	if(pStmt)
+		sqlite3_finalize(pStmt);
+
+	if(!BrainTeeSqlExec(m_pDatabase, Success ? "COMMIT" : "ROLLBACK", Success ? "commit team remove" : "rollback team remove"))
+		Success = false;
+	return Success;
+}
+
 bool CBrainTeeAccountManager::AddTeamMember(const char *pOwnerLogin, const char *pMemberLogin, std::string &ErrorOut)
 {
 	SBrainTeeAccount *pOwner = GetByLogin(pOwnerLogin);
@@ -2008,19 +2235,21 @@ bool CBrainTeeAccountManager::AddTeamMember(const char *pOwnerLogin, const char 
 		ErrorOut = "You don't own a base";
 		return false;
 	}
-	if(pMember->m_aTeamLeaderLogin[0])
+	char aCurrentOwner[64];
+	if(GetDatabaseTeamLeader(pMemberLogin, aCurrentOwner, sizeof(aCurrentOwner)))
 	{
+		if(str_comp_nocase(aCurrentOwner, pOwnerLogin) == 0)
+			return true;
 		ErrorOut = "That player is already in a team";
 		return false;
 	}
-	for(const std::string &Member : pOwner->m_Members)
+	if(!AddDatabaseTeamMember(pOwnerLogin, pMemberLogin))
 	{
-		if(Member == pMemberLogin)
-			return true;
+		ErrorOut = "Failed to save team";
+		return false;
 	}
 	pOwner->m_Members.emplace_back(pMemberLogin);
 	str_copy(pMember->m_aTeamLeaderLogin, pOwnerLogin);
-	SaveToDisk();
 	return true;
 }
 
@@ -2043,7 +2272,8 @@ bool CBrainTeeAccountManager::SendTeamInvite(const char *pOwnerLogin, const char
 		ErrorOut = "You can't invite yourself";
 		return false;
 	}
-	if(pMember->m_aTeamLeaderLogin[0])
+	char aCurrentOwner[64];
+	if(GetDatabaseTeamLeader(pMemberLogin, aCurrentOwner, sizeof(aCurrentOwner)))
 	{
 		ErrorOut = "That player is already in a team";
 		return false;
@@ -2111,12 +2341,13 @@ bool CBrainTeeAccountManager::AcceptTeamInvite(int ClientId, const char *pFromLo
 		InviteIndex = (int)It->second.size() - 1;
 	}
 
-	const char *pOwnerLogin = It->second[InviteIndex].m_aFromLogin;
+	char aOwnerLogin[64];
+	str_copy(aOwnerLogin, It->second[InviteIndex].m_aFromLogin);
 	It->second.erase(It->second.begin() + InviteIndex);
 	if(It->second.empty())
 		m_PendingInvites.erase(It);
 
-	return AddTeamMember(pOwnerLogin, pMember->m_aLogin, ErrorOut);
+	return AddTeamMember(aOwnerLogin, pMember->m_aLogin, ErrorOut);
 }
 
 bool CBrainTeeAccountManager::DeclineTeamInvite(int ClientId, const char *pFromLogin, std::string &ErrorOut)
@@ -2166,37 +2397,36 @@ bool CBrainTeeAccountManager::RemoveTeamMember(const char *pOwnerLogin, const ch
 		return false;
 	}
 
-	bool Found = false;
-	for(auto MemberIt = pOwner->m_Members.begin(); MemberIt != pOwner->m_Members.end(); ++MemberIt)
-	{
-		if(*MemberIt == pMemberLogin)
-		{
-			pOwner->m_Members.erase(MemberIt);
-			Found = true;
-			break;
-		}
-	}
-	if(!Found)
+	if(!RemoveDatabaseTeamMember(pOwnerLogin, pMemberLogin))
 	{
 		ErrorOut = "That player is not in your team";
 		return false;
 	}
 
+	for(auto MemberIt = pOwner->m_Members.begin(); MemberIt != pOwner->m_Members.end(); ++MemberIt)
+	{
+		if(*MemberIt == pMemberLogin)
+		{
+			pOwner->m_Members.erase(MemberIt);
+			break;
+		}
+	}
+
 	if(str_comp(pMember->m_aTeamLeaderLogin, pOwnerLogin) == 0)
 		pMember->m_aTeamLeaderLogin[0] = '\0';
-	SaveToDisk();
 	return true;
 }
 
 bool CBrainTeeAccountManager::LeaveTeam(const char *pMemberLogin, std::string &ErrorOut)
 {
 	SBrainTeeAccount *pMember = GetByLogin(pMemberLogin);
-	if(!pMember || !pMember->m_aTeamLeaderLogin[0])
+	char aOwnerLogin[64];
+	if(!pMember || !GetDatabaseTeamLeader(pMemberLogin, aOwnerLogin, sizeof(aOwnerLogin)))
 	{
 		ErrorOut = "You are not in a team";
 		return false;
 	}
-	return RemoveTeamMember(pMember->m_aTeamLeaderLogin, pMemberLogin, ErrorOut);
+	return RemoveTeamMember(aOwnerLogin, pMemberLogin, ErrorOut);
 }
 
 bool CBrainTeeAccountManager::IsTeammateOf(const char *pOwnerLogin, const char *pMemberLogin) const
@@ -2214,19 +2444,7 @@ bool CBrainTeeAccountManager::AreTeammates(const char *pLoginA, const char *pLog
 		return false;
 	if(str_comp(pLoginA, pLoginB) == 0)
 		return true;
-	if(IsTeammateOf(pLoginA, pLoginB) || IsTeammateOf(pLoginB, pLoginA))
-		return true;
-
-	const SBrainTeeAccount *pA = GetByLogin(pLoginA);
-	const SBrainTeeAccount *pB = GetByLogin(pLoginB);
-	if(!pA || !pB)
-		return false;
-
-	if(pA->m_aTeamLeaderLogin[0] && pB->m_aTeamLeaderLogin[0] &&
-		str_comp(pA->m_aTeamLeaderLogin, pB->m_aTeamLeaderLogin) == 0)
-		return true;
-
-	return false;
+	return DatabaseAreTeammates(pLoginA, pLoginB);
 }
 
 int CBrainTeeAccountManager::FindClientByLogin(const char *pLogin) const

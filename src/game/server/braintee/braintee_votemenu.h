@@ -18,6 +18,7 @@ enum EBrainTeeVotePage
 	PAGE_SETTINGS,
 	PAGE_SHOP,
 	PAGE_INVENTORY,
+	PAGE_REBIRTH,
 	PAGE_ADMIN,
 	NUM_BRAINTEE_VOTE_PAGES,
 };
@@ -27,12 +28,13 @@ enum EBrainTeeShopSubPage
 	SUB_SHOP_MENU = -1,
 	SUB_SHOP_BASE = 0,
 	SUB_SHOP_WEAPONS,
+	SUB_SHOP_MISC,
 	SUB_SHOP_HAMMER,
 	SUB_SHOP_HAMMER_CRIT,
 	SUB_SHOP_BASE_SHOTGUN,
 	SUB_SHOP_BASE_GRENADE,
 	SUB_SHOP_BASE_LASER,
-	SUB_SHOP_BASE_TIMER,
+	SUB_SHOP_BASE_INVISIBLE,
 	SUB_SHOP_HAMMER_STRENGTH,
 	SUB_SHOP_HAMMER_CRIT_CHANCE,
 	SUB_SHOP_HAMMER_CRIT_POWER,
@@ -40,7 +42,7 @@ enum EBrainTeeShopSubPage
 	SUB_SHOP_WEAPON_SWAPPER,
 	SUB_SHOP_WEAPON_HELI,
 	SUB_SHOP_WEAPON_GORGONE,
-	SUB_SHOP_WEAPON_TELEKINESIS,
+	SUB_SHOP_MISC_TRANSFER,
 	SUB_SHOP_DONATE,
 	SUB_SHOP_DONATE_VIP,
 	SUB_SHOP_DONATE_LUCK,
@@ -65,6 +67,8 @@ class CBrainTeeVoteMenu
 		int m_ShopSubPage = SUB_SHOP_MENU;
 		bool m_LoggedIn = false;
 		int m_Balance = 0;
+		int m_Rebirths = 0;
+		bool m_RebirthConfirm = false;
 		int m_BaseTimerUpgradeLevel = 0;
 		int m_HammerStrengthUpgradeLevel = 0;
 		int m_HammerCritChanceUpgradeLevel = 0;
@@ -119,6 +123,7 @@ class CBrainTeeVoteMenu
 	void PrepareSettings(int ClientId);
 	void PrepareShop(int ClientId);
 	void PrepareInventory(int ClientId);
+	void PrepareRebirth(int ClientId);
 	void PrepareAdmin(int ClientId);
 
 	bool IsPageAllowed(int ClientId, int Page) const;

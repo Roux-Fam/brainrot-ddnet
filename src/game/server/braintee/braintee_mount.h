@@ -23,13 +23,15 @@ struct SBrainTeeMountState
 	int m_OriginalBaseId = -1;
 	int m_OriginalSlotIndex = -1;
 	int m_StoredBalance = 0;
+	int m_DropHammerHits = 0;
+	int m_LastDropHammerTick = -1;
 };
 
 class CBrainTeeMount
 {
 public:
 	bool TryMount(CCharacter *pCarrier, CBrainTeeEntity *pBrainTee, bool Stolen = false);
-	void Dismount(class CBrainTeeManager &Manager, int ClientId);
+	void Dismount(class CBrainTeeManager &Manager, int ClientId, bool ReleaseVirtualClientId = true);
 	void ClearAll();
 	void Tick(class CBrainTeeManager &Manager);
 	void Snap(class CBrainTeeManager &Manager, int SnappingClient);

@@ -129,10 +129,10 @@ pwsh ./scripts/restore_braintee_database.ps1 -Minutes 30 \
 ./build/DDNet-Server -f myServerconfig.cfg
 ```
 
-Если игроки подключаются извне, откройте UDP-порт `8303`:
+Если игроки подключаются извне, откройте UDP-порты серверов:
 
 ```bash
-sudo ufw allow 8303/udp
+sudo ufw allow 8303:8304/udp
 ```
 
 ## Запуск через systemd
@@ -145,39 +145,31 @@ sudo mkdir -p /opt/brainrot-ddnet
 sudo chown -R braintee:braintee /opt/brainrot-ddnet
 ```
 
-Склонируйте или перенесите проект в `/opt/brainrot-ddnet`, соберите его там, а
-затем создайте файл `/etc/systemd/system/braintee.service`:
-
-```ini
-[Unit]
-Description=BrainTee DDNet Server
-After=network.target
-
-[Service]
-Type=simple
-User=braintee
-Group=braintee
-WorkingDirectory=/opt/brainrot-ddnet
-ExecStart=/opt/brainrot-ddnet/build/DDNet-Server -f myServerconfig.cfg
-Restart=on-failure
-RestartSec=5
-
-[Install]
-WantedBy=multi-user.target
-```
-
-Включить и запустить сервис:
+Склонируйте или перенесите проект в `/opt/brainrot-ddnet` и соберите его там.
+Затем установите шаблон systemd из репозитория:
 
 ```bash
+sudo cp deploy/braintee@.service /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now braintee
-sudo systemctl status braintee
 ```
+
+Первый инстанс читает `server-rus1.cfg`, использует имя `[RUS - 1]` и порт
+`8303`. Второй читает `server-rus2.cfg`, использует `[RUS - 2]` и порт `8304`.
+Запустить оба сервера:
+
+```bash
+sudo systemctl enable --now braintee@1 braintee@2
+sudo systemctl status braintee@1 braintee@2
+```
+
+Оба сервиса запускаются от пользователя `braintee`, поэтому используют общую
+SQLite-базу аккаунтов и общую защиту от одновременного входа в аккаунт.
 
 Смотреть логи:
 
 ```bash
-journalctl -u braintee -f
+journalctl -u braintee@1 -f
+journalctl -u braintee@2 -f
 ```
 
 ## Обновление на Ubuntu
@@ -187,7 +179,7 @@ cd /opt/brainrot-ddnet
 git pull
 cmake --build build --config Release --target game-server
 cmake --build build --config Release --target braintee_data_sync
-sudo systemctl restart braintee
+sudo systemctl restart braintee@1 braintee@2
 ```
 
 ## Сборка на Windows
@@ -217,12 +209,14 @@ data/braintee/braintees.json
 ```json
 {
   "rarity_weights": {
-    "Basic": 20,
-    "Common": 25,
-    "Rare": 20,
-    "Epic": 15,
-    "Legendary": 12,
-    "Mythic": 8
+    "Basic": 100,
+    "Common": 60,
+    "Rare": 28,
+    "Epic": 10,
+    "Legendary": 3,
+    "Mythic": 1,
+    "Brainrot God": 1,
+    "Secret": 1
   },
   "braintees": []
 }
@@ -237,7 +231,7 @@ data/braintee/braintees.json
 | `skin` | Скин tee |
 | `color_body` | Цвет тела, `0` означает отсутствие кастомного цвета |
 | `color_feet` | Цвет ног, `0` означает отсутствие кастомного цвета |
-| `rarity` | `Basic`, `Common`, `Rare`, `Epic`, `Legendary`, `Mythic` |
+| `rarity` | `Basic`, `Common`, `Rare`, `Epic`, `Legendary`, `Mythic`, `Brainrot God`, `Secret` |
 | `cost` | Цена покупки |
 | `income_per_second` | Доход в секунду, когда брейнрот стоит на базе |
 | `hard_spawn` | Может использоваться редким спавнером и обычной логикой спавна |

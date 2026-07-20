@@ -54,7 +54,7 @@ bool CBrainTeeMount::TryMount(CCharacter *pCarrier, CBrainTeeEntity *pBrainTee, 
 	return true;
 }
 
-void CBrainTeeMount::Dismount(CBrainTeeManager &Manager, int ClientId)
+void CBrainTeeMount::Dismount(CBrainTeeManager &Manager, int ClientId, bool ReleaseVirtualClientId)
 {
 	if(ClientId < 0 || ClientId >= MAX_CLIENTS)
 		return;
@@ -62,7 +62,7 @@ void CBrainTeeMount::Dismount(CBrainTeeManager &Manager, int ClientId)
 	const int VirtualClientId = m_aMounts[ClientId].m_VirtualClientId;
 	m_aMounts[ClientId] = {};
 
-	if(VirtualClientId >= 0)
+	if(ReleaseVirtualClientId && VirtualClientId >= 0)
 		Manager.ReleaseVirtualClientId(VirtualClientId);
 }
 
@@ -190,7 +190,7 @@ void CBrainTeeMount::Snap(CBrainTeeManager &Manager, int SnappingClient)
 		Character.m_Health = 10;
 		Character.m_Armor = 0;
 		Character.m_AmmoCount = 0;
-		Character.m_Weapon = WEAPON_HAMMER;
+		Character.m_Weapon = -1;
 		Character.m_Emote = EMOTE_NORMAL;
 		Character.m_AttackTick = 0;
 		Character.m_Direction = 0;
@@ -198,6 +198,7 @@ void CBrainTeeMount::Snap(CBrainTeeManager &Manager, int SnappingClient)
 		pGameServer->Server()->SnapNewItem(SnapId, Character);
 
 		CNetObj_DDNetCharacter DDNetCharacter = {};
+		DDNetCharacter.m_Flags = CHARACTERFLAG_SOLO | CHARACTERFLAG_COLLISION_DISABLED;
 		DDNetCharacter.m_FreezeEnd = 0;
 		DDNetCharacter.m_Jumps = 0;
 		DDNetCharacter.m_TuneZoneOverride = TuneZone::OVERRIDE_NONE;

@@ -4570,24 +4570,8 @@ void CGameContext::ConBrainTeeTeamAccept(IConsole::IResult *pResult, void *pUser
 	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
 	const int ClientId = pResult->m_ClientId;
 
-	const char *pFromName = pResult->NumArguments() >= 1 ? pResult->GetString(0) : nullptr;
-	const char *pFromLogin = nullptr;
-	char aFromLogin[64];
-	if(pFromName)
-	{
-		const int FromId = FindBrainTeePlayerByName(pSelf, pFromName);
-		const SBrainTeeAccount *pFrom = FromId >= 0 ? pSelf->BrainTeeManager()->Accounts()->GetByClient(FromId) : nullptr;
-		if(!pFrom)
-		{
-			pSelf->SendChatTarget(ClientId, "Игрок не найден");
-			return;
-		}
-		str_copy(aFromLogin, pFrom->m_aLogin);
-		pFromLogin = aFromLogin;
-	}
-
 	std::string Error;
-	if(pSelf->BrainTeeManager()->Accounts()->AcceptTeamInvite(ClientId, pFromLogin, Error))
+	if(pSelf->BrainTeeManager()->Accounts()->AcceptTeamInvite(ClientId, nullptr, Error))
 	{
 		const SBrainTeeAccount *pMember = pSelf->BrainTeeManager()->Accounts()->GetByClient(ClientId);
 		if(pMember && pMember->m_aTeamLeaderLogin[0])
@@ -5002,7 +4986,7 @@ void CGameContext::RegisterChatCommands()
 	Console()->Register("money", "", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeMoney, this, "Show your balance");
 	Console()->Register("status", "?r[player name or id]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeStatus, this, "Show BrainTee account status");
 	Console()->Register("team_add", "r[player name]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeTeamAdd, this, "Invite player to your team");
-	Console()->Register("team_accept", "?r[player name]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeTeamAccept, this, "Accept team invite");
+	Console()->Register("team_accept", "", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeTeamAccept, this, "Accept the latest team invite");
 	Console()->Register("team_decline", "?r[player name]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeTeamDecline, this, "Decline team invite");
 	Console()->Register("team_del", "r[player name]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeTeamDel, this, "Remove player from your team");
 	Console()->Register("team_leave", "", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeTeamLeave, this, "Leave your team");

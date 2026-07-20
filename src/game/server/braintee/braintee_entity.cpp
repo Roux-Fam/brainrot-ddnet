@@ -93,6 +93,7 @@ CBrainTeeEntity::CBrainTeeEntity(CGameWorld *pGameWorld, vec2 Pos, const SBrainT
 	m_UnpinHammerHits = 0;
 	m_LastUnpinHammerTick = -1;
 	m_UnpinReadyTick = -1;
+	m_ClaimedSolo = false;
 	m_ClaimFreezeStartTick = -1;
 	m_StoredBalance = 0;
 	if(m_Mutation == EBrainTeeMutation::RADIATION || m_Mutation == EBrainTeeMutation::FIRE)
@@ -166,7 +167,7 @@ void CBrainTeeEntity::UpdateTeam()
 
 void CBrainTeeEntity::UpdateInteractionFlags()
 {
-	const bool Fixed = m_State == EState::BASED || m_State == EState::CARRIED;
+	const bool Fixed = m_State == EState::BASED || m_State == EState::CARRIED || (m_State == EState::CLAIMED && m_ClaimedSolo);
 	m_Core.m_Solo = Fixed;
 	m_Core.m_CollisionDisabled = Fixed;
 	if(Fixed)
@@ -571,6 +572,7 @@ void CBrainTeeEntity::SetBased(int BaseId, int SlotIndex, const char *pOwnerLogi
 	m_SlotIndex = SlotIndex;
 	m_Purchased = Purchased;
 	m_CarrierClientId = -1;
+	m_ClaimedSolo = false;
 	if(pOwnerLogin)
 		str_copy(m_aOwnerLogin, pOwnerLogin);
 	else
@@ -594,6 +596,7 @@ void CBrainTeeEntity::SetClaimed(int CarrierClientId, const char *pOwnerLogin, b
 		m_aOwnerLogin[0] = '\0';
 	m_AbandonStartTick = -1;
 	m_ClaimFreezeStartTick = -1;
+	m_ClaimedSolo = false;
 	ResetHammerHits();
 	ResetUnpinHits();
 	UpdateTeam();
@@ -611,10 +614,17 @@ void CBrainTeeEntity::SetClaimed(int CarrierClientId, const char *pOwnerLogin, b
 		SettleOnGround();
 }
 
+void CBrainTeeEntity::SetClaimedSolo(bool Solo)
+{
+	m_ClaimedSolo = Solo;
+	UpdateInteractionFlags();
+}
+
 void CBrainTeeEntity::SetCarried(int CarrierClientId)
 {
 	m_State = EState::CARRIED;
 	m_CarrierClientId = CarrierClientId;
+	m_ClaimedSolo = false;
 	ResetHammerHits();
 	ResetUnpinHits();
 	UpdateTeam();
@@ -628,6 +638,7 @@ void CBrainTeeEntity::SetFree()
 	m_SlotIndex = -1;
 	m_aOwnerLogin[0] = '\0';
 	m_CarrierClientId = -1;
+	m_ClaimedSolo = false;
 	m_AbandonStartTick = -1;
 	m_SpawnTick = GameServer() ? GameServer()->Server()->Tick() : 0;
 	ResetHammerHits();
@@ -639,6 +650,7 @@ void CBrainTeeEntity::SetFree()
 void CBrainTeeEntity::ReleaseToNeutral(int CurrentTick)
 {
 	m_CarrierClientId = -1;
+	m_ClaimedSolo = false;
 	m_ClaimFreezeStartTick = -1;
 	Abandon(CurrentTick, EAbandonReason::CLAIM_RELEASED);
 }
@@ -651,6 +663,7 @@ void CBrainTeeEntity::Abandon(int CurrentTick, EAbandonReason Reason)
 	if(Reason == EAbandonReason::CLAIM_RELEASED)
 		m_aOwnerLogin[0] = '\0';
 	m_CarrierClientId = -1;
+	m_ClaimedSolo = false;
 	m_AbandonStartTick = CurrentTick;
 	m_AbandonReason = Reason;
 	ResetHammerHits();
@@ -663,6 +676,15 @@ void CBrainTeeEntity::AddStoredIncome(int Amount)
 {
 	if(Amount > 0)
 		m_StoredBalance += Amount;
+}
+
+void CBrainTeeEntity::AddStoredIncomeTenths(int AmountTenths)
+{
+	if(AmountTenths <= 0)
+		return;
+	const int TotalTenths = m_IncomeTenthsRemainder + AmountTenths;
+	m_StoredBalance += TotalTenths / 10;
+	m_IncomeTenthsRemainder = TotalTenths % 10;
 }
 
 int CBrainTeeEntity::TakeStoredBalance()
@@ -785,7 +807,7 @@ void CBrainTeeEntity::Snap(int SnappingClient)
 	Character.m_Emote = EMOTE_NORMAL;
 	Character.m_AttackTick = 0;
 	Character.m_Direction = 0;
-	Character.m_Weapon = WEAPON_HAMMER;
+	Character.m_Weapon = -1;
 	Character.m_AmmoCount = 0;
 	Character.m_Health = 10;
 	Character.m_Armor = 0;
@@ -793,6 +815,11 @@ void CBrainTeeEntity::Snap(int SnappingClient)
 	Server()->SnapNewItem(SnapId, Character);
 
 	CNetObj_DDNetCharacter DDNetCharacter = {};
+	DDNetCharacter.m_Flags = 0;
+	if(m_Core.m_Solo || (m_State == EState::CLAIMED && m_CarrierClientId >= 0 && SnappingClient != m_CarrierClientId))
+		DDNetCharacter.m_Flags |= CHARACTERFLAG_SOLO;
+	if(m_Core.m_CollisionDisabled)
+		DDNetCharacter.m_Flags |= CHARACTERFLAG_COLLISION_DISABLED;
 	DDNetCharacter.m_FreezeEnd = 0;
 	DDNetCharacter.m_Jumps = 0;
 	DDNetCharacter.m_TuneZoneOverride = TuneZone::OVERRIDE_NONE;

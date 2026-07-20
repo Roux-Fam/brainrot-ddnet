@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <limits>
 #include <sstream>
 #include <vector>
 
@@ -34,25 +35,30 @@
 
 static constexpr int BRAINTEE_UPGRADE_MAX_LEVEL = 10;
 static constexpr int BRAINTEE_HAMMER_MAX_LEVEL = 30;
-static constexpr int BRAINTEE_BASE_DOOR_SECONDS = 30;
+static constexpr int BRAINTEE_MAX_REBIRTHS = 14;
+static constexpr int BRAINTEE_REBIRTH_BASE_COST = 10000;
+static constexpr int BRAINTEE_BASE_DOOR_SECONDS = 20;
 static constexpr int BRAINTEE_BASE_TIMER_SECONDS_PER_LEVEL = 10;
-static constexpr int s_aBaseTimerUpgradeCosts[BRAINTEE_UPGRADE_MAX_LEVEL] = {750, 1800, 4000, 9000, 20000, 45000, 100000, 220000, 500000, 1100000};
-static constexpr int s_aHammerStrengthUpgradeCosts[BRAINTEE_UPGRADE_MAX_LEVEL] = {2000, 4500, 9000, 18000, 40000, 85000, 180000, 380000, 780000, 1300000};
-static constexpr int s_aHammerCritChanceUpgradeCosts[BRAINTEE_UPGRADE_MAX_LEVEL] = {4000, 9000, 18000, 40000, 85000, 180000, 380000, 750000, 1300000, 2000000};
-static constexpr int s_aHammerCritPowerUpgradeCosts[BRAINTEE_UPGRADE_MAX_LEVEL] = {3000, 7000, 14000, 30000, 65000, 140000, 300000, 620000, 1100000, 1600000};
-static constexpr int BRAINTEE_BASE_SHOTGUN_COST = 2500;
-static constexpr int BRAINTEE_BASE_GRENADE_COST = 9000;
-static constexpr int BRAINTEE_BASE_LASER_COST = 30000;
+static constexpr int s_aBaseTimerUpgradeCosts[BRAINTEE_UPGRADE_MAX_LEVEL] = {2000, 5000, 12000, 25000, 55000, 120000, 250000, 500000, 900000, 1500000};
+static constexpr int s_aHammerStrengthUpgradeCosts[BRAINTEE_UPGRADE_MAX_LEVEL] = {8000, 18000, 40000, 80000, 150000, 280000, 500000, 850000, 1300000, 1900000};
+static constexpr int s_aHammerCritChanceUpgradeCosts[BRAINTEE_UPGRADE_MAX_LEVEL] = {12000, 28000, 60000, 120000, 230000, 420000, 720000, 1150000, 1750000, 2500000};
+static constexpr int s_aHammerCritPowerUpgradeCosts[BRAINTEE_UPGRADE_MAX_LEVEL] = {10000, 22000, 50000, 100000, 190000, 350000, 620000, 1000000, 1500000, 2200000};
+static constexpr int BRAINTEE_BASE_SHOTGUN_COST = 12000;
+static constexpr int BRAINTEE_BASE_GRENADE_COST = 45000;
+static constexpr int BRAINTEE_BASE_LASER_COST = 140000;
+static constexpr int BRAINTEE_BASE_INVISIBLE_COST = 500000;
+static constexpr int64_t BRAINTEE_BASE_INVISIBLE_RENT_SECONDS = 5 * 24 * 60 * 60;
+static constexpr int BRAINTEE_BRAINTEE_TRANSFER_COST = 100000;
 static constexpr int64_t BRAINTEE_BASE_WEAPON_RENT_SECONDS = 3 * 24 * 60 * 60;
+static constexpr int64_t BRAINTEE_BRAINTEE_TRANSFER_RENT_SECONDS = 5 * 24 * 60 * 60;
 static constexpr int64_t BRAINTEE_CUSTOM_WEAPON_SECONDS = 3 * 24 * 60 * 60;
 static constexpr int64_t BRAINTEE_HAMMER_RENT_SECONDS = 5 * 24 * 60 * 60;
-static constexpr int BRAINTEE_HAMMER_STRENGTH_PURCHASE_COST = 2000;
-static constexpr int BRAINTEE_HAMMER_CRIT_PURCHASE_COST = 7000;
-static constexpr int BRAINTEE_WEAPON_VACUUM_COST = 90000;
-static constexpr int BRAINTEE_WEAPON_SWAPPER_COST = 140000;
-static constexpr int BRAINTEE_WEAPON_HELI_COST = 350000;
-static constexpr int BRAINTEE_WEAPON_GORGONE_COST = 220000;
-static constexpr int BRAINTEE_WEAPON_TELEKINESIS_COST = 260000;
+static constexpr int BRAINTEE_HAMMER_STRENGTH_PURCHASE_COST = 8000;
+static constexpr int BRAINTEE_HAMMER_CRIT_PURCHASE_COST = 25000;
+static constexpr int BRAINTEE_WEAPON_VACUUM_COST = 2500000;
+static constexpr int BRAINTEE_WEAPON_SWAPPER_COST = 350000;
+static constexpr int BRAINTEE_WEAPON_HELI_COST = 1200000;
+static constexpr int BRAINTEE_WEAPON_GORGONE_COST = 700000;
 static constexpr int BRAINTEE_DONATE_MODERATOR_RUBLES = 500;
 static constexpr int BRAINTEE_DONATE_DOOR_TOKEN_RUBLES = 25;
 static constexpr int BRAINTEE_DONATE_VIP_RUBLES = 150;
@@ -298,6 +304,10 @@ void CBrainTeeManager::Reset()
 	mem_zero(m_aVanishPreviousInvincible, sizeof(m_aVanishPreviousInvincible));
 	mem_zero(m_aVanishPreviousCollisionDisabled, sizeof(m_aVanishPreviousCollisionDisabled));
 	mem_zero(m_aVanishPreviousHookHitDisabled, sizeof(m_aVanishPreviousHookHitDisabled));
+	mem_zero(m_aBaseInvincibleApplied, sizeof(m_aBaseInvincibleApplied));
+	mem_zero(m_aBaseInvinciblePreviousInvincible, sizeof(m_aBaseInvinciblePreviousInvincible));
+	mem_zero(m_aBaseInvinciblePreviousSuper, sizeof(m_aBaseInvinciblePreviousSuper));
+	mem_zero(m_aBaseInvinciblePreviousEndlessJump, sizeof(m_aBaseInvinciblePreviousEndlessJump));
 	mem_zero(m_aVirtualClientIdsUsed, sizeof(m_aVirtualClientIdsUsed));
 }
 
@@ -593,7 +603,7 @@ bool CBrainTeeManager::HasSpawnAt(vec2 Pos) const
 {
 	for(const CBrainTeeEntity *pEntity : m_vpEntities)
 	{
-		if(pEntity && !pEntity->IsMarkedForDestroy() && distance(pEntity->m_Pos, Pos) < 1.0f)
+		if(pEntity && !pEntity->IsMarkedForDestroy() && pEntity->State() != CBrainTeeEntity::EState::CARRIED && distance(pEntity->m_Pos, Pos) < 1.0f)
 			return true;
 	}
 	return false;
@@ -808,6 +818,19 @@ CBrainTeeEntity *CBrainTeeManager::FindBasedAt(int BaseId, int SlotIndex) const
 	return nullptr;
 }
 
+bool CBrainTeeManager::HasFreeBaseSlot(int BaseId) const
+{
+	const SBrainTeeBase *pBase = m_Bases.GetBase(BaseId);
+	if(!pBase)
+		return false;
+	for(int i = 0; i < (int)pBase->m_vSlots.size(); i++)
+	{
+		if(!FindBasedAt(BaseId, i))
+			return true;
+	}
+	return false;
+}
+
 bool CBrainTeeManager::PlayerCarriesBrainTee(int ClientId) const
 {
 	return m_Mount.Get(ClientId) && m_Mount.Get(ClientId)->m_Active;
@@ -913,14 +936,59 @@ void CBrainTeeManager::ProcessIncome()
 			continue;
 		if(!pEntity->OwnerLogin()[0])
 			continue;
+		if(m_Accounts.FindClientByLogin(pEntity->OwnerLogin()) < 0)
+			continue;
 
 		const int BaseAt = m_Bases.BaseIdAt(pEntity->m_Pos);
 		if(BaseAt != pEntity->BaseId() || !m_Bases.IsOwner(BaseAt, pEntity->OwnerLogin()))
 			continue;
 
 		const SBrainTeeAccount *pOwner = m_Accounts.GetByLogin(pEntity->OwnerLogin());
-		const int Income = pEntity->EffectiveIncome() * (pOwner && pOwner->IsVipActive() ? 2 : 1);
-		pEntity->AddStoredIncome(Income);
+		const int Rebirths = pOwner ? std::clamp(pOwner->m_Rebirths, 0, BRAINTEE_MAX_REBIRTHS) : 0;
+		const int VipMultiplier = pOwner && pOwner->IsVipActive() ? 2 : 1;
+		pEntity->AddStoredIncomeTenths(pEntity->EffectiveIncome() * (10 + Rebirths) * VipMultiplier);
+	}
+}
+
+void CBrainTeeManager::ApplyVipOfflineIncome(int ClientId, const char *pLogin)
+{
+	const SBrainTeeAccount *pAcc = m_Accounts.GetByLogin(pLogin);
+	if(!pAcc)
+		return;
+
+	const int64_t Now = time_timestamp();
+	const int64_t Since = pAcc->m_OfflineIncomeSince;
+	const int64_t Until = std::min(Now, pAcc->m_VipUntil);
+	int64_t Added = 0;
+	const std::vector<SBrainTeeSavedSlot> *pSavedSlots = m_Accounts.GetSavedBaseBrainTees(pLogin);
+	if(Since > 0 && Until > Since && pSavedSlots && !pSavedSlots->empty())
+	{
+		std::vector<SBrainTeeSavedSlot> Slots = *pSavedSlots;
+		const int64_t Seconds = Until - Since;
+		for(SBrainTeeSavedSlot &Slot : Slots)
+		{
+			if(!Slot.m_Purchased)
+				continue;
+			const SBrainTeeDefinition *pDef = m_Registry.FindById(Slot.m_aDefinitionId);
+			if(!pDef)
+				continue;
+			const int Rebirths = std::clamp(pAcc->m_Rebirths, 0, BRAINTEE_MAX_REBIRTHS);
+			const int64_t Income = (int64_t)pDef->EffectiveIncome(Slot.m_Mutation) * Seconds * (10 + Rebirths) / 20;
+			if(Income <= 0)
+				continue;
+			const int64_t NewStored = std::min<int64_t>((int64_t)std::numeric_limits<int>::max(), (int64_t)Slot.m_StoredBalance + Income);
+			Added += NewStored - Slot.m_StoredBalance;
+			Slot.m_StoredBalance = (int)NewStored;
+		}
+		m_Accounts.SetSavedBaseBrainTees(pLogin, Slots);
+	}
+
+	m_Accounts.SetOfflineIncomeSince(pLogin, Now);
+	if(Added > 0 && ClientId >= 0)
+	{
+		char aBuf[96];
+		str_format(aBuf, sizeof(aBuf), "VIP оффлайн доход: +%lld", (long long)Added);
+		m_pGameContext->SendChatTarget(ClientId, aBuf);
 	}
 }
 
@@ -1008,7 +1076,7 @@ void CBrainTeeManager::CollectMoneyOnHit(CCharacter *pPlayer, CBrainTeeEntity *p
 
 	const int ClientId = pPlayer->GetPlayer()->GetCid();
 	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
-	if(!pAcc)
+	if(!pAcc || !pEntity->OwnerLogin()[0] || str_comp(pEntity->OwnerLogin(), pAcc->m_aLogin) != 0)
 		return;
 
 	const int Amount = pEntity->TakeStoredBalance();
@@ -1040,6 +1108,10 @@ void CBrainTeeManager::OnPlayerLoggedIn(int ClientId, const char *pLogin)
 		return;
 
 	const SBrainTeeAccount *pAcc = m_Accounts.GetByLogin(pLogin);
+	if(!pAcc)
+		return;
+	ApplyVipOfflineIncome(ClientId, pLogin);
+	pAcc = m_Accounts.GetByLogin(pLogin);
 	if(!pAcc)
 		return;
 
@@ -1216,9 +1288,6 @@ void CBrainTeeManager::ProcessCarryDrop(int ClientId)
 
 void CBrainTeeManager::ProcessStolenReturns()
 {
-	const int TickSpeed = m_pGameContext->Server()->TickSpeed();
-	const int FreezeReturnTicks = 15 * TickSpeed;
-
 	for(int ClientId = 0; ClientId < SERVER_MAX_CLIENTS; ClientId++)
 	{
 		const SBrainTeeMountState *pMount = m_Mount.Get(ClientId);
@@ -1229,8 +1298,7 @@ void CBrainTeeManager::ProcessStolenReturns()
 		if(!pPlayer || !pPlayer->IsAlive() || pPlayer->m_FreezeTime <= 0)
 			continue;
 
-		if(m_pGameContext->Server()->Tick() - pPlayer->Core()->m_FreezeStart >= FreezeReturnTicks)
-			ReturnCarriedBrainTee(ClientId);
+		ReturnCarriedBrainTee(ClientId);
 	}
 }
 
@@ -1255,15 +1323,19 @@ bool CBrainTeeManager::SpawnCarriedBrainTee(const SBrainTeeMountState &Mount, in
 		pOwnerLogin = pCarrierAcc->m_aLogin;
 	}
 
-	const int VirtualClientId = AllocateVirtualClientId();
-	if(VirtualClientId < 0)
-		return false;
-
-	CBrainTeeEntity *pEntity = new CBrainTeeEntity(&m_pGameContext->m_World, Pos, Mount.m_Definition, Mount.m_DefinitionIndex, VirtualClientId, Mount.m_Mutation);
-	m_vpEntities.push_back(pEntity);
+	CBrainTeeEntity *pEntity = FindByVirtualClientId(Mount.m_VirtualClientId);
+	if(!pEntity)
+	{
+		pEntity = new CBrainTeeEntity(&m_pGameContext->m_World, Pos, Mount.m_Definition, Mount.m_DefinitionIndex, Mount.m_VirtualClientId, Mount.m_Mutation);
+		m_vpEntities.push_back(pEntity);
+		pEntity->SetPurchased(Mount.m_Purchased);
+		if(Mount.m_StoredBalance > 0)
+			pEntity->AddStoredIncome(Mount.m_StoredBalance);
+	}
+	pEntity->m_Pos = Pos;
+	pEntity->Core().m_Pos = Pos;
+	pEntity->Core().m_Vel = vec2(0, 0);
 	pEntity->SetBased(BaseId, SlotIndex, pOwnerLogin, Mount.m_Purchased);
-	if(Mount.m_StoredBalance > 0)
-		pEntity->AddStoredIncome(Mount.m_StoredBalance);
 	if(pOwnerLogin && pOwnerLogin[0])
 		PersistBaseInventory(pOwnerLogin);
 	return true;
@@ -1275,6 +1347,20 @@ bool CBrainTeeManager::ReturnCarriedBrainTee(int ClientId)
 	if(!pMount || !pMount->m_Active)
 		return false;
 
+	const int MountedVirtualClientId = pMount->m_VirtualClientId;
+	const auto ReleaseInWorld = [&]() {
+		CBrainTeeEntity *pEntity = FindByVirtualClientId(MountedVirtualClientId);
+		m_Mount.Dismount(*this, ClientId, pEntity == nullptr);
+		if(!pEntity)
+			return;
+		if(CCharacter *pCarrier = m_pGameContext->GetPlayerChar(ClientId))
+		{
+			pEntity->m_Pos = pCarrier->m_Pos;
+			pEntity->Core().m_Pos = pCarrier->m_Pos;
+		}
+		pEntity->ReleaseToNeutral(m_pGameContext->Server()->Tick());
+	};
+
 	int BaseId = m_Bases.BaseIdForOwner(pMount->m_aBrainTeeOwnerLogin);
 	if(BaseId < 0)
 		BaseId = pMount->m_OriginalBaseId;
@@ -1282,7 +1368,7 @@ bool CBrainTeeManager::ReturnCarriedBrainTee(int ClientId)
 	int SlotIndex = pMount->m_OriginalSlotIndex;
 	if(BaseId < 0)
 	{
-		m_Mount.Dismount(*this, ClientId);
+		ReleaseInWorld();
 		return false;
 	}
 
@@ -1305,18 +1391,84 @@ bool CBrainTeeManager::ReturnCarriedBrainTee(int ClientId)
 
 	if(SlotIndex < 0)
 	{
-		m_Mount.Dismount(*this, ClientId);
+		ReleaseInWorld();
 		return false;
 	}
 
 	const SBrainTeeMountState MountCopy = *pMount;
 	if(!SpawnCarriedBrainTee(MountCopy, BaseId, SlotIndex, ClientId, false))
 	{
-		m_Mount.Dismount(*this, ClientId);
+		ReleaseInWorld();
 		return false;
 	}
 
-	m_Mount.Dismount(*this, ClientId);
+	m_Mount.Dismount(*this, ClientId, false);
+	return true;
+}
+
+bool CBrainTeeManager::TryDropMountedBrainTee(CCharacter *pPlayer)
+{
+	if(!pPlayer || !m_pGameContext)
+		return false;
+
+	const int ClientId = pPlayer->GetPlayer()->GetCid();
+	SBrainTeeMountState *pMount = m_Mount.Get(ClientId);
+	if(!pMount || !pMount->m_Active)
+		return false;
+	if(pMount->m_IsStolen)
+		return false;
+
+	const int CurrentTick = m_pGameContext->Server()->Tick();
+	const int WindowTicks = CBrainTeeEntity::UNPIN_HIT_WINDOW_SECONDS * m_pGameContext->Server()->TickSpeed();
+	if(pMount->m_LastDropHammerTick >= 0 && CurrentTick - pMount->m_LastDropHammerTick >= WindowTicks)
+		pMount->m_DropHammerHits = 0;
+
+	if(pMount->m_DropHammerHits == 0)
+		pMount->m_LastDropHammerTick = CurrentTick;
+	pMount->m_DropHammerHits++;
+
+	if(pMount->m_DropHammerHits < CBrainTeeEntity::OWNER_HAMMER_HITS)
+	{
+		char aBuf[64];
+		str_format(aBuf, sizeof(aBuf), "Бросить braintee: %d/%d", pMount->m_DropHammerHits, CBrainTeeEntity::OWNER_HAMMER_HITS);
+		m_pGameContext->SendChatTarget(ClientId, aBuf);
+		return true;
+	}
+
+	const SBrainTeeMountState MountCopy = *pMount;
+	CBrainTeeEntity *pEntity = FindByVirtualClientId(MountCopy.m_VirtualClientId);
+	if(!pEntity)
+	{
+		pEntity = new CBrainTeeEntity(&m_pGameContext->m_World, pPlayer->m_Pos, MountCopy.m_Definition, MountCopy.m_DefinitionIndex, MountCopy.m_VirtualClientId, MountCopy.m_Mutation);
+		m_vpEntities.push_back(pEntity);
+		pEntity->SetPurchased(MountCopy.m_Purchased);
+		if(MountCopy.m_StoredBalance > 0)
+			pEntity->AddStoredIncome(MountCopy.m_StoredBalance);
+	}
+	m_Mount.Dismount(*this, ClientId, false);
+
+	const float Side = pPlayer->Core()->m_Input.m_Direction < 0 ? -1.0f : 1.0f;
+	const vec2 aDropOffsets[] = {
+		vec2(Side * 64.0f, 0.0f),
+		vec2(-Side * 64.0f, 0.0f),
+		vec2(Side * 48.0f, 32.0f),
+		vec2(0.0f, 48.0f)};
+	vec2 DropPos = pPlayer->m_Pos;
+	for(const vec2 &Offset : aDropOffsets)
+	{
+		const vec2 Candidate = pPlayer->m_Pos + Offset;
+		if(!m_pGameContext->Collision()->TestBox(Candidate, CCharacterCore::PhysicalSizeVec2()))
+		{
+			DropPos = Candidate;
+			break;
+		}
+	}
+	pEntity->m_Pos = DropPos;
+	pEntity->Core().m_Pos = DropPos;
+	pEntity->ReleaseToNeutral(CurrentTick);
+	pEntity->SetRawVelocity(vec2(Side * 6.0f, -2.0f));
+
+	m_pGameContext->SendChatTarget(ClientId, "Braintee брошен");
 	return true;
 }
 
@@ -1352,7 +1504,7 @@ bool CBrainTeeManager::PlaceCarriedAt(int ClientId, int BaseId, int SlotIndex)
 	if(!SpawnCarriedBrainTee(*pMount, BaseId, SlotIndex, ClientId, pMount->m_IsStolen))
 		return false;
 
-	m_Mount.Dismount(*this, ClientId);
+	m_Mount.Dismount(*this, ClientId, false);
 	AdvanceTutorialAfterPlacement(ClientId);
 	return true;
 }
@@ -1423,6 +1575,16 @@ void CBrainTeeManager::TryBuyAndClaim(CCharacter *pPlayer, CBrainTeeEntity *pEnt
 		m_pGameContext->SendChatTarget(ClientId, "Login to buy braintees");
 		return;
 	}
+	if(pAcc->m_BaseId < 0 || !pAcc->m_OwnsBase)
+	{
+		m_pGameContext->SendChatTarget(ClientId, "Сначала займите базу");
+		return;
+	}
+	if(!HasFreeBaseSlot(pAcc->m_BaseId))
+	{
+		m_pGameContext->SendChatTarget(ClientId, "На базе нет свободной стойки");
+		return;
+	}
 
 	const int Cost = pEntity->EffectiveCost();
 	bool BoughtNow = false;
@@ -1448,6 +1610,10 @@ void CBrainTeeManager::TryBuyAndClaim(CCharacter *pPlayer, CBrainTeeEntity *pEnt
 	}
 
 	pEntity->SetClaimed(ClientId, pAcc->m_aLogin);
+	if(HasBrainTeeTransfer(ClientId) && m_Mount.TryMount(pPlayer, pEntity, false))
+	{
+		pEntity->SetCarried(ClientId);
+	}
 	if(BoughtNow)
 		AdvanceTutorialAfterPurchase(ClientId);
 }
@@ -1548,6 +1714,7 @@ void CBrainTeeManager::ProcessClaimedPlacement()
 		pEntity->Core().m_Vel = vec2(0, 0);
 		pEntity->SetBased(BaseId, SlotIndex, pAcc->m_aLogin, pEntity->IsPurchased());
 		PersistBaseInventory(pAcc->m_aLogin);
+		AdvanceTutorialAfterPlacement(ClientId);
 	}
 }
 
@@ -1592,31 +1759,8 @@ void CBrainTeeManager::TryStealFromBase(CCharacter *pPlayer, CBrainTeeEntity *pE
 		}
 
 		pEntity->SetCarried(ClientId);
-		pEntity->ScheduleDestroy();
 		PersistBaseInventory(pEntity->OwnerLogin());
 	}
-}
-
-void CBrainTeeManager::TryTeammateUnpin(CCharacter *pPlayer, CBrainTeeEntity *pEntity)
-{
-	if(!pPlayer || !pEntity || pEntity->State() != CBrainTeeEntity::EState::BASED)
-		return;
-
-	const int ClientId = pPlayer->GetPlayer()->GetCid();
-	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
-	if(!pAcc || str_comp(pEntity->OwnerLogin(), pAcc->m_aLogin) == 0)
-		return;
-	if(!m_Accounts.AreTeammates(pEntity->OwnerLogin(), pAcc->m_aLogin))
-		return;
-
-	pEntity->RegisterUnpinHit(m_pGameContext->Server()->Tick());
-	CollectMoneyOnHit(pPlayer, pEntity);
-	if(pEntity->UnpinHammerHits() < CBrainTeeEntity::OWNER_HAMMER_HITS)
-		return;
-
-	pEntity->Abandon(m_pGameContext->Server()->Tick(), CBrainTeeEntity::EAbandonReason::OWNER_REMOVED);
-	pEntity->SetUnpinReady(m_pGameContext->Server()->Tick());
-	PersistBaseInventory(pEntity->OwnerLogin());
 }
 
 void CBrainTeeManager::TryCollectFarm(CCharacter *pPlayer, CBrainTeeEntity *pEntity)
@@ -1663,7 +1807,6 @@ void CBrainTeeManager::TryOwnerUnpin(CCharacter *pPlayer, CBrainTeeEntity *pEnti
 	const bool IsBaseOwner = pEntity->BaseId() >= 0 && m_Bases.IsOwner(pEntity->BaseId(), pAcc->m_aLogin);
 	if(!IsEntityOwner && !IsBaseOwner)
 		return;
-
 	pEntity->RegisterUnpinHit(m_pGameContext->Server()->Tick());
 	CollectMoneyOnHit(pPlayer, pEntity);
 	if(pEntity->UnpinHammerHits() < CBrainTeeEntity::OWNER_HAMMER_HITS)
@@ -1726,13 +1869,12 @@ void CBrainTeeManager::OnPlayerHammerHit(CCharacter *pPlayer, CBrainTeeEntity *p
 		}
 
 		const bool IsEntityOwner = pEntity->OwnerLogin()[0] && str_comp(pEntity->OwnerLogin(), pAcc->m_aLogin) == 0;
-		if(IsEntityOwner)
+		const bool IsBaseOwner = pEntity->BaseId() >= 0 && m_Bases.IsOwner(pEntity->BaseId(), pAcc->m_aLogin);
+		if(!IsEntityOwner && m_Accounts.AreTeammates(pEntity->OwnerLogin(), pAcc->m_aLogin))
+			return;
+		if(IsEntityOwner || IsBaseOwner)
 		{
 			TryOwnerUnpin(pPlayer, pEntity);
-		}
-		else if(m_Accounts.AreTeammates(pEntity->OwnerLogin(), pAcc->m_aLogin))
-		{
-			TryTeammateUnpin(pPlayer, pEntity);
 		}
 		else
 		{
@@ -1798,10 +1940,7 @@ void CBrainTeeManager::OnButtonHammerHit(CCharacter *pPlayer, int BaseId)
 		return;
 	}
 
-	if(!WasClosed)
-		m_pGameContext->SendChatTarget(ClientId, "Дверь закрыта на 30 секунд");
-	else
-		m_pGameContext->SendChatTarget(ClientId, "Дверь открыта");
+	m_pGameContext->SendChatTarget(ClientId, "Дверь открыта");
 }
 
 
@@ -1858,6 +1997,8 @@ void CBrainTeeManager::OnPlayerHooked(int ClientId, int HookedId)
 
 void CBrainTeeManager::OnPlayerDeath(int ClientId)
 {
+	if(ClientId >= 0 && ClientId < SERVER_MAX_CLIENTS)
+		m_aBaseInvincibleApplied[ClientId] = false;
 	ReturnCarriedBrainTee(ClientId);
 	ProcessCarryDrop(ClientId);
 	ReleaseClaimByOwner(ClientId);
@@ -1865,6 +2006,8 @@ void CBrainTeeManager::OnPlayerDeath(int ClientId)
 
 void CBrainTeeManager::OnPlayerLogout(int ClientId)
 {
+	if(ClientId >= 0 && ClientId < SERVER_MAX_CLIENTS)
+		m_aBaseInvincibleApplied[ClientId] = false;
 	ReturnCarriedBrainTee(ClientId);
 	ProcessCarryDrop(ClientId);
 	ReleaseClaimByOwner(ClientId);
@@ -1879,6 +2022,9 @@ void CBrainTeeManager::OnPlayerLogout(int ClientId)
 	if(ClientId >= 0 && ClientId < SERVER_MAX_CLIENTS)
 		m_aVanishReturnValid[ClientId] = false;
 	pAcc = m_Accounts.GetByClient(ClientId);
+	char aOfflineLogin[64] = "";
+	if(pAcc)
+		str_copy(aOfflineLogin, pAcc->m_aLogin);
 	if(pAcc && pAcc->m_OwnsBase && pAcc->m_BaseId >= 0)
 	{
 		char aLogin[sizeof(pAcc->m_aLogin)];
@@ -1891,6 +2037,8 @@ void CBrainTeeManager::OnPlayerLogout(int ClientId)
 		m_Bases.ReleaseBase(BaseId);
 		m_Accounts.ClearBaseOwnership(aLogin);
 	}
+	if(aOfflineLogin[0])
+		m_Accounts.SetOfflineIncomeSince(aOfflineLogin, time_timestamp());
 
 	if(m_pGameContext && m_pGameContext->Server() && !m_pGameContext->Server()->ClientSlotEmpty(ClientId))
 		m_pGameContext->Server()->SetAccountRconAuth(ClientId, AUTHED_NO, nullptr);
@@ -2020,6 +2168,30 @@ bool CBrainTeeManager::HasBaseLaser(int ClientId) const
 	return pAcc && BrainTeeIsActiveUntil(pAcc->m_BaseLaserUntil);
 }
 
+bool CBrainTeeManager::HasBaseInvisible(int ClientId) const
+{
+	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
+	return pAcc && BrainTeeIsActiveUntil(pAcc->m_BaseInvisibleUntil);
+}
+
+bool CBrainTeeManager::IsBaseInvisible(int ClientId) const
+{
+	if(!HasBaseInvisible(ClientId) || !m_pGameContext)
+		return false;
+	const CCharacter *pChr = m_pGameContext->GetPlayerChar(ClientId);
+	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
+	if(!pChr || !pAcc)
+		return false;
+	const int BaseId = m_Bases.BaseIdAt(pChr->m_Pos);
+	return BaseId >= 0 && m_Bases.CanUseBase(BaseId, pAcc->m_aLogin);
+}
+
+bool CBrainTeeManager::HasBrainTeeTransfer(int ClientId) const
+{
+	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
+	return pAcc && BrainTeeIsActiveUntil(pAcc->m_BrainTeeTransferUntil);
+}
+
 bool CBrainTeeManager::BaseShotgunEnabled(int ClientId) const
 {
 	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
@@ -2071,6 +2243,16 @@ int CBrainTeeManager::BaseLaserCost() const
 	return BRAINTEE_BASE_LASER_COST;
 }
 
+int CBrainTeeManager::BaseInvisibleCost() const
+{
+	return BRAINTEE_BASE_INVISIBLE_COST;
+}
+
+int CBrainTeeManager::BrainTeeTransferCost() const
+{
+	return BRAINTEE_BRAINTEE_TRANSFER_COST;
+}
+
 int CBrainTeeManager::CustomWeaponCost(const char *pWeapon) const
 {
 	if(str_comp_nocase(pWeapon, "vacuum") == 0)
@@ -2081,8 +2263,6 @@ int CBrainTeeManager::CustomWeaponCost(const char *pWeapon) const
 		return BRAINTEE_WEAPON_HELI_COST;
 	if(str_comp_nocase(pWeapon, "gorgone") == 0)
 		return BRAINTEE_WEAPON_GORGONE_COST;
-	if(str_comp_nocase(pWeapon, "telekinesis") == 0)
-		return BRAINTEE_WEAPON_TELEKINESIS_COST;
 	return -1;
 }
 
@@ -2163,6 +2343,12 @@ int64_t CBrainTeeManager::BaseLaserUntil(int ClientId) const
 	return pAcc ? pAcc->m_BaseLaserUntil : 0;
 }
 
+int64_t CBrainTeeManager::BrainTeeTransferUntil(int ClientId) const
+{
+	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
+	return pAcc ? pAcc->m_BrainTeeTransferUntil : 0;
+}
+
 int CBrainTeeManager::HammerMode(int ClientId) const
 {
 	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
@@ -2182,7 +2368,32 @@ int CBrainTeeManager::HammerCritPurchaseCost() const
 int CBrainTeeManager::BaseDoorCloseSecondsForLogin(const char *pOwnerLogin) const
 {
 	const SBrainTeeAccount *pAcc = m_Accounts.GetByLogin(pOwnerLogin);
-	return BaseDoorCloseSecondsForLevel(pAcc ? pAcc->m_BaseTimerUpgradeLevel : 0) + (pAcc && pAcc->IsVipActive() ? BRAINTEE_VIP_DOOR_BONUS_SECONDS : 0);
+	const int RebirthBonus = pAcc ? std::clamp(pAcc->m_Rebirths, 0, BRAINTEE_MAX_REBIRTHS) * 15 : 0;
+	return BaseDoorCloseSecondsForLevel(pAcc ? pAcc->m_BaseTimerUpgradeLevel : 0) + RebirthBonus + (pAcc && pAcc->IsVipActive() ? BRAINTEE_VIP_DOOR_BONUS_SECONDS : 0);
+}
+
+int CBrainTeeManager::RebirthCount(int ClientId) const
+{
+	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
+	return pAcc ? std::clamp(pAcc->m_Rebirths, 0, BRAINTEE_MAX_REBIRTHS) : 0;
+}
+
+int CBrainTeeManager::MaxRebirths() const
+{
+	return BRAINTEE_MAX_REBIRTHS;
+}
+
+int CBrainTeeManager::RebirthCost(int ClientId) const
+{
+	const int Count = RebirthCount(ClientId);
+	if(Count >= BRAINTEE_MAX_REBIRTHS)
+		return -1;
+	return BRAINTEE_REBIRTH_BASE_COST * (1 << Count);
+}
+
+float CBrainTeeManager::RebirthIncomeMultiplier(int ClientId) const
+{
+	return 1.0f + RebirthCount(ClientId) * 0.1f;
 }
 
 float CBrainTeeManager::HammerStrengthMultiplier(int ClientId) const
@@ -2236,6 +2447,51 @@ bool CBrainTeeManager::BuyBaseTimerUpgrade(int ClientId, std::string &ErrorOut)
 		m_Accounts.AddBalance(pAcc->m_aLogin, Cost);
 		ErrorOut = "Не удалось сохранить улучшение";
 		return false;
+	}
+	return true;
+}
+
+bool CBrainTeeManager::BuyRebirth(int ClientId, std::string &ErrorOut)
+{
+	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
+	if(!pAcc)
+	{
+		ErrorOut = "Сначала войдите в аккаунт";
+		return false;
+	}
+	const int Cost = RebirthCost(ClientId);
+	if(Cost < 0)
+	{
+		ErrorOut = "Достигнут максимум перерождений";
+		return false;
+	}
+
+	char aLogin[sizeof(pAcc->m_aLogin)];
+	str_copy(aLogin, pAcc->m_aLogin);
+	const SBrainTeeMountState *pOwnMount = m_Mount.Get(ClientId);
+	if(pOwnMount && pOwnMount->m_Active && pOwnMount->m_IsStolen)
+		ReturnCarriedBrainTee(ClientId);
+
+	if(!m_Accounts.PerformRebirth(aLogin, Cost, BRAINTEE_MAX_REBIRTHS, ErrorOut))
+		return false;
+
+	for(int CarrierId = 0; CarrierId < SERVER_MAX_CLIENTS; CarrierId++)
+	{
+		const SBrainTeeMountState *pMount = m_Mount.Get(CarrierId);
+		if(!pMount || !pMount->m_Active || str_comp(pMount->m_aBrainTeeOwnerLogin, aLogin) != 0)
+			continue;
+		CBrainTeeEntity *pEntity = FindByVirtualClientId(pMount->m_VirtualClientId);
+		m_Mount.Dismount(*this, CarrierId, pEntity == nullptr);
+		if(pEntity)
+			pEntity->ScheduleDestroy();
+	}
+
+	for(CBrainTeeEntity *pEntity : m_vpEntities)
+	{
+		if(!pEntity || pEntity->IsMarkedForDestroy())
+			continue;
+		if(pEntity->OwnerLogin()[0] && str_comp(pEntity->OwnerLogin(), aLogin) == 0)
+			pEntity->ScheduleDestroy();
 	}
 	return true;
 }
@@ -2601,6 +2857,50 @@ bool CBrainTeeManager::BuyBaseLaser(int ClientId, std::string &ErrorOut)
 	return true;
 }
 
+bool CBrainTeeManager::BuyBaseInvisible(int ClientId, std::string &ErrorOut)
+{
+	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
+	if(!pAcc)
+	{
+		ErrorOut = "Сначала войдите в аккаунт";
+		return false;
+	}
+	if(!m_Accounts.SpendBalance(pAcc->m_aLogin, BRAINTEE_BASE_INVISIBLE_COST))
+	{
+		ErrorOut = "Недостаточно монет";
+		return false;
+	}
+	if(!m_Accounts.SetBaseInvisibleUntil(pAcc->m_aLogin, BrainTeeExtendUntil(pAcc->m_BaseInvisibleUntil, BRAINTEE_BASE_INVISIBLE_RENT_SECONDS)))
+	{
+		m_Accounts.AddBalance(pAcc->m_aLogin, BRAINTEE_BASE_INVISIBLE_COST);
+		ErrorOut = "Не удалось сохранить покупку";
+		return false;
+	}
+	return true;
+}
+
+bool CBrainTeeManager::BuyBrainTeeTransfer(int ClientId, std::string &ErrorOut)
+{
+	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
+	if(!pAcc)
+	{
+		ErrorOut = "Сначала войдите в аккаунт";
+		return false;
+	}
+	if(!m_Accounts.SpendBalance(pAcc->m_aLogin, BRAINTEE_BRAINTEE_TRANSFER_COST))
+	{
+		ErrorOut = "Недостаточно монет";
+		return false;
+	}
+	if(!m_Accounts.SetBrainTeeTransferUntil(pAcc->m_aLogin, BrainTeeExtendUntil(pAcc->m_BrainTeeTransferUntil, BRAINTEE_BRAINTEE_TRANSFER_RENT_SECONDS)))
+	{
+		m_Accounts.AddBalance(pAcc->m_aLogin, BRAINTEE_BRAINTEE_TRANSFER_COST);
+		ErrorOut = "Не удалось сохранить покупку";
+		return false;
+	}
+	return true;
+}
+
 bool CBrainTeeManager::BuyCustomWeapon(int ClientId, const char *pWeapon, std::string &ErrorOut)
 {
 	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
@@ -2733,6 +3033,7 @@ bool CBrainTeeManager::BuyVipWithRubles(int ClientId, std::string &ErrorOut)
 		ErrorOut = "Failed to grant VIP";
 		return false;
 	}
+	m_Accounts.SetOfflineIncomeSince(pAcc->m_aLogin, time_timestamp());
 	m_Accounts.SetVipPrefixEnabled(pAcc->m_aLogin, true);
 	return true;
 }
@@ -2867,7 +3168,7 @@ bool CBrainTeeManager::ToggleBaseShotgunEnabled(int ClientId, std::string &Error
 	}
 	if(!HasBaseShotgun(ClientId))
 	{
-		ErrorOut = "Сначала купите дробовик для базы";
+		ErrorOut = "Сначала купите дробовик";
 		return false;
 	}
 	return m_Accounts.SetBaseShotgunEnabled(pAcc->m_aLogin, !pAcc->m_BaseShotgunEnabled);
@@ -2883,7 +3184,7 @@ bool CBrainTeeManager::ToggleBaseGrenadeEnabled(int ClientId, std::string &Error
 	}
 	if(!HasBaseGrenade(ClientId))
 	{
-		ErrorOut = "Сначала купите гранатомёт для базы";
+		ErrorOut = "Сначала купите гранатомёт";
 		return false;
 	}
 	return m_Accounts.SetBaseGrenadeEnabled(pAcc->m_aLogin, !pAcc->m_BaseGrenadeEnabled);
@@ -2899,7 +3200,7 @@ bool CBrainTeeManager::ToggleBaseLaserEnabled(int ClientId, std::string &ErrorOu
 	}
 	if(!HasBaseLaser(ClientId))
 	{
-		ErrorOut = "Сначала купите лазер для базы";
+		ErrorOut = "Сначала купите лазер";
 		return false;
 	}
 	return m_Accounts.SetBaseLaserEnabled(pAcc->m_aLogin, !pAcc->m_BaseLaserEnabled);
@@ -2949,6 +3250,38 @@ void CBrainTeeManager::UpdateBaseWeaponLoadout(int ClientId)
 
 	const int BaseId = m_Bases.BaseIdAt(pChr->m_Pos);
 	const bool InAccessibleBase = BaseId >= 0 && m_Bases.CanUseBase(BaseId, pAcc->m_aLogin);
+	const bool WantBaseInvincible = InAccessibleBase && BrainTeeIsActiveUntil(pAcc->m_BaseInvisibleUntil);
+	if(WantBaseInvincible)
+	{
+		if(!m_aBaseInvincibleApplied[ClientId])
+		{
+			m_aBaseInvinciblePreviousInvincible[ClientId] = pChr->Core()->m_Invincible;
+			m_aBaseInvinciblePreviousSuper[ClientId] = pChr->Core()->m_Super;
+			m_aBaseInvinciblePreviousEndlessJump[ClientId] = pChr->Core()->m_EndlessJump;
+			m_aBaseInvincibleApplied[ClientId] = true;
+		}
+		if(!pChr->Core()->m_Invincible)
+		{
+			pChr->SetInvincible(true);
+			pChr->SetEndlessJump(m_aBaseInvinciblePreviousEndlessJump[ClientId]);
+		}
+	}
+	else if(m_aBaseInvincibleApplied[ClientId] && !m_Accounts.IsVanished(ClientId))
+	{
+		const bool PreviousInvincible = m_aBaseInvinciblePreviousInvincible[ClientId];
+		const bool PreviousSuper = m_aBaseInvinciblePreviousSuper[ClientId];
+		const bool PreviousEndlessJump = m_aBaseInvinciblePreviousEndlessJump[ClientId];
+		m_aBaseInvincibleApplied[ClientId] = false;
+		pChr->SetInvincible(false);
+		if(PreviousInvincible)
+			pChr->SetInvincible(true);
+		else
+		{
+			if(PreviousSuper)
+				pChr->SetSuper(true);
+			pChr->SetEndlessJump(PreviousEndlessJump);
+		}
+	}
 
 	const bool WantShotgun = BrainTeeIsActiveUntil(pAcc->m_BaseShotgunUntil) && pAcc->m_BaseShotgunEnabled;
 	const bool WantGrenade = BrainTeeIsActiveUntil(pAcc->m_BaseGrenadeUntil) && pAcc->m_BaseGrenadeEnabled;
@@ -2978,7 +3311,7 @@ void CBrainTeeManager::UpdateBaseWeaponLoadout(int ClientId)
 	}
 	for(const auto &WeaponInfo : aWeapons)
 	{
-		if((!InAccessibleBase || !WeaponInfo.m_Wanted) && pChr->HasBaseAutoWeapon(WeaponInfo.m_Weapon))
+		if(!WeaponInfo.m_Wanted && pChr->HasBaseAutoWeapon(WeaponInfo.m_Weapon))
 		{
 			pChr->GiveWeapon(WeaponInfo.m_Weapon, true);
 			pChr->SetBaseAutoWeapon(WeaponInfo.m_Weapon, false);

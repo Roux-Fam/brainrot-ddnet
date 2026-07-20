@@ -82,6 +82,10 @@ class CBrainTeeManager
 	bool m_aVanishPreviousInvincible[SERVER_MAX_CLIENTS] = {};
 	bool m_aVanishPreviousCollisionDisabled[SERVER_MAX_CLIENTS] = {};
 	bool m_aVanishPreviousHookHitDisabled[SERVER_MAX_CLIENTS] = {};
+	bool m_aBaseInvincibleApplied[SERVER_MAX_CLIENTS] = {};
+	bool m_aBaseInvinciblePreviousInvincible[SERVER_MAX_CLIENTS] = {};
+	bool m_aBaseInvinciblePreviousSuper[SERVER_MAX_CLIENTS] = {};
+	bool m_aBaseInvinciblePreviousEndlessJump[SERVER_MAX_CLIENTS] = {};
 	std::unordered_set<std::string> m_TutorialSeenIps;
 	std::vector<std::string> m_avTutorialMessages[SERVER_MAX_CLIENTS];
 	int m_aTutorialNextMessageTick[SERVER_MAX_CLIENTS] = {};
@@ -126,12 +130,14 @@ class CBrainTeeManager
 
 	CBrainTeeEntity *FindByVirtualClientId(int VirtualClientId) const;
 	CBrainTeeEntity *FindBasedAt(int BaseId, int SlotIndex) const;
+	bool HasFreeBaseSlot(int BaseId) const;
 	bool PlayerCarriesBrainTee(int ClientId) const;
 	bool PlayerOwnsClaimedBrainTee(int ClientId) const;
 	bool IsOnRichHookTile(vec2 Pos) const;
 	void ProcessHookDenials();
 	void ProcessBaseClaims();
 	void ProcessIncome();
+	void ApplyVipOfflineIncome(int ClientId, const char *pLogin);
 	void ProcessSellTiles();
 	void ProcessUnpinPlacement();
 	void ProcessSessionIntegrity();
@@ -147,7 +153,6 @@ class CBrainTeeManager
 	void ReleaseClaim(CBrainTeeEntity *pEntity);
 	void ReleaseClaimByOwner(int ClientId);
 	void TryStealFromBase(CCharacter *pPlayer, CBrainTeeEntity *pEntity);
-	void TryTeammateUnpin(CCharacter *pPlayer, CBrainTeeEntity *pEntity);
 	void TryOwnerUnpin(CCharacter *pPlayer, CBrainTeeEntity *pEntity);
 	void TryOwnerDropClaim(CCharacter *pPlayer, CBrainTeeEntity *pEntity);
 	void TryCollectFarm(CCharacter *pPlayer, CBrainTeeEntity *pEntity);
@@ -186,6 +191,8 @@ public:
 	bool HasBaseShotgun(int ClientId) const;
 	bool HasBaseGrenade(int ClientId) const;
 	bool HasBaseLaser(int ClientId) const;
+	bool HasBaseInvisible(int ClientId) const;
+	bool IsBaseInvisible(int ClientId) const;
 	bool BaseShotgunEnabled(int ClientId) const;
 	bool BaseGrenadeEnabled(int ClientId) const;
 	bool BaseLaserEnabled(int ClientId) const;
@@ -195,9 +202,13 @@ public:
 	int64_t BaseShotgunUntil(int ClientId) const;
 	int64_t BaseGrenadeUntil(int ClientId) const;
 	int64_t BaseLaserUntil(int ClientId) const;
+	int64_t BrainTeeTransferUntil(int ClientId) const;
 	int BaseShotgunCost() const;
 	int BaseGrenadeCost() const;
 	int BaseLaserCost() const;
+	int BaseInvisibleCost() const;
+	int BrainTeeTransferCost() const;
+	bool HasBrainTeeTransfer(int ClientId) const;
 	int CustomWeaponCost(const char *pWeapon) const;
 	bool HasCustomWeapon(int ClientId, const char *pWeapon) const;
 	bool CustomWeaponEnabled(int ClientId, const char *pWeapon) const;
@@ -209,9 +220,14 @@ public:
 	int HammerStrengthPurchaseCost() const;
 	int HammerCritPurchaseCost() const;
 	int BaseDoorCloseSecondsForLogin(const char *pOwnerLogin) const;
+	int RebirthCount(int ClientId) const;
+	int MaxRebirths() const;
+	int RebirthCost(int ClientId) const;
+	float RebirthIncomeMultiplier(int ClientId) const;
 	float HammerStrengthMultiplier(int ClientId) const;
 	float HammerHitMultiplier(int ClientId, bool *pCritical = nullptr) const;
 	bool BuyBaseTimerUpgrade(int ClientId, std::string &ErrorOut);
+	bool BuyRebirth(int ClientId, std::string &ErrorOut);
 	bool BuyHammerStrengthUpgrade(int ClientId, std::string &ErrorOut);
 	bool BuyHammerCrit(int ClientId, std::string &ErrorOut);
 	bool BuyHammerCritChanceUpgrade(int ClientId, std::string &ErrorOut);
@@ -223,6 +239,8 @@ public:
 	bool BuyBaseShotgun(int ClientId, std::string &ErrorOut);
 	bool BuyBaseGrenade(int ClientId, std::string &ErrorOut);
 	bool BuyBaseLaser(int ClientId, std::string &ErrorOut);
+	bool BuyBaseInvisible(int ClientId, std::string &ErrorOut);
+	bool BuyBrainTeeTransfer(int ClientId, std::string &ErrorOut);
 	bool BuyCustomWeapon(int ClientId, const char *pWeapon, std::string &ErrorOut);
 	bool BuyModeratorWithRubles(int ClientId, std::string &ErrorOut);
 	bool BuyDoorTokenWithRubles(int ClientId, std::string &ErrorOut);
@@ -259,6 +277,7 @@ public:
 	void SnapTutorial(int ClientId);
 	void OnEntityDestroyed(CBrainTeeEntity *pEntity);
 	void OnPlayerHooked(int ClientId, int HookedId);
+	bool TryDropMountedBrainTee(CCharacter *pPlayer);
 	void OnPlayerHammerHit(CCharacter *pPlayer, CBrainTeeEntity *pEntity);
 	void OnButtonHammerHit(CCharacter *pPlayer, int BaseId);
 	void OnDoorHammerHit(CCharacter *pPlayer, int BaseId);
