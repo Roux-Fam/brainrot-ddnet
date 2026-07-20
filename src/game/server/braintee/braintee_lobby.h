@@ -53,6 +53,10 @@ class CBrainTeeLobby
         CNetClient m_NetClient;
         bool m_NetOpened = false;
         int64_t m_LastQueryTick = 0;
+        int m_LastPublishedPlayerCount = -1;
+        int m_LastPublishedMaxPlayers = -1;
+        int m_LastPublishedClientCount = -1;
+        int m_LastPublishedMaxClients = -1;
 
         void CloseSocket();
         bool EnsureSocket();
@@ -61,6 +65,7 @@ class CBrainTeeLobby
         void QueryServers();
         void ReadResponses();
         bool ParseServerInfo(const unsigned char *pData, int DataSize, int Port);
+        void ExpireServerInfoIfChanged();
         int SelectServer(int ClientId) const;
         int AutoServer() const;
         void SendSelectionBroadcast(int ClientId, int ServerIndex) const;

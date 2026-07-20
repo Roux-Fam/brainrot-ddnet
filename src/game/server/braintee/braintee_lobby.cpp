@@ -87,7 +87,13 @@ void CBrainTeeLobby::Reset()
         std::fill(std::begin(m_SelectedServer), std::end(m_SelectedServer), -2);
         std::fill(std::begin(m_LastFire), std::end(m_LastFire), 0);
         m_LastQueryTick = 0;
+        m_LastPublishedPlayerCount = -1;
+        m_LastPublishedMaxPlayers = -1;
+        m_LastPublishedClientCount = -1;
+        m_LastPublishedMaxClients = -1;
         ParseServersConfig();
+        if(m_pGameContext)
+                m_pGameContext->Server()->ExpireServerInfo();
 }
 
 bool CBrainTeeLobby::Enabled() const
@@ -186,7 +192,6 @@ void CBrainTeeLobby::QueryServers()
         unsigned char aBuffer[sizeof(SERVERBROWSE_GETINFO) + 1];
         mem_copy(aBuffer, SERVERBROWSE_GETINFO, sizeof(SERVERBROWSE_GETINFO));
         aBuffer[sizeof(SERVERBROWSE_GETINFO)] = 0;
-        log_info("braintee_lobby", "QueryServers: %zu servers", m_vServers.size());
         for(const auto &Server : m_vServers)
         {
                 NETADDR Addr = {};
@@ -269,7 +274,25 @@ bool CBrainTeeLobby::ParseServerInfo(const unsigned char *pData, int DataSize, i
         }
         pServer->m_LastInfoTick = m_pGameContext->Server()->Tick();
         log_info("braintee_lobby", "ParseServerInfo: port=%d players=%d/%d clients=%d/%d names=%zu", Port, pServer->m_PlayerCount, pServer->m_MaxPlayers, pServer->m_ClientCount, pServer->m_MaxClients, pServer->m_vClients.size());
+        ExpireServerInfoIfChanged();
         return true;
+}
+
+void CBrainTeeLobby::ExpireServerInfoIfChanged()
+{
+        int PlayerCount = 0;
+        int MaxPlayers = 0;
+        int ClientCount = 0;
+        int MaxClients = 0;
+        GetExternalServerInfoCounts(&PlayerCount, &MaxPlayers, &ClientCount, &MaxClients);
+        if(PlayerCount == m_LastPublishedPlayerCount && MaxPlayers == m_LastPublishedMaxPlayers && ClientCount == m_LastPublishedClientCount && MaxClients == m_LastPublishedMaxClients)
+                return;
+        m_LastPublishedPlayerCount = PlayerCount;
+        m_LastPublishedMaxPlayers = MaxPlayers;
+        m_LastPublishedClientCount = ClientCount;
+        m_LastPublishedMaxClients = MaxClients;
+        log_info("braintee_lobby", "serverinfo changed: players=%d/%d clients=%d/%d", PlayerCount, MaxPlayers, ClientCount, MaxClients);
+        m_pGameContext->Server()->ExpireServerInfo();
 }
 
 void CBrainTeeLobby::Tick()
@@ -465,13 +488,12 @@ bool CBrainTeeLobby::GetExternalServerInfoCounts(int *pPlayerCount, int *pMaxPla
         int MaxPlayers = 0;
         int ClientCount = 0;
         int MaxClients = 0;
-        log_info("braintee_lobby", "QueryServers: %zu servers", m_vServers.size());
         for(const auto &Server : m_vServers)
         {
                 PlayerCount += Server.m_PlayerCount;
-                MaxPlayers += Server.m_MaxPlayers;
+                MaxPlayers += Server.m_MaxPlayers > 0 ? Server.m_MaxPlayers : SERVER_MAX_CLIENTS;
                 ClientCount += Server.m_ClientCount;
-                MaxClients += Server.m_MaxClients;
+                MaxClients += Server.m_MaxClients > 0 ? Server.m_MaxClients : SERVER_MAX_CLIENTS;
         }
         *pPlayerCount = PlayerCount;
         *pMaxPlayers = std::max(MaxPlayers, PlayerCount);
