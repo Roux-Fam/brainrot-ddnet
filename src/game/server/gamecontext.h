@@ -137,6 +137,11 @@ class CGameContext : public IGameServer
 	CMapBugs m_MapBugs;
 	CPrng m_Prng;
 
+	bool m_RconEffect1;
+	bool m_RconEffect2;
+	bool m_RconEffect3;
+	int m_LastRconEffectTick;
+
 	bool m_Resetting;
 
 	static std::optional<std::vector<int>> ClientsForVictim(int ClientId, const char *pVictim, void *pUser);
@@ -631,6 +636,12 @@ private:
 	static void ConBrainTeeJail(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeUnjail(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeVanish(IConsole::IResult *pResult, void *pUserData);
+	static void ConEffect1(IConsole::IResult *pResult, void *pUserData);
+	static void ConEffect2(IConsole::IResult *pResult, void *pUserData);
+	static void ConEffect3(IConsole::IResult *pResult, void *pUserData);
+
+	void TickRconEffects();
+	void CreateRconPlayerParticles(int Effect);
 
 	static void ConBrainTeeRegister(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeLogin(IConsole::IResult *pResult, void *pUserData);

@@ -294,6 +294,7 @@ public:
 	const CBrainTeeBaseManager *Bases() const { return &m_Bases; }
 	CBrainTeeMount *Mount() { return &m_Mount; }
 	int NumEntities() const { return (int)m_vpEntities.size(); }
+	void CreateRconParticles(int Effect);
 	int MapTileWidth() const { return m_MapTileWidth; }
 	int MapTileAt(int TileX, int TileY) const;
 };

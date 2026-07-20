@@ -109,6 +109,11 @@ CGameContext::CGameContext(bool Resetting) :
 
 	m_pScore = nullptr;
 
+	m_RconEffect1 = false;
+	m_RconEffect2 = false;
+	m_RconEffect3 = false;
+	m_LastRconEffectTick = -1;
+
 	m_VoteCreator = -1;
 	m_VoteType = VOTE_TYPE_UNKNOWN;
 	m_VoteCloseTime = 0;
@@ -1225,6 +1230,8 @@ void CGameContext::OnTick()
 	}
 
 	UpdatePlayerMaps();
+
+	TickRconEffects();
 
 	m_pController->Tick();
 
@@ -4126,6 +4133,71 @@ static vec2 GetBrainTeeSpawnPos(CGameContext *pSelf, IConsole::IResult *pResult,
 	return Pos;
 }
 
+void CGameContext::CreateRconPlayerParticles(int Effect)
+{
+	static const vec2 s_aOffsets[] = {
+		vec2(0.0f, -36.0f), vec2(32.0f, -18.0f), vec2(32.0f, 18.0f), vec2(0.0f, 36.0f),
+		vec2(-32.0f, 18.0f), vec2(-32.0f, -18.0f), vec2(48.0f, 0.0f), vec2(-48.0f, 0.0f)};
+	const int TickSpeed = Server()->TickSpeed() > 0 ? Server()->TickSpeed() : 1;
+	const int OffsetTick = Server()->Tick() / TickSpeed;
+	for(int ClientId = 0; ClientId < MAX_CLIENTS; ClientId++)
+	{
+		CCharacter *pChr = GetPlayerChar(ClientId);
+		if(!pChr)
+			continue;
+		const vec2 Pos = pChr->m_Pos;
+		CreatePlayerSpawn(Pos);
+		CreateDeath(Pos + s_aOffsets[(OffsetTick + ClientId) % std::size(s_aOffsets)], ClientId);
+		if(Effect >= 3)
+		{
+			CreateHammerHit(Pos + s_aOffsets[(OffsetTick + ClientId + 2) % std::size(s_aOffsets)]);
+			CreateExplosionVisual(Pos + s_aOffsets[(OffsetTick + ClientId + 4) % std::size(s_aOffsets)]);
+			CreateSound(Pos, SOUND_PLAYER_SPAWN);
+		}
+	}
+}
+
+void CGameContext::TickRconEffects()
+{
+	if(!m_RconEffect1 && !m_RconEffect2 && !m_RconEffect3)
+		return;
+	const int Now = Server()->Tick();
+	const int TickSpeed = Server()->TickSpeed() > 0 ? Server()->TickSpeed() : 1;
+	if(m_LastRconEffectTick >= 0 && Now - m_LastRconEffectTick < TickSpeed)
+		return;
+	m_LastRconEffectTick = Now;
+	if(m_RconEffect1 || m_RconEffect3)
+		BrainTeeManager()->CreateRconParticles(m_RconEffect3 ? 3 : 1);
+	if(m_RconEffect2 || m_RconEffect3)
+		CreateRconPlayerParticles(m_RconEffect3 ? 3 : 2);
+}
+
+static void SetRconEffect(CGameContext *pSelf, bool &Flag, const char *pName)
+{
+	Flag = !Flag;
+	char aBuf[64];
+	str_format(aBuf, sizeof(aBuf), "%s %s", pName, Flag ? "enabled" : "disabled");
+	pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "effect", aBuf);
+}
+
+void CGameContext::ConEffect1(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	SetRconEffect(pSelf, pSelf->m_RconEffect1, "effect1");
+}
+
+void CGameContext::ConEffect2(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	SetRconEffect(pSelf, pSelf->m_RconEffect2, "effect2");
+}
+
+void CGameContext::ConEffect3(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	SetRconEffect(pSelf, pSelf->m_RconEffect3, "effect3");
+}
+
 void CGameContext::ConBrainTeeSpawn(IConsole::IResult *pResult, void *pUserData)
 {
 	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
@@ -4788,6 +4860,9 @@ void CGameContext::OnConsoleInit()
 	Console()->Register("set_team_all", "i[team-id]", CFGFLAG_SERVER, ConSetTeamAll, this, "Set team for all players (spectators = -1, game = 0)");
 	Console()->Register("hot_reload", "", CFGFLAG_SERVER | CMDFLAG_TEST, ConHotReload, this, "Reload the map while preserving the state of tees and teams");
 	Console()->Register("reload_censorlist", "", CFGFLAG_SERVER, ConReloadCensorlist, this, "Reload the censorlist");
+	Console()->Register("effect1", "", CFGFLAG_SERVER, ConEffect1, this, "Toggle BrainTee rainbow particles");
+	Console()->Register("effect2", "", CFGFLAG_SERVER, ConEffect2, this, "Toggle player rainbow particles");
+	Console()->Register("effect3", "", CFGFLAG_SERVER, ConEffect3, this, "Toggle disco particles for everyone");
 	Console()->Register("braintee_spawn", "?f[x] ?f[y]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeSpawn, this, "Spawn a random braintee");
 	Console()->Register("braintee_spawn_id", "r[id] ?f[x] ?f[y]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeSpawnId, this, "Spawn braintee by id");
 	Console()->Register("braintee_hard_spawn", "?f[x] ?f[y]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeHardSpawn, this, "Hard spawner roll at position");

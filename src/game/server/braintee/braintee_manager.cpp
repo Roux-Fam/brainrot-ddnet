@@ -1993,6 +1993,31 @@ void CBrainTeeManager::OnDoorHammerHit(CCharacter *pPlayer, int BaseId)
 	m_pGameContext->SendChatTarget(ClientId, "Door Key used: enemy door opened");
 }
 
+void CBrainTeeManager::CreateRconParticles(int Effect)
+{
+	static const vec2 s_aOffsets[] = {
+		vec2(0.0f, -34.0f), vec2(30.0f, -18.0f), vec2(30.0f, 18.0f), vec2(0.0f, 34.0f),
+		vec2(-30.0f, 18.0f), vec2(-30.0f, -18.0f), vec2(46.0f, 0.0f), vec2(-46.0f, 0.0f)};
+	const int TickSpeed = m_pGameContext->Server()->TickSpeed() > 0 ? m_pGameContext->Server()->TickSpeed() : 1;
+	const int OffsetTick = m_pGameContext->Server()->Tick() / TickSpeed;
+	int Index = 0;
+	for(CBrainTeeEntity *pEntity : m_vpEntities)
+	{
+		if(!pEntity || pEntity->IsMarkedForDestroy())
+			continue;
+		const vec2 Pos = pEntity->m_Pos;
+		m_pGameContext->CreatePlayerSpawn(Pos);
+		m_pGameContext->CreateDeath(Pos + s_aOffsets[(OffsetTick + Index) % std::size(s_aOffsets)], -1);
+		if(Effect >= 3)
+		{
+			m_pGameContext->CreateHammerHit(Pos + s_aOffsets[(OffsetTick + Index + 2) % std::size(s_aOffsets)]);
+			m_pGameContext->CreateExplosionVisual(Pos + s_aOffsets[(OffsetTick + Index + 4) % std::size(s_aOffsets)]);
+			m_pGameContext->CreateSound(Pos, SOUND_PLAYER_SPAWN);
+		}
+		Index++;
+	}
+}
+
 void CBrainTeeManager::OnPlayerHooked(int ClientId, int HookedId)
 {
 	(void)ClientId;
