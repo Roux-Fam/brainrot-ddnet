@@ -80,6 +80,7 @@ private:
 	void HandleDeathTiles();
 	bool IsOnOwnBase() const;
 	bool TouchesDeathTile() const;
+	bool BlockedByForeignBaseBlocker(vec2 Pos) const;
 	int RainbowColor(int HueOffset) const;
 	int MutationColor(int HueOffset, bool Feet) const;
 	void SnapMutationEffect(int SnappingClient) const;

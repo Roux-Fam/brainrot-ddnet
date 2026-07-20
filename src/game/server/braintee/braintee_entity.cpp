@@ -385,6 +385,47 @@ bool CBrainTeeEntity::TouchesDeathTile() const
 	       IsDeath(m_Pos.x - Offset, m_Pos.y + Offset);
 }
 
+bool CBrainTeeEntity::BlockedByForeignBaseBlocker(vec2 Pos) const
+{
+	CGameContext *pGameServer = const_cast<CBrainTeeEntity *>(this)->GameServer();
+	if(!pGameServer)
+		return false;
+
+	const char *pLogin = nullptr;
+	if((m_State == EState::CLAIMED || m_State == EState::CARRIED) && m_CarrierClientId >= 0)
+	{
+		const SBrainTeeAccount *pAcc = pGameServer->BrainTeeManager()->Accounts()->GetByClient(m_CarrierClientId);
+		if(pAcc)
+			pLogin = pAcc->m_aLogin;
+	}
+	else if(m_aOwnerLogin[0])
+		pLogin = m_aOwnerLogin;
+	else if(m_aLastOwnerLogin[0])
+		pLogin = m_aLastOwnerLogin;
+
+	const float Offset = CCharacterCore::PhysicalSize() / 3.0f;
+	const vec2 aPoints[] = {
+		vec2(Pos.x + Offset, Pos.y - Offset),
+		vec2(Pos.x + Offset, Pos.y + Offset),
+		vec2(Pos.x - Offset, Pos.y - Offset),
+		vec2(Pos.x - Offset, Pos.y + Offset)};
+
+	for(const vec2 CheckPos : aPoints)
+	{
+		const int TileX = (int)(CheckPos.x / 32.0f);
+		const int TileY = (int)(CheckPos.y / 32.0f);
+		if(!BrainTeeTiles::IsBlockerTile(pGameServer->BrainTeeManager()->MapTileAt(TileX, TileY)))
+			continue;
+
+		const int BaseId = pGameServer->BrainTeeManager()->Bases()->BaseIdAt(CheckPos);
+		if(BaseId < 0)
+			return true;
+		if(!pLogin || !pGameServer->BrainTeeManager()->Bases()->CanUseBase(BaseId, pLogin))
+			return true;
+	}
+	return false;
+}
+
 bool CBrainTeeEntity::IsOnOwnBase() const
 {
 	if(m_State != EState::BASED || m_BaseId < 0 || !m_aOwnerLogin[0])
@@ -768,6 +809,11 @@ void CBrainTeeEntity::TickDeferred()
 	const vec2 PrevPos = m_Pos;
 	m_Core.Move();
 	m_Core.Quantize();
+	if(BlockedByForeignBaseBlocker(m_Core.m_Pos))
+	{
+		m_Core.m_Pos = PrevPos;
+		m_Core.m_Vel = vec2(0, 0);
+	}
 	m_Pos = m_Core.m_Pos;
 
 	ApplySpeedupTiles(PrevPos);
