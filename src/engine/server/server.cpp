@@ -251,7 +251,6 @@ CServer::CServer()
 	m_CurrentGameTick = MIN_TICK;
 	m_RunServer = UNINITIALIZED;
 
-	m_aShutdownReason[0] = 0;
 
 	for(int i = 0; i < NUM_MAP_TYPES; i++)
 	{
@@ -3047,7 +3046,8 @@ int CServer::LoadMap(const char *pMapName)
 	m_SameMapReload = false;
 
 	char aBuf[IO_MAX_PATH_LENGTH];
-	str_format(aBuf, sizeof(aBuf), "maps/%s.map", pMapName);
+	const char *pMapFileName = Config()->m_SvMapFile[0] ? Config()->m_SvMapFile : pMapName;
+	str_format(aBuf, sizeof(aBuf), "maps/%s.map", pMapFileName);
 	if(!str_valid_filename(fs_filename(aBuf)))
 	{
 		log_error("server", "The name '%s' cannot be used for maps because not all platforms support it", aBuf);
@@ -3097,7 +3097,7 @@ int CServer::LoadMap(const char *pMapName)
 	// load sixup version of the map
 	if(Config()->m_SvSixup)
 	{
-		str_format(aBuf, sizeof(aBuf), "maps7/%s.map", pMapName);
+		str_format(aBuf, sizeof(aBuf), "maps7/%s.map", pMapFileName);
 		void *pData;
 		if(!Storage()->ReadFile(aBuf, IStorage::TYPE_ALL, &pData, &m_aCurrentMapSize[MAP_TYPE_SIXUP]))
 		{
@@ -3592,14 +3592,16 @@ int CServer::Run()
 			}
 			if(IsInterrupted())
 			{
-				Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "server", "interrupted");
-				break;
+				if(!GameServer()->IsShutdownPending())
+				{
+					Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "server", "interrupted");
+					GameServer()->BeginShutdown(5, "Server restart", 8300);
+					m_RunServer = STOPPING;
+				}
 			}
 		}
 	}
 	const char *pDisconnectReason = "Server shutdown";
-	if(m_aShutdownReason[0])
-		pDisconnectReason = m_aShutdownReason;
 
 	if(ErrorShutdown())
 	{
@@ -3975,12 +3977,32 @@ void CServer::ConAuthList(IConsole::IResult *pResult, void *pUser)
 void CServer::ConShutdown(IConsole::IResult *pResult, void *pUser)
 {
 	CServer *pThis = static_cast<CServer *>(pUser);
-	pThis->m_RunServer = STOPPING;
-	const char *pReason = pResult->GetString(0);
-	if(pReason[0])
+	int Seconds = 3;
+	const char *pReason = "";
+
+	if(pResult->NumArguments() > 0)
 	{
-		str_copy(pThis->m_aShutdownReason, pReason);
+		const char *pArg0 = pResult->GetString(0);
+		if(str_isallnum(pArg0))
+		{
+			Seconds = str_toint(pArg0);
+			if(pResult->NumArguments() > 1)
+				pReason = pResult->GetString(1);
+		}
+		else
+		{
+			pReason = pArg0;
+			if(pResult->NumArguments() > 1 && str_isallnum(pResult->GetString(1)))
+				Seconds = str_toint(pResult->GetString(1));
+		}
 	}
+
+	pThis->GameServer()->BeginShutdown(Seconds, pReason, 8300);
+	pThis->m_RunServer = STOPPING;
+
+	char aBuf[128];
+	str_format(aBuf, sizeof(aBuf), "shutdown in %d second%s", Seconds, Seconds == 1 ? "" : "s");
+	pThis->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "server", aBuf);
 }
 
 void CServer::DemoRecorder_HandleAutoStart()
@@ -4554,7 +4576,7 @@ void CServer::RegisterCommands()
 	// register console commands
 	Console()->Register("kick", "i[id] ?r[reason]", CFGFLAG_SERVER, ConKick, this, "Kick player with specified id for any reason");
 	Console()->Register("status", "?r[name]", CFGFLAG_SERVER, ConStatus, this, "List players containing name or all players");
-	Console()->Register("shutdown", "?r[reason]", CFGFLAG_SERVER, ConShutdown, this, "Shut down");
+	Console()->Register("shutdown", "?i[seconds] ?r[reason]", CFGFLAG_SERVER, ConShutdown, this, "Shut down after a delay");
 	Console()->Register("logout", "", CFGFLAG_SERVER, ConLogout, this, "Logout of rcon");
 	Console()->Register("show_ips", "?i[show]", CFGFLAG_SERVER, ConShowIps, this, "Show IP addresses in rcon commands (1 = on, 0 = off)");
 	Console()->Register("hide_auth_status", "?i[hide]", CFGFLAG_SERVER, ConHideAuthStatus, this, "Opt out of spectator count and hide auth status to non-authed players (1 = hidden, 0 = shown)");

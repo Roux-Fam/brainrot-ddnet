@@ -68,6 +68,7 @@ static constexpr int64_t BRAINTEE_VIP_SECONDS = 30 * 24 * 60 * 60;
 static constexpr int64_t BRAINTEE_JAIL_EVASION_SECONDS = 60 * 60;
 static const char *BRAINTEE_JAIL_FILE = "braintee_jails.txt";
 static const char *BRAINTEE_TUTORIAL_IP_FILE = "braintee_tutorial_ips.txt";
+static const char *BRAINTEE_GLOBAL_LUCK_FILE = "braintee_admin_luck_global.txt";
 
 static unsigned char AdminCustomWeaponBit(const char *pWeapon)
 {
@@ -332,6 +333,8 @@ void CBrainTeeManager::Reset()
 		m_aTutorialWaitingForBase[ClientId] = false;
 		m_aTutorialTargetBase[ClientId] = -1;
 		m_aaTutorialLineSnapIds[ClientId].fill(std::nullopt);
+		m_aLogoutEndTick[ClientId] = 0;
+		m_aLogoutLastSeconds[ClientId] = -1;
 	}
 	m_LastGlobalHardRollTick = 0;
 	m_LastGuaranteedGodSpawnTick = m_pGameContext ? m_pGameContext->Server()->Tick() : 0;
@@ -1316,8 +1319,20 @@ void CBrainTeeManager::OnPlayerLoggedIn(int ClientId, const char *pLogin)
 
 	if(pAcc->m_OwnsBase && pAcc->m_BaseId >= 0)
 	{
-		SyncTeamToBase(pAcc->m_aLogin);
-		LoadBaseBrainTees(pAcc->m_aLogin, pAcc->m_BaseId);
+		SBrainTeeBase *pBase = m_Bases.GetBase(pAcc->m_BaseId);
+		if(pBase && (!pBase->m_aOwnerLogin[0] || str_comp(pBase->m_aOwnerLogin, pAcc->m_aLogin) == 0))
+		{
+			str_copy(pBase->m_aOwnerLogin, pAcc->m_aLogin);
+			pBase->m_Members = pAcc->m_Members;
+			SyncTeamToBase(pAcc->m_aLogin);
+			LoadBaseBrainTees(pAcc->m_aLogin, pAcc->m_BaseId);
+		}
+		else
+		{
+			log_warn("braintee", "not restoring stale base %d for '%s': occupied locally", pAcc->m_BaseId, pAcc->m_aLogin);
+			m_Accounts.ClearBaseOwnership(pAcc->m_aLogin);
+			m_pGameContext->SendChatTarget(ClientId, "Your previous base is occupied. Claim a free base; your BrainTees are safe.");
+		}
 	}
 }
 
@@ -2198,10 +2213,92 @@ void CBrainTeeManager::OnPlayerDeath(int ClientId)
 	ReleaseClaimByOwner(ClientId);
 }
 
+bool CBrainTeeManager::RequestLogout(int ClientId, std::string &ErrorOut)
+{
+	if(!m_pGameContext || ClientId < 0 || ClientId >= SERVER_MAX_CLIENTS || !m_pGameContext->m_apPlayers[ClientId])
+	{
+		ErrorOut = "Команда доступна только игроку";
+		return false;
+	}
+	if(!m_Accounts.GetByClient(ClientId))
+	{
+		ErrorOut = "Вы не вошли в аккаунт";
+		return false;
+	}
+	if(m_aLogoutEndTick[ClientId] > m_pGameContext->Server()->Tick())
+	{
+		ErrorOut = "Выход из аккаунта уже запущен";
+		return false;
+	}
+	if(!m_pGameContext->m_apPlayers[ClientId]->GetCharacter())
+	{
+		ErrorOut = "Для выхода из аккаунта нужно быть живым";
+		return false;
+	}
+
+	const int TickSpeed = std::max(1, m_pGameContext->Server()->TickSpeed());
+	m_aLogoutEndTick[ClientId] = m_pGameContext->Server()->Tick() + LOGOUT_DELAY_SECONDS * TickSpeed;
+	m_aLogoutLastSeconds[ClientId] = -1;
+	return true;
+}
+
+void CBrainTeeManager::ProcessLogouts()
+{
+	if(!m_pGameContext || !m_pGameContext->Server())
+		return;
+
+	const int CurrentTick = m_pGameContext->Server()->Tick();
+	const int TickSpeed = std::max(1, m_pGameContext->Server()->TickSpeed());
+	for(int ClientId = 0; ClientId < SERVER_MAX_CLIENTS; ClientId++)
+	{
+		if(m_aLogoutEndTick[ClientId] <= 0)
+			continue;
+
+		CPlayer *pPlayer = m_pGameContext->m_apPlayers[ClientId];
+		if(!pPlayer || !m_Accounts.GetByClient(ClientId))
+		{
+			m_aLogoutEndTick[ClientId] = 0;
+			m_aLogoutLastSeconds[ClientId] = -1;
+			continue;
+		}
+
+		const int RemainingTicks = m_aLogoutEndTick[ClientId] - CurrentTick;
+		if(RemainingTicks > 0)
+		{
+			const int RemainingSeconds = (RemainingTicks + TickSpeed - 1) / TickSpeed;
+			if(RemainingSeconds != m_aLogoutLastSeconds[ClientId])
+			{
+				char aBuf[128];
+				str_format(aBuf, sizeof(aBuf), "Выход из аккаунта через %d сек.", RemainingSeconds);
+				m_pGameContext->SendBroadcast(aBuf, ClientId, true);
+				m_aLogoutLastSeconds[ClientId] = RemainingSeconds;
+			}
+			continue;
+		}
+
+		m_aLogoutEndTick[ClientId] = 0;
+		m_aLogoutLastSeconds[ClientId] = -1;
+		if(!pPlayer->GetCharacter())
+		{
+			m_pGameContext->SendBroadcast("", ClientId, true);
+			m_pGameContext->SendChatTarget(ClientId, "Выход отменен: персонаж должен быть живым");
+			continue;
+		}
+
+		pPlayer->KillCharacter(WEAPON_SELF);
+		OnPlayerLogout(ClientId);
+		pPlayer->Respawn();
+		m_pGameContext->SendBroadcast("", ClientId, true);
+		m_pGameContext->SendChatTarget(ClientId, "Вы вышли из аккаунта");
+	}
+}
+
 void CBrainTeeManager::OnPlayerLogout(int ClientId)
 {
 	if(ClientId >= 0 && ClientId < SERVER_MAX_CLIENTS)
 	{
+		m_aLogoutEndTick[ClientId] = 0;
+		m_aLogoutLastSeconds[ClientId] = -1;
 		m_aAdminAllCustomWeapons[ClientId] = false;
 		m_aAdminCustomWeaponMask[ClientId] = 0;
 	}
@@ -2228,14 +2325,13 @@ void CBrainTeeManager::OnPlayerLogout(int ClientId)
 		char aLogin[sizeof(pAcc->m_aLogin)];
 		str_copy(aLogin, pAcc->m_aLogin);
 		const int RuntimeBaseId = m_Bases.BaseIdForOwner(aLogin);
-		const int BaseId = RuntimeBaseId >= 0 ? RuntimeBaseId : (pAcc->m_OwnsBase ? pAcc->m_BaseId : -1);
 
-		if(BaseId >= 0)
+		if(RuntimeBaseId >= 0)
 		{
-			BrainTeeDbg("OnPlayerLogout: client %d save and clear base %d for '%s'", ClientId, BaseId, aLogin);
+			BrainTeeDbg("OnPlayerLogout: client %d save and clear base %d for '%s'", ClientId, RuntimeBaseId, aLogin);
 			PersistBaseInventory(aLogin);
-			ClearRuntimeBase(BaseId, aLogin);
-			m_Bases.ReleaseBase(BaseId);
+			ClearRuntimeBase(RuntimeBaseId, aLogin);
+			m_Bases.ReleaseBase(RuntimeBaseId);
 		}
 		// Always clear the shared ownership record. The local account cache can
 		// be stale when another server wrote the claim.
@@ -3309,6 +3405,28 @@ bool CBrainTeeManager::ActivateServerLuck(int Multiplier, int Minutes)
 	return true;
 }
 
+bool CBrainTeeManager::ActivateGlobalServerLuck(int Multiplier, int Minutes)
+{
+	if(!m_pGameContext || Multiplier < 1 || Minutes <= 0)
+		return false;
+
+	const int64_t Until = time_timestamp() + (int64_t)Minutes * 60;
+	IOHANDLE File = m_pGameContext->Storage()->OpenFile(BRAINTEE_GLOBAL_LUCK_FILE, IOFLAG_WRITE, IStorage::TYPE_SAVE);
+	if(!File)
+		return false;
+
+	char aState[96];
+	str_format(aState, sizeof(aState), "%d %lld\n", Multiplier, (long long)Until);
+	io_write(File, aState, str_length(aState));
+	io_close(File);
+
+	m_LuckMultiplier = Multiplier;
+	m_LuckUntil = Until;
+	m_LastGlobalLuckUntil = Until;
+	m_Spawner.SetLuckMultiplier(Multiplier);
+	return true;
+}
+
 int CBrainTeeManager::ServerLuckMultiplier() const
 {
 	return BrainTeeIsActiveUntil(m_LuckUntil) ? m_LuckMultiplier : 1;
@@ -3634,16 +3752,15 @@ void CBrainTeeManager::PersistBaseInventory(const char *pOwnerLogin)
 	if(!pOwnerLogin || !pOwnerLogin[0])
 		return;
 
-	const SBrainTeeAccount *pAcc = m_Accounts.GetByLogin(pOwnerLogin);
-	if(!pAcc)
-		return;
 	const int RuntimeBaseId = m_Bases.BaseIdForOwner(pOwnerLogin);
-	const int BaseId = RuntimeBaseId >= 0 ? RuntimeBaseId : (pAcc->m_OwnsBase ? pAcc->m_BaseId : -1);
-	if(BaseId < 0)
+	if(RuntimeBaseId < 0 || !m_Bases.IsOwner(RuntimeBaseId, pOwnerLogin))
+	{
+		BrainTeeDbg("PersistBaseInventory: skip '%s' without a locally owned base", pOwnerLogin);
 		return;
+	}
 
-	const auto Slots = CollectBaseBrainTees(BaseId, pOwnerLogin);
-	BrainTeeDbg("PersistBaseInventory: '%s' base %d -> %d saved slots", pOwnerLogin, BaseId, (int)Slots.size());
+	const auto Slots = CollectBaseBrainTees(RuntimeBaseId, pOwnerLogin);
+	BrainTeeDbg("PersistBaseInventory: '%s' base %d -> %d saved slots", pOwnerLogin, RuntimeBaseId, (int)Slots.size());
 	m_Accounts.SetSavedBaseBrainTees(pOwnerLogin, Slots);
 }
 
@@ -3771,6 +3888,46 @@ void CBrainTeeManager::ProcessServerLuck()
 	}
 
 	m_Spawner.SetLuckMultiplier(m_LuckMultiplier);
+}
+
+void CBrainTeeManager::ProcessGlobalServerLuck()
+{
+	if(!m_pGameContext)
+		return;
+	const int CurrentTick = m_pGameContext->Server()->Tick();
+	const int PollTicks = std::max(1, m_pGameContext->Server()->TickSpeed());
+	if(m_LastGlobalLuckPollTick > 0 && CurrentTick - m_LastGlobalLuckPollTick < PollTicks)
+		return;
+	m_LastGlobalLuckPollTick = CurrentTick;
+
+	IOHANDLE File = m_pGameContext->Storage()->OpenFile(BRAINTEE_GLOBAL_LUCK_FILE, IOFLAG_READ, IStorage::TYPE_SAVE);
+	if(!File)
+		return;
+	char aState[96];
+	const unsigned Read = io_read(File, aState, sizeof(aState) - 1);
+	io_close(File);
+	aState[Read] = '\0';
+
+	int Multiplier = 0;
+	long long UntilValue = 0;
+	std::istringstream State(aState);
+	if(!(State >> Multiplier >> UntilValue) || Multiplier < 1 || UntilValue < 0)
+		return;
+	const int64_t Until = UntilValue;
+	if(BrainTeeIsActiveUntil(Until))
+	{
+		m_LuckMultiplier = Multiplier;
+		m_LuckUntil = Until;
+		m_LastGlobalLuckUntil = Until;
+		m_Spawner.SetLuckMultiplier(Multiplier);
+	}
+	else if(m_LastGlobalLuckUntil > 0 && m_LuckUntil == m_LastGlobalLuckUntil)
+	{
+		m_LuckMultiplier = 1;
+		m_LuckUntil = 0;
+		m_LastGlobalLuckUntil = 0;
+		m_Spawner.SetLuckMultiplier(1);
+	}
 }
 
 void CBrainTeeManager::ProcessVanish()
@@ -4576,6 +4733,57 @@ bool CBrainTeeManager::ClearBaseForAccount(const char *pLogin)
 	return m_Accounts.ClearBaseOwnership(pLogin);
 }
 
+bool CBrainTeeManager::GiveBrainTeeOnBase(const char *pLogin, const char *pDefinitionId, std::string &ErrorOut)
+{
+	const SBrainTeeAccount *pAcc = m_Accounts.GetByLogin(pLogin);
+	if(!pAcc)
+	{
+		ErrorOut = "account not found";
+		return false;
+	}
+	if(!m_Registry.FindById(pDefinitionId))
+	{
+		ErrorOut = "braintee id not found";
+		return false;
+	}
+
+	const int RuntimeBaseId = m_Bases.BaseIdForOwner(pLogin);
+	const int BaseId = RuntimeBaseId >= 0 ? RuntimeBaseId : (pAcc->m_OwnsBase ? pAcc->m_BaseId : -1);
+	const SBrainTeeBase *pBase = m_Bases.GetBase(BaseId);
+	if(!pBase || !m_Bases.IsOwner(BaseId, pLogin))
+	{
+		ErrorOut = "account has no active base on this server";
+		return false;
+	}
+
+	int FreeSlot = -1;
+	for(int Slot = 0; Slot < (int)pBase->m_vSlots.size(); Slot++)
+	{
+		if(!FindBasedAt(BaseId, Slot))
+		{
+			FreeSlot = Slot;
+			break;
+		}
+	}
+	if(FreeSlot < 0)
+	{
+		ErrorOut = "base has no free slots";
+		return false;
+	}
+
+	SBrainTeeSavedSlot Slot;
+	str_copy(Slot.m_aDefinitionId, pDefinitionId);
+	Slot.m_SlotIndex = FreeSlot;
+	Slot.m_Purchased = true;
+	if(!SpawnSavedBrainTee(Slot, BaseId, pLogin))
+	{
+		ErrorOut = "failed to spawn braintee";
+		return false;
+	}
+	PersistBaseInventory(pLogin);
+	return true;
+}
+
 bool CBrainTeeManager::SetBaseForClient(int ClientId, int BaseId)
 {
 	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
@@ -4764,7 +4972,9 @@ bool CBrainTeeManager::TryUpgraderFire(CCharacter *pPlayer)
 
 void CBrainTeeManager::Tick()
 {
+	ProcessLogouts();
 	ProcessServerLuck();
+	ProcessGlobalServerLuck();
 	ProcessVanish();
 	ProcessTutorials();
 	ProcessBaseAfk();

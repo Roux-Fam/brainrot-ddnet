@@ -1349,9 +1349,14 @@ bool CBrainTeeVoteMenu::IsCustomVoteOption(const CNetMsg_Cl_CallVote *pMsg, int 
 		}
 		if(VoteOptionMatches(pVote, SETTINGS_LOGOUT))
 		{
-			m_pGameContext->BrainTeeManager()->OnPlayerLogout(ClientId);
-			m_pGameContext->SendChatTarget(ClientId, "Logged out");
-			SetPage(ClientId, PAGE_MAIN);
+			std::string Error;
+			if(m_pGameContext->BrainTeeManager()->RequestLogout(ClientId, Error))
+			{
+				m_pGameContext->SendChatTarget(ClientId, "Выход из аккаунта начат. Ожидайте 10 секунд");
+				SetPage(ClientId, PAGE_MAIN);
+			}
+			else
+				m_pGameContext->SendChatTarget(ClientId, Error.c_str());
 			return true;
 		}
 	}

@@ -73,6 +73,25 @@ static void SnapBrainTeeParticle(CGameContext *pGameServer, int SnappingClient, 
 	}
 }
 
+static bool BrainTeeOutsideSnapDistance(CGameContext *pGameServer, int SnappingClient, const vec2 &Pos)
+{
+	static constexpr float MaxDistance = 50.0f * 32.0f;
+	if(SnappingClient == SERVER_DEMO_CLIENT)
+		return false;
+	if(!pGameServer || SnappingClient < 0 || SnappingClient >= MAX_CLIENTS)
+		return true;
+
+	const CPlayer *pPlayer = pGameServer->m_apPlayers[SnappingClient];
+	if(!pPlayer)
+		return true;
+	if(pPlayer->GetTeam() == TEAM_SPECTATORS || pPlayer->IsPaused())
+		return distance(pPlayer->m_ViewPos, Pos) > MaxDistance;
+
+	const CCharacter *pCharacter = pGameServer->GetPlayerChar(SnappingClient);
+	const vec2 Center = pCharacter ? pCharacter->m_Pos : pPlayer->m_ViewPos;
+	return distance(Center, Pos) > MaxDistance;
+}
+
 CBrainTeeEntity::CBrainTeeEntity(CGameWorld *pGameWorld, vec2 Pos, const SBrainTeeDefinition &Definition, int DefinitionIndex, int VirtualClientId, EBrainTeeMutation Mutation) :
 	CEntity(pGameWorld, CGameWorld::ENTTYPE_BRAINTEE, false, Pos, CCharacterCore::PhysicalSize(), VirtualClientId)
 {
@@ -238,6 +257,8 @@ void CBrainTeeEntity::SnapMutationEffect(int SnappingClient) const
 
 	CGameContext *pGameServer = const_cast<CBrainTeeEntity *>(this)->GameServer();
 	if(!pGameServer)
+		return;
+	if(BrainTeeOutsideSnapDistance(pGameServer, SnappingClient, m_Pos))
 		return;
 
 	const int Tick = pGameServer->Server()->Tick();
@@ -827,6 +848,8 @@ void CBrainTeeEntity::Snap(int SnappingClient)
 		return;
 
 	if(m_State == EState::CARRIED)
+		return;
+	if(BrainTeeOutsideSnapDistance(GameServer(), SnappingClient, m_Pos))
 		return;
 
 	// Keep BrainTee snapshots bounded even when /showall is enabled. The

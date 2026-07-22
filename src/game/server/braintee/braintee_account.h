@@ -159,6 +159,7 @@ public:
 	bool AddRubles(const char *pLogin, int Amount);
 	bool SetRubles(const char *pLogin, int Amount);
 	bool SpendRubles(const char *pLogin, int Amount);
+	bool SetRebirths(const char *pLogin, int Rebirths);
 	bool SetVipUntil(const char *pLogin, int64_t Until);
 	bool SetOfflineIncomeSince(const char *pLogin, int64_t Since);
 	bool SetVipPrefixEnabled(const char *pLogin, bool Enabled);

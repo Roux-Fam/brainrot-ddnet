@@ -32,6 +32,7 @@ class CBrainTeeManager
 	static constexpr int HARD_SPAWN_ROLL_DENOMINATOR = 2500;
 	static constexpr int GUARANTEED_GOD_SPAWN_SECONDS = 60 * 60;
 	static constexpr int FREE_DESPAWN_SECONDS = 60;
+	static constexpr int LOGOUT_DELAY_SECONDS = 10;
 	static constexpr int TUTORIAL_GUIDE_CLIENT_ID = MAX_CLIENTS - 1;
 	static constexpr int TUTORIAL_LINE_MAX_POINTS = 48;
 
@@ -76,6 +77,8 @@ class CBrainTeeManager
 	int m_LastPersistTick = 0;
 	int m_LuckMultiplier = 1;
 	int64_t m_LuckUntil = 0;
+	int m_LastGlobalLuckPollTick = 0;
+	int64_t m_LastGlobalLuckUntil = 0;
 	vec2 m_aVanishReturnPos[SERVER_MAX_CLIENTS] = {};
 	bool m_aVanishReturnValid[SERVER_MAX_CLIENTS] = {};
 	bool m_aVanishPreviousSuper[SERVER_MAX_CLIENTS] = {};
@@ -98,6 +101,8 @@ class CBrainTeeManager
 	int m_aTutorialTargetBase[SERVER_MAX_CLIENTS] = {};
 	std::array<std::optional<int>, TUTORIAL_LINE_MAX_POINTS> m_aaTutorialLineSnapIds[SERVER_MAX_CLIENTS];
 	CBrainTeeEntity *m_apHoverTarget[SERVER_MAX_CLIENTS] = {};
+	int m_aLogoutEndTick[SERVER_MAX_CLIENTS] = {};
+	int m_aLogoutLastSeconds[SERVER_MAX_CLIENTS] = {};
 
 	std::vector<SBrainTeeSavedSlot> CollectBaseBrainTees(int BaseId, const char *pOwnerLogin) const;
 	void PersistBaseInventory(const char *pOwnerLogin);
@@ -105,6 +110,7 @@ class CBrainTeeManager
 	void LoadBaseBrainTees(const char *pOwnerLogin, int BaseId);
 	bool SpawnSavedBrainTee(const SBrainTeeSavedSlot &Slot, int BaseId, const char *pOwnerLogin);
 	void ProcessPeriodicPersist();
+	void ProcessLogouts();
 	void ProcessServerLuck();
 	void ProcessVanish();
 	void LoadJails(bool Log = true);
@@ -132,6 +138,7 @@ class CBrainTeeManager
 	void ScanMapTiles();
 	void RegisterMapSpawns();
 	void ProcessSpawns();
+	void ProcessGlobalServerLuck();
 	void ProcessGlobalHardSpawn();
 	void ProcessGuaranteedGodSpawn();
 
@@ -258,6 +265,7 @@ public:
 	bool BuyServerLuckWithRubles(int ClientId, int Multiplier, std::string &ErrorOut);
 	bool BuyUnjailWithRubles(int ClientId, std::string &ErrorOut);
 	bool ActivateServerLuck(int Multiplier, int Minutes);
+	bool ActivateGlobalServerLuck(int Multiplier, int Minutes);
 	bool JailPlayer(int ClientId, int Hours, const char *pReason, std::string &ErrorOut);
 	bool UnjailPlayer(int ClientId, std::string &ErrorOut);
 	bool JailSpawnForClient(int ClientId, vec2 &SpawnPos);
@@ -276,6 +284,7 @@ public:
 	bool ToggleAdminCustomWeaponCooldown(int ClientId, std::string &ErrorOut);
 	bool SetBaseForClient(int ClientId, int BaseId);
 	bool ClearBaseForAccount(const char *pLogin);
+	bool GiveBrainTeeOnBase(const char *pLogin, const char *pDefinitionId, std::string &ErrorOut);
 	bool PlaceCarriedAt(int ClientId, int BaseId, int SlotIndex);
 	void ReleaseVirtualClientId(int ClientId);
 
@@ -284,6 +293,7 @@ public:
 
 	void Tick();
 	void OnPlayerDeath(int ClientId);
+	bool RequestLogout(int ClientId, std::string &ErrorOut);
 	void OnPlayerLogout(int ClientId);
 	void OnPlayerDisconnect(int ClientId);
 	void OnTimeoutCode(int ClientId, const char *pTimeoutCode);

@@ -317,6 +317,8 @@ public:
 	// `pPersistentData` may be null if this is the last time `IGameServer`
 	// is destroyed.
 	virtual void OnShutdown(void *pPersistentData) = 0;
+	virtual void BeginShutdown(int Seconds, const char *pReason, int RedirectPort) = 0;
+	virtual bool IsShutdownPending() const = 0;
 
 	virtual void OnTick() = 0;
 

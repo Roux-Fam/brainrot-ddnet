@@ -1416,6 +1416,11 @@ bool CBrainTeeAccountManager::Register(const char *pLogin, const char *pPassword
 
 bool CBrainTeeAccountManager::Login(int ClientId, const char *pLogin, const char *pPassword, std::string &ErrorOut)
 {
+	if(IsLoggedIn(ClientId))
+	{
+		ErrorOut = "You are already logged in. Use /logout first";
+		return false;
+	}
 	if(!IsLoggedIn(ClientId))
 		LoadAccountFromDatabase(pLogin);
 	auto It = m_Accounts.find(pLogin);
@@ -1636,6 +1641,17 @@ bool CBrainTeeAccountManager::SetRubles(const char *pLogin, int Amount)
 	SBrainTeeAccount *pAcc = GetByLogin(pLogin); int NewValue = 0;
 	if(!pAcc || !ChangeAccountValue(pLogin, "rubles", std::max(0, Amount), true, false, false, NewValue)) return false;
 	pAcc->m_Rubles = NewValue; m_LastSavedAccounts[pLogin].m_Rubles = NewValue; return true;
+}
+
+bool CBrainTeeAccountManager::SetRebirths(const char *pLogin, int Rebirths)
+{
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
+	int NewValue = 0;
+	if(!pAcc || !ChangeAccountValue(pLogin, "rebirths", std::max(0, Rebirths), true, false, false, NewValue))
+		return false;
+	pAcc->m_Rebirths = NewValue;
+	m_LastSavedAccounts[pLogin].m_Rebirths = NewValue;
+	return true;
 }
 
 bool CBrainTeeAccountManager::SpendRubles(const char *pLogin, int Amount)
