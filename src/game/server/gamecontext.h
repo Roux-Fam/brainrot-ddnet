@@ -141,6 +141,7 @@ class CGameContext : public IGameServer
 	bool m_RconEffect2;
 	bool m_RconEffect3;
 	int m_LastRconEffectTick;
+	int m_NextAnnouncementTick;
 
 	bool m_Resetting;
 
@@ -244,6 +245,7 @@ public:
 	IGameController *m_pController;
 	CBrainTeeManager m_BrainTeeManager;
 	CBrainTeeLobby m_BrainTeeLobby;
+	bool m_BrainTeeShutdownPending = false;
 	CGameWorld m_World;
 	CBrainTeeVoteMenu m_BrainTeeVoteMenu;
 
@@ -354,6 +356,8 @@ public:
 	void RegisterChatCommands();
 	[[nodiscard]] bool OnMapChange(char *pNewMapName, int MapNameSize) override;
 	void OnShutdown(void *pPersistentData) override;
+	void BeginShutdown(int Seconds, const char *pReason, int RedirectPort) override;
+	bool IsShutdownPending() const override;
 
 	void OnTick() override;
 	void OnSnap(int ClientId, bool GlobalSnap, bool RecordingDemo) override;
@@ -632,6 +636,10 @@ private:
 	static void ConBrainTeeStatus(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeSetBase(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeRole(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeAccountDelete(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeAccountFactoryReset(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeAccountClearBase(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeAccountGiveVip(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeAdminAbuseLuckyServer(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeJail(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeUnjail(IConsole::IResult *pResult, void *pUserData);

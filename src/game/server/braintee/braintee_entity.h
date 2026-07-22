@@ -83,7 +83,6 @@ private:
 	bool BlockedByForeignBaseBlocker(vec2 Pos) const;
 	int RainbowColor(int HueOffset) const;
 	int MutationColor(int HueOffset, bool Feet) const;
-	void SnapMutationEffect(int SnappingClient) const;
 
 	static constexpr float SPEEDUP_FACTOR = 0.2f;
 
@@ -150,11 +149,18 @@ public:
 	void SetSellImmuneUntilTick(int Tick) { m_SellImmuneUntilTick = Tick; }
 	int SellImmuneUntilTick() const { return m_SellImmuneUntilTick; }
 	void SetPurchased(bool Purchased) { m_Purchased = Purchased; }
+	void UpgradeTo(const SBrainTeeDefinition &Definition, int DefinitionIndex)
+	{
+		m_Definition = Definition;
+		m_DefinitionIndex = DefinitionIndex;
+		m_StoredBalance = 0;
+	}
 
 	void Reset() override;
 	void Tick() override;
 	void TickDeferred() override;
 	void Snap(int SnappingClient) override;
+	void SnapMutationEffect(int SnappingClient) const;
 };
 
 #endif

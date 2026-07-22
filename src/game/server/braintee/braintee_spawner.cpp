@@ -52,7 +52,7 @@ static int ApplyLuckWeight(int Weight, EBrainTeeRarity Rarity, int LuckMultiplie
 		return Weight;
 
 	const int RarityIndex = (int)Rarity;
-	const float Power = 0.5f + 0.35f * std::max(0, RarityIndex - (int)EBrainTeeRarity::COMMON);
+	const float Power = 0.75f + 0.5f * std::max(0, RarityIndex - (int)EBrainTeeRarity::COMMON);
 	const double Boosted = (double)Weight * std::pow((double)LuckMultiplier, Power);
 	return (int)std::clamp(Boosted, 1.0, 2000000000.0);
 }

@@ -66,6 +66,7 @@ class CBrainTeeManager
 	bool m_aClientJailApplied[SERVER_MAX_CLIENTS] = {};
 	int m_LastJailBroadcastTick = 0;
 	std::unordered_map<int, int> m_MapTiles;
+	std::unordered_map<int, int> m_BaseOwnerVirtualIds;
 	int m_MapTileWidth = 0;
 	int m_MapTileHeight = 0;
 	bool m_aVirtualClientIdsUsed[VIRTUAL_CLIENT_ID_COUNT] = {};
@@ -86,6 +87,9 @@ class CBrainTeeManager
 	bool m_aBaseInvinciblePreviousInvincible[SERVER_MAX_CLIENTS] = {};
 	bool m_aBaseInvinciblePreviousSuper[SERVER_MAX_CLIENTS] = {};
 	bool m_aBaseInvinciblePreviousEndlessJump[SERVER_MAX_CLIENTS] = {};
+	bool m_aAdminAllCustomWeapons[SERVER_MAX_CLIENTS] = {};
+	unsigned char m_aAdminCustomWeaponMask[SERVER_MAX_CLIENTS] = {};
+	bool m_aAdminCustomWeaponCooldownDisabled[SERVER_MAX_CLIENTS] = {};
 	std::unordered_set<std::string> m_TutorialSeenIps;
 	std::vector<std::string> m_avTutorialMessages[SERVER_MAX_CLIENTS];
 	int m_aTutorialNextMessageTick[SERVER_MAX_CLIENTS] = {};
@@ -103,7 +107,7 @@ class CBrainTeeManager
 	void ProcessPeriodicPersist();
 	void ProcessServerLuck();
 	void ProcessVanish();
-	void LoadJails();
+	void LoadJails(bool Log = true);
 	bool SaveJails() const;
 	int ResolveJailForClient(int ClientId, bool UpdateIdentity);
 	void ProcessJails();
@@ -112,6 +116,8 @@ class CBrainTeeManager
 	bool SaveTutorialIps() const;
 	void QueueGuideMessage(int ClientId, const char *pMessage);
 	void ProcessTutorials();
+	void ProcessBaseAfk();
+	void ProcessOrphanedBases();
 	void ReleaseTutorialLineIds(int ClientId);
 	void AdvanceTutorialAfterBase(int ClientId);
 	void AdvanceTutorialAfterPurchase(int ClientId);
@@ -144,6 +150,7 @@ class CBrainTeeManager
 	void ProcessSessionIntegrity();
 	void ProcessBaseWeaponLoadouts();
 	void UpdateBaseWeaponLoadout(int ClientId);
+	void RemoveBaseInvincibleEffect(int ClientId);
 	void CollectMoneyOnHit(CCharacter *pPlayer, CBrainTeeEntity *pEntity);
 	void ProcessCarryDrop(int ClientId);
 	void ProcessStolenReturns();
@@ -158,6 +165,7 @@ class CBrainTeeManager
 	void TryOwnerDropClaim(CCharacter *pPlayer, CBrainTeeEntity *pEntity);
 	void TryCollectFarm(CCharacter *pPlayer, CBrainTeeEntity *pEntity);
 	bool ReturnCarriedBrainTee(int ClientId);
+	bool DropCarriedBrainTeeOnDeath(int ClientId);
 	bool SpawnCarriedBrainTee(const SBrainTeeMountState &Mount, int BaseId, int SlotIndex, int CarrierClientId, bool TransferOwnershipToCarrier = false);
 	void SellBrainTee(CBrainTeeEntity *pEntity, const char *pBaseOwnerLogin, int NotifyClientId = -1);
 	bool SpawnDefinitionAt(const SBrainTeeDefinition &Def, vec2 Pos, EBrainTeeMutation Mutation, bool Broadcast);
@@ -262,7 +270,12 @@ public:
 	bool ToggleBaseGrenadeEnabled(int ClientId, std::string &ErrorOut);
 	bool ToggleBaseLaserEnabled(int ClientId, std::string &ErrorOut);
 	bool ToggleCustomWeaponEnabled(int ClientId, const char *pWeapon, std::string &ErrorOut);
+	bool GiveAllCustomWeapons(int ClientId);
+	bool ToggleAdminCustomWeapon(int ClientId, const char *pWeapon, bool &Enabled);
+	bool AdminCustomWeaponCooldownDisabled(int ClientId) const;
+	bool ToggleAdminCustomWeaponCooldown(int ClientId, std::string &ErrorOut);
 	bool SetBaseForClient(int ClientId, int BaseId);
+	bool ClearBaseForAccount(const char *pLogin);
 	bool PlaceCarriedAt(int ClientId, int BaseId, int SlotIndex);
 	void ReleaseVirtualClientId(int ClientId);
 
@@ -277,8 +290,11 @@ public:
 	void OnPlayerLoggedIn(int ClientId, const char *pLogin);
 	void OnPlayerEnter(int ClientId);
 	void SnapTutorial(int ClientId);
+	void SnapMutationEffects(int SnappingClient);
 	void OnEntityDestroyed(CBrainTeeEntity *pEntity);
+	void SnapBaseOwners(int SnappingClient);
 	void OnPlayerHooked(int ClientId, int HookedId);
+	void RefreshBaseEffects(int ClientId);
 	bool TryDropMountedBrainTee(CCharacter *pPlayer);
 	void OnPlayerHammerHit(CCharacter *pPlayer, CBrainTeeEntity *pEntity);
 	void OnButtonHammerHit(CCharacter *pPlayer, int BaseId);

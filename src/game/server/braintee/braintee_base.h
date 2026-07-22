@@ -69,6 +69,7 @@ public:
 	int BaseIdAtTile(int TileX, int TileY) const;
 	const SBrainTeeBase *GetBase(int BaseId) const;
 	SBrainTeeBase *GetBase(int BaseId);
+	int NumBases() const { return (int)m_vBases.size(); }
 	int SlotIndexAt(int BaseId, vec2 Pos) const;
 	int FindBaseIdAtButton(vec2 Pos) const;
 	int FindBaseIdAtDoor(vec2 Pos) const;

@@ -69,11 +69,13 @@ struct SBrainTeeAccount
 	int64_t m_WeaponHeliUntil = 0;
 	int64_t m_WeaponGorgoneUntil = 0;
 	int64_t m_WeaponTelekinesisUntil = 0;
+	int64_t m_WeaponBurbulatorUntil = 0;
 	bool m_WeaponVacuumEnabled = true;
 	bool m_WeaponSwapperEnabled = true;
 	bool m_WeaponHeliEnabled = true;
 	bool m_WeaponGorgoneEnabled = true;
 	bool m_WeaponTelekinesisEnabled = true;
+	bool m_WeaponBurbulatorEnabled = true;
 	int m_RespawnMode = 0;
 	int m_TutorialStage = 0;
 	bool m_AutoLogin = true;
@@ -116,7 +118,9 @@ class CBrainTeeAccountManager
 	bool CreateDatabaseSchema();
 	bool LoadAccountsFromDatabase();
 	bool LoadAccountFromDatabase(const char *pLogin);
-	bool SaveAccountToDatabase(const SBrainTeeAccount &Acc);
+	bool SaveAccountToDatabase(const SBrainTeeAccount &LocalAcc, SBrainTeeAccount *pSavedAcc = nullptr);
+	bool ReadAccountValue(const char *pLogin, const char *pName, int &Value) const;
+	bool ChangeAccountValue(const char *pLogin, const char *pName, int Amount, bool SetValue, bool RequireFunds, bool ClampToZero, int &NewValue);
 	bool GetDatabaseTeamLeader(const char *pMemberLogin, char *pOwnerLogin, int OwnerLoginSize) const;
 	bool DatabaseAreTeammates(const char *pLoginA, const char *pLoginB) const;
 	bool AddDatabaseTeamMember(const char *pOwnerLogin, const char *pMemberLogin);
@@ -164,6 +168,8 @@ public:
 	bool Transfer(const char *pFromLogin, const char *pToLogin, int Amount, std::string &ErrorOut);
 	bool SetBase(const char *pLogin, int BaseId);
 	bool ClearBaseOwnership(const char *pLogin);
+	bool DeleteAccount(const char *pLogin);
+	bool ResetToFactorySettings(const char *pLogin);
 	bool SetSavedBaseBrainTees(const char *pLogin, const std::vector<SBrainTeeSavedSlot> &Slots);
 	const std::vector<SBrainTeeSavedSlot> *GetSavedBaseBrainTees(const char *pLogin) const;
 	bool SetBaseTimerUpgradeLevel(const char *pLogin, int Level);
@@ -193,11 +199,13 @@ public:
 	bool SetWeaponHeliUntil(const char *pLogin, int64_t Until);
 	bool SetWeaponGorgoneUntil(const char *pLogin, int64_t Until);
 	bool SetWeaponTelekinesisUntil(const char *pLogin, int64_t Until);
+	bool SetWeaponBurbulatorUntil(const char *pLogin, int64_t Until);
 	bool SetWeaponVacuumEnabled(const char *pLogin, bool Enabled);
 	bool SetWeaponSwapperEnabled(const char *pLogin, bool Enabled);
 	bool SetWeaponHeliEnabled(const char *pLogin, bool Enabled);
 	bool SetWeaponGorgoneEnabled(const char *pLogin, bool Enabled);
 	bool SetWeaponTelekinesisEnabled(const char *pLogin, bool Enabled);
+	bool SetWeaponBurbulatorEnabled(const char *pLogin, bool Enabled);
 	bool SetRespawnMode(const char *pLogin, int Mode);
 	bool SetTutorialStage(const char *pLogin, int Stage);
 	bool SetAutoLogin(const char *pLogin, bool Enabled);

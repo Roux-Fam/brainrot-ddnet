@@ -214,36 +214,13 @@ void CGameContext::ConSettings(IConsole::IResult *pResult, void *pUserData)
 
 void CGameContext::ConRules(IConsole::IResult *pResult, void *pUserData)
 {
-	bool Printed = false;
-	if(g_Config.m_SvDDRaceRules)
-	{
-		log_info("chatresp", "Be nice.");
-		Printed = true;
-	}
-	char *apRuleLines[] = {
-		g_Config.m_SvRulesLine1,
-		g_Config.m_SvRulesLine2,
-		g_Config.m_SvRulesLine3,
-		g_Config.m_SvRulesLine4,
-		g_Config.m_SvRulesLine5,
-		g_Config.m_SvRulesLine6,
-		g_Config.m_SvRulesLine7,
-		g_Config.m_SvRulesLine8,
-		g_Config.m_SvRulesLine9,
-		g_Config.m_SvRulesLine10,
-	};
-	for(auto &pRuleLine : apRuleLines)
-	{
-		if(pRuleLine[0])
-		{
-			log_info("chatresp", "%s", pRuleLine);
-			Printed = true;
-		}
-	}
-	if(!Printed)
-	{
-		log_info("chatresp", "No Rules Defined, Kill em all!!");
-	}
+	(void)pResult;
+	(void)pUserData;
+	log_info("chatresp", "Правила:");
+	log_info("chatresp", "1.1 Оскорбление участников сервера - мут 1 час (оскорбление администрации - мут 3 часа).");
+	log_info("chatresp", "1.2 Упоминание родных - мут 12 часов.");
+	log_info("chatresp", "1.3 Использование багов в личных целях - джаил от 1 до 6666 часов (по решению администрации).");
+	log_info("chatresp", "1.4 Использование читов, скриптов или стороннего ПО, дающего преимущество - джаил 336 часов (14 дней).");
 }
 
 static void ToggleSpecPause(IConsole::IResult *pResult, void *pUserData, int PauseType)

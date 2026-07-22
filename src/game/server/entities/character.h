@@ -103,8 +103,10 @@ public:
 	void GiveGorgoneWeapon(bool Remove = false);
 	void GiveTelekinesisWeapon(bool Remove = false);
 	void GiveSwapHammerWeapon(bool Remove = false);
+	void GiveBurbulatorWeapon(bool Remove = false);
 	void EnsureHeliCompanion();
 	void RemoveHeliCompanion();
+	void ResetCustomWeaponCooldowns();
 	bool HasLaserWeapon() const { return m_LaserWeaponOwned; }
 	bool HasVacuumWeapon() const { return m_VacuumWeaponOwned; }
 	bool IsVacuumActive() const { return m_VacuumWeaponOwned && m_Core.m_ActiveWeapon == WEAPON_GRENADE && m_VacuumWeaponMode; }
@@ -114,6 +116,8 @@ public:
 	bool IsTelekinesisActive() const { return m_TelekinesisWeaponOwned && m_Core.m_ActiveWeapon == WEAPON_GUN && m_TelekinesisWeaponMode; }
 	bool HasSwapHammerWeapon() const { return m_SwapHammerWeaponOwned; }
 	bool IsSwapHammerActive() const { return m_SwapHammerWeaponOwned && m_Core.m_ActiveWeapon == WEAPON_HAMMER && m_SwapHammerWeaponMode; }
+	bool HasBurbulatorWeapon() const { return m_BurbulatorWeaponOwned; }
+	bool IsBurbulatorActive() const { return m_BurbulatorWeaponOwned && m_Core.m_ActiveWeapon == WEAPON_GRENADE && m_BurbulatorWeaponMode; }
 	void GiveNinja();
 	void RemoveNinja();
 	void SetEndlessHook(bool Enable);
@@ -157,6 +161,7 @@ private:
 	int m_QueuedWeapon;
 	bool m_QueuedHammerMode = false;
 	bool m_QueuedVacuumMode = false;
+	bool m_QueuedBurbulatorMode = false;
 	bool m_QueuedNinjaMode = false;
 	bool m_QueuedGunMode = false;
 
@@ -280,11 +285,13 @@ public:
 	bool m_GorgoneWeaponOwned = false;
 	bool m_TelekinesisWeaponOwned = false;
 	bool m_SwapHammerWeaponOwned = false;
+	bool m_BurbulatorWeaponOwned = false;
 	bool m_aBaseAutoWeapons[NUM_WEAPONS] = {};
 	bool m_SwapHammerWeaponMode = false;
 	bool m_VacuumWeaponMode = false;
 	bool m_GorgoneWeaponMode = false;
 	bool m_TelekinesisWeaponMode = false;
+	bool m_BurbulatorWeaponMode = false;
 	bool m_VacuumLaunched = false;
 	int m_VacuumLauncherId = -1;
 	int m_VacuumLaunchStartTick = -1;
@@ -308,6 +315,8 @@ public:
 	bool m_TelekinesisHasCursorPos = false;
 	int m_SwapHammerCooldownUntilTick = -1;
 	int m_SwapHammerCooldownNoticeTick = -1;
+	int m_BurbulatorCooldownUntilTick = -1;
+	int m_BurbulatorCooldownNoticeTick = -1;
 	int m_SlowEffectUntilTick = -1;
 	int m_CustomWeaponBroadcastState = 0;
 

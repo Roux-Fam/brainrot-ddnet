@@ -10,6 +10,7 @@
 #include <game/server/entities/character.h>
 #include <game/server/gamecontext.h>
 #include <game/server/gamecontroller.h>
+#include <game/server/player.h>
 #include <game/teamscore.h>
 
 #include <base/vmath.h>
@@ -828,13 +829,25 @@ void CBrainTeeEntity::Snap(int SnappingClient)
 	if(m_State == EState::CARRIED)
 		return;
 
-	if(!GetId().has_value() || NetworkClipped(SnappingClient))
-		return;
+	// Keep BrainTee snapshots bounded even when /showall is enabled. The
+	// command intentionally disables normal distance clipping for players, but
+	// sending every virtual BrainTee can exhaust the snapshot item budget and
+	// leave clients with names/effects but no character object.
+	if(SnappingClient != SERVER_DEMO_CLIENT && GameServer()->m_apPlayers[SnappingClient])
+	{
+		const CPlayer *pSnapPlayer = GameServer()->m_apPlayers[SnappingClient];
+		const vec2 ViewPos = pSnapPlayer->m_ViewPos;
+		const vec2 ShowDistance = pSnapPlayer->m_ShowDistance;
+		if(absolute(ViewPos.x - m_Pos.x) > ShowDistance.x || absolute(ViewPos.y - m_Pos.y) > ShowDistance.y)
+			return;
+	}
 
-	const int SnapId = GetId().value();
+	// BrainTees are represented as virtual clients. The regular entity snapshot ID
+	// is unrelated to the client ID and can grow beyond MAX_CLIENTS after enough
+	// entities have been created. Using it here made later BrainTees invisible.
+	const int SnapId = m_VirtualClientId;
 	if(SnapId < 0 || SnapId >= MAX_CLIENTS)
 		return;
-
 	if(!Server()->ClientSlotEmpty(SnapId))
 		return;
 
@@ -852,11 +865,10 @@ void CBrainTeeEntity::Snap(int SnappingClient)
 	                return (R << 16) | (G << 8) | B;
 	        };
 	        const bool HoveredForClient = GameServer()->BrainTeeManager() && GameServer()->BrainTeeManager()->HoverTarget(SnappingClient) == this;
-	        ClientInfo.m_UseCustomColor = 1;
-	        ClientInfo.m_ColorBody = HoveredForClient ? Brighten(MutationColor(0, false)) : MutationColor(0, false);
-	        ClientInfo.m_ColorFeet = HoveredForClient ? Brighten(MutationColor(0, true)) : MutationColor(0, true);
+	ClientInfo.m_UseCustomColor = m_Mutation != EBrainTeeMutation::NONE ? 1 : m_Definition.m_UseCustomColor;
+	ClientInfo.m_ColorBody = HoveredForClient ? Brighten(MutationColor(0, false)) : MutationColor(0, false);
+	ClientInfo.m_ColorFeet = HoveredForClient ? Brighten(MutationColor(0, true)) : MutationColor(0, true);
 	Server()->SnapNewItem(SnapId, ClientInfo);
-	SnapMutationEffect(SnappingClient);
 
 	CNetObj_PlayerInfo PlayerInfo = {};
 	PlayerInfo.m_ClientId = SnapId;
@@ -868,7 +880,7 @@ void CBrainTeeEntity::Snap(int SnappingClient)
 
 	CNetObj_Character Character = {};
 	m_Core.Write(&Character);
-	Character.m_Tick = 0;
+	Character.m_Tick = Server()->Tick();
 	Character.m_Emote = EMOTE_NORMAL;
 	Character.m_AttackTick = 0;
 	Character.m_Direction = 0;

@@ -56,6 +56,18 @@ static constexpr float MARKER_RADIUS = 42.0f;
 static constexpr int COOLDOWN_SECONDS = 20;
 }
 
+namespace BurbulatorWeapon
+{
+static constexpr int COOLDOWN_SECONDS = 13;
+static constexpr float BASE_LIFE_SECONDS = 2.0f;
+static constexpr float BOUNCE_BONUS_SECONDS = 0.4f;
+static constexpr int MAX_BOUNCES = 5;
+static constexpr int MAX_VICTIMS = 4;
+static constexpr float RADIUS = 56.0f;
+static constexpr float SPEED = 720.0f;
+static constexpr int VISUAL_SEGMENTS = 12;
+}
+
 class CGorgoneWave : public CEntity
 {
 	std::array<std::optional<int>, GorgoneWeapon::VISUAL_SEGMENTS> m_aSnapIds{};
@@ -111,7 +123,7 @@ public:
 		const int MaxTicks = GorgoneWeapon::EXPAND_SECONDS * Server()->TickSpeed();
 		if(Server()->Tick() - m_StartTick > MaxTicks)
 		{
-			GameWorld()->RemoveEntity(this);
+			m_MarkedForDestroy = true;
 			return;
 		}
 
@@ -168,6 +180,156 @@ public:
 	}
 };
 
+class CBurbulatorBall : public CEntity
+{
+	std::array<std::optional<int>, BurbulatorWeapon::VISUAL_SEGMENTS> m_aSnapIds{};
+	std::array<int, BurbulatorWeapon::MAX_VICTIMS> m_aVictims{};
+	std::array<vec2, BurbulatorWeapon::MAX_VICTIMS> m_aVictimFallbackPos{};
+	int m_NumVictims = 0, m_Owner = -1, m_StartTick = 0, m_Bounces = 0;
+	vec2 m_Vel;
+	vec2 m_LastBouncePos = vec2(1e9f, 1e9f);
+	bool IntersectsClosedDoor(vec2 From, vec2 To, vec2 *pColPos, vec2 *pBeforePos)
+	{
+		CBrainTeeBaseManager *pBases = GameServer()->BrainTeeManager()->Bases();
+		for(int BaseId = 0; BaseId < pBases->NumBases(); BaseId++)
+		{
+			const SBrainTeeBase *pBase = pBases->GetBase(BaseId);
+			if(!pBase || !pBase->m_HasDoor || !pBases->IsDoorClosed(BaseId))
+				continue;
+			const float DoorX = pBase->m_DoorTop.x;
+			const float FromSide = From.x - DoorX;
+			const float ToSide = To.x - DoorX;
+			if(FromSide * ToSide > 0.0f || absolute(To.x - From.x) < 0.001f)
+				continue;
+			const float T = std::clamp((DoorX - From.x) / (To.x - From.x), 0.0f, 1.0f);
+			const float HitY = From.y + (To.y - From.y) * T;
+			const float MinY = std::min(pBase->m_DoorTop.y, pBase->m_DoorBottom.y) - 8.0f;
+			const float MaxY = std::max(pBase->m_DoorTop.y, pBase->m_DoorBottom.y) + 8.0f;
+			if(HitY < MinY || HitY > MaxY)
+				continue;
+			*pColPos = vec2(DoorX, HitY);
+			*pBeforePos = *pColPos - normalize(m_Vel) * 4.0f;
+			return true;
+		}
+		return false;
+	}
+	bool FindSafeReleasePos(int VictimIndex, vec2 *pOut)
+	{
+		const vec2 Size = CCharacterCore::PhysicalSizeVec2();
+		const int VictimId = m_aVictims[VictimIndex];
+		const SBrainTeeAccount *pVictimAcc = GameServer()->BrainTeeManager()->Accounts()->GetByClient(VictimId);
+		auto IsAllowed = [&](vec2 Candidate) {
+			if(GameServer()->Collision()->TestBox(Candidate, Size))
+				return false;
+			CBrainTeeBaseManager *pBases = GameServer()->BrainTeeManager()->Bases();
+			const int BaseId = pBases->BaseIdAt(Candidate);
+			if(BaseId >= 0 && pBases->IsDoorClosed(BaseId) && (!pVictimAcc || !pBases->CanAccess(BaseId, pVictimAcc->m_aLogin)))
+				return false;
+			return true;
+		};
+		for(int Ring = 0; Ring <= 6; Ring++)
+		{
+			const float Radius = Ring * 32.0f;
+			const int Points = Ring == 0 ? 1 : 16;
+			for(int i = 0; i < Points; i++)
+			{
+				const float Angle = 2.0f * pi * (i + VictimIndex * 3) / Points;
+				const vec2 Candidate = m_Pos + vec2(std::cos(Angle), std::sin(Angle)) * Radius;
+				if(IsAllowed(Candidate))
+				{
+					*pOut = Candidate;
+					return true;
+				}
+			}
+		}
+		if(IsAllowed(m_aVictimFallbackPos[VictimIndex]))
+		{
+			*pOut = m_aVictimFallbackPos[VictimIndex];
+			return true;
+		}
+		return false;
+	}
+	void ReleaseVictims()
+	{
+		for(int i = 0; i < m_NumVictims; i++)
+		{
+			CCharacter *pChr = GameServer()->GetPlayerChar(m_aVictims[i]);
+			if(pChr && pChr->IsAlive())
+			{
+				pChr->SetCollisionDisabled(false);
+				pChr->SetHookHitDisabled(false);
+				vec2 SafePos;
+				if(FindSafeReleasePos(i, &SafePos))
+					pChr->SetPosition(SafePos);
+				pChr->ResetVelocity();
+			}
+		}
+		m_NumVictims = 0;
+	}
+	void Explode()
+	{
+		// Release captured players before applying the explosion so the normal
+		// grenade damage/force reaches them as well.
+		ReleaseVictims();
+		CCharacter *pOwner = GameServer()->GetPlayerChar(m_Owner);
+		GameServer()->CreateExplosion(m_Pos, m_Owner, WEAPON_GRENADE, false, pOwner ? pOwner->Team() : -1, pOwner ? pOwner->TeamMask() : CClientMask().set());
+		GameServer()->CreateSound(m_Pos, SOUND_GRENADE_EXPLODE, pOwner ? pOwner->TeamMask() : CClientMask().set());
+		m_MarkedForDestroy = true;
+	}
+public:
+	CBurbulatorBall(CGameWorld *pWorld, vec2 Pos, vec2 Direction, int Owner) : CEntity(pWorld, CGameWorld::ENTTYPE_LASER, false, Pos), m_Owner(Owner), m_StartTick(Server()->Tick()), m_Vel((length(Direction) > 0.01f ? normalize(Direction) : vec2(0.0f, -1.0f)) * BurbulatorWeapon::SPEED)
+	{
+		for(auto &Id : m_aSnapIds) Id = Server()->SnapNewId();
+		m_aVictims.fill(-1); GameWorld()->InsertEntity(this);
+	}
+	~CBurbulatorBall() override { ReleaseVictims(); for(const auto &Id : m_aSnapIds) if(Id.has_value()) Server()->SnapFreeId(*Id); }
+	void Tick() override
+	{
+		const float LifeSeconds = BurbulatorWeapon::BASE_LIFE_SECONDS + m_Bounces * BurbulatorWeapon::BOUNCE_BONUS_SECONDS;
+		if(Server()->Tick() - m_StartTick >= (int)(LifeSeconds * Server()->TickSpeed())) { Explode(); return; }
+		vec2 Next = m_Pos + m_Vel / (float)Server()->TickSpeed(), ColPos, BeforePos;
+		const bool DoorHit = IntersectsClosedDoor(m_Pos, Next, &ColPos, &BeforePos);
+		if(DoorHit || GameServer()->Collision()->IntersectLine(m_Pos, Next, &ColPos, &BeforePos))
+		{
+			// Do not count repeated contacts caused by a position still touching
+			// the same surface as multiple bounces.
+			if(distance(ColPos, m_LastBouncePos) > 8.0f)
+			{
+				m_Bounces++;
+				m_LastBouncePos = ColPos;
+			}
+			if(m_Bounces > BurbulatorWeapon::MAX_BOUNCES) { Explode(); return; }
+			if(DoorHit || absolute(ColPos.x - BeforePos.x) > absolute(ColPos.y - BeforePos.y)) m_Vel.x = -m_Vel.x; else m_Vel.y = -m_Vel.y;
+			// Place the ball on the free side of the surface, in the direction
+			// of the reflected velocity. This prevents repeated intersection with
+			// the same wall/floor and the visual ring getting stuck in textures.
+			vec2 PushDir = normalize(m_Vel);
+			if(length(PushDir) < 0.1f)
+				PushDir = normalize(BeforePos - ColPos);
+			if(length(PushDir) < 0.1f)
+				PushDir = vec2(0.0f, -1.0f);
+			m_Pos = ColPos + PushDir * 8.0f;
+		}
+		else m_Pos = Next;
+		CEntity *apEnts[MAX_CLIENTS];
+		const int Num = GameWorld()->FindEntities(m_Pos, BurbulatorWeapon::RADIUS, apEnts, MAX_CLIENTS, CGameWorld::ENTTYPE_CHARACTER);
+		for(int i = 0; i < Num && m_NumVictims < BurbulatorWeapon::MAX_VICTIMS; i++)
+		{
+			CCharacter *pChr = static_cast<CCharacter *>(apEnts[i]); if(!pChr || !pChr->IsAlive() || pChr->GetPlayer()->GetCid() == m_Owner) continue;
+			bool Known = false; for(int j = 0; j < m_NumVictims; j++) Known |= m_aVictims[j] == pChr->GetPlayer()->GetCid(); if(Known) continue;
+			m_aVictimFallbackPos[m_NumVictims] = pChr->m_Pos;
+			m_aVictims[m_NumVictims++] = pChr->GetPlayer()->GetCid(); pChr->SetCollisionDisabled(true); pChr->SetHookHitDisabled(true);
+		}
+		for(int i = 0; i < m_NumVictims; i++) { CCharacter *pChr = GameServer()->GetPlayerChar(m_aVictims[i]); if(pChr && pChr->IsAlive()) { pChr->SetPosition(m_Pos + vec2(std::cos(i * 2.4f) * 22.0f, std::sin(i * 2.4f) * 22.0f - 24.0f)); pChr->ResetVelocity(); } }
+	}
+	void Snap(int SnappingClient) override
+	{
+		if(NetworkClipped(SnappingClient, m_Pos)) return;
+		const CSnapContext Context(GameServer()->GetClientVersion(SnappingClient), Server()->IsSixup(SnappingClient), SnappingClient);
+		for(int i = 0; i < BurbulatorWeapon::VISUAL_SEGMENTS; i++) { const float A = 2.0f * pi * i / BurbulatorWeapon::VISUAL_SEGMENTS, B = 2.0f * pi * (i + 1) / BurbulatorWeapon::VISUAL_SEGMENTS; const vec2 From = m_Pos + vec2(std::cos(A), std::sin(A)) * BurbulatorWeapon::RADIUS, To = m_Pos + vec2(std::cos(B), std::sin(B)) * BurbulatorWeapon::RADIUS; GameServer()->SnapLaserObject(Context, *m_aSnapIds[i], To, From, Server()->Tick(), m_Owner, LASERTYPE_GUN, 0, -1); }
+	}
+};
+
 // Character, "physical" player's part
 CCharacter::CCharacter(CGameWorld *pWorld, CNetObj_PlayerInput LastInput) :
 	CEntity(pWorld, CGameWorld::ENTTYPE_CHARACTER, false, vec2(0, 0), CCharacterCore::PhysicalSize())
@@ -221,7 +383,9 @@ bool CCharacter::Spawn(CPlayer *pPlayer, vec2 Pos)
 	m_GorgoneWeaponOwned = false;
 	m_TelekinesisWeaponOwned = false;
 	m_SwapHammerWeaponOwned = false;
+	m_BurbulatorWeaponOwned = false;
 	m_SwapHammerWeaponMode = false;
+	m_BurbulatorWeaponMode = false;
 	m_VacuumWeaponMode = false;
 	m_GorgoneWeaponMode = false;
 	m_TelekinesisWeaponMode = false;
@@ -240,6 +404,8 @@ bool CCharacter::Spawn(CPlayer *pPlayer, vec2 Pos)
 	m_VacuumAimDirection = vec2(1.0f, 0.0f);
 	m_GorgoneCooldownUntilTick = -1;
 	m_GorgoneCooldownNoticeTick = -1;
+	m_BurbulatorCooldownUntilTick = -1;
+	m_BurbulatorCooldownNoticeTick = -1;
 	m_TelekinesisCooldownUntilTick = -1;
 	m_TelekinesisCooldownNoticeTick = -1;
 	m_TelekinesisVictimId = -1;
@@ -393,7 +559,8 @@ void CCharacter::SyncGunWeaponGot()
 
 void CCharacter::SyncGrenadeWeaponGot()
 {
-	m_Core.m_aWeapons[WEAPON_GRENADE].m_Got = m_VacuumWeaponOwned || m_GrenadeWeaponOwned;
+	m_Core.m_aWeapons[WEAPON_GRENADE].m_Got = m_VacuumWeaponOwned || m_GrenadeWeaponOwned || m_BurbulatorWeaponOwned;
+	m_Core.m_aWeapons[WEAPON_GRENADE].m_Ammo = m_Core.m_aWeapons[WEAPON_GRENADE].m_Got ? -1 : 0;
 }
 
 void CCharacter::SyncNinjaWeaponGot()
@@ -436,9 +603,12 @@ void CCharacter::SetWeapon(int W, int LaserMode, int NinjaMode, int HammerMode, 
 	}
 	if(LaserMode >= 0 && W == WEAPON_GRENADE)
 	{
-		const bool NewVacuumMode = LaserMode != 0;
+		const bool NewVacuumMode = LaserMode == 1;
 		ModeChanged = m_VacuumWeaponMode != NewVacuumMode;
 		m_VacuumWeaponMode = NewVacuumMode;
+		const bool NewBurbulatorMode = LaserMode == 2;
+		ModeChanged = ModeChanged || m_BurbulatorWeaponMode != NewBurbulatorMode;
+		m_BurbulatorWeaponMode = NewBurbulatorMode;
 	}
 	if(NinjaMode >= 0 && W == WEAPON_NINJA)
 	{
@@ -466,6 +636,8 @@ void CCharacter::SetWeapon(int W, int LaserMode, int NinjaMode, int HammerMode, 
 			m_VacuumWeaponMode = true;
 		else if(!m_VacuumWeaponOwned && m_GrenadeWeaponOwned)
 			m_VacuumWeaponMode = false;
+		if(m_BurbulatorWeaponOwned && !m_VacuumWeaponOwned)
+			m_BurbulatorWeaponMode = true;
 	}
 	else if(W == WEAPON_NINJA && NinjaMode < 0)
 	{
@@ -507,6 +679,8 @@ void CCharacter::SetWeapon(int W, int LaserMode, int NinjaMode, int HammerMode, 
 
 	if(W == WEAPON_GRENADE && m_VacuumWeaponMode)
 		GameServer()->SendBroadcast("пылесос                                                                                                                                                                        ", m_pPlayer->GetCid());
+	else if(W == WEAPON_GRENADE && m_BurbulatorWeaponMode)
+		GameServer()->SendBroadcast("Burbulator                                                                                                                                                                    ", m_pPlayer->GetCid());
 	else if(W == WEAPON_NINJA && m_GorgoneWeaponMode)
 		GameServer()->SendBroadcast("Горгона медуза                                                                                                                                                                 ", m_pPlayer->GetCid());
 
@@ -524,6 +698,8 @@ void CCharacter::SetWeapon(int W, int LaserMode, int NinjaMode, int HammerMode, 
 		NewCustomBroadcastState = 3;
 	else if(W == WEAPON_GUN && m_TelekinesisWeaponMode)
 		NewCustomBroadcastState = 4;
+	else if(W == WEAPON_GRENADE && m_BurbulatorWeaponMode)
+		NewCustomBroadcastState = 5;
 	if(NewCustomBroadcastState != 0)
 		m_CustomWeaponBroadcastState = NewCustomBroadcastState;
 	else if(m_CustomWeaponBroadcastState != 0)
@@ -790,7 +966,10 @@ void CCharacter::DoWeaponSwitch()
 		if(m_QueuedVacuumMode && !m_VacuumWeaponOwned)
 			return;
 		if(!m_QueuedVacuumMode && !m_GrenadeWeaponOwned)
-			return;
+		{
+			if(!m_QueuedBurbulatorMode || !m_BurbulatorWeaponOwned)
+				return;
+		}
 	}
 	else if(m_QueuedWeapon == WEAPON_HAMMER)
 	{
@@ -813,7 +992,7 @@ void CCharacter::DoWeaponSwitch()
 		return;
 
 	const int HammerMode = m_QueuedWeapon == WEAPON_HAMMER ? (m_QueuedHammerMode ? 1 : 0) : -1;
-	const int LaserMode = m_QueuedWeapon == WEAPON_GRENADE ? (m_QueuedVacuumMode ? 1 : 0) : -1;
+	const int LaserMode = m_QueuedWeapon == WEAPON_GRENADE ? (m_QueuedBurbulatorMode ? 2 : (m_QueuedVacuumMode ? 1 : 0)) : -1;
 	const int NinjaMode = m_QueuedWeapon == WEAPON_NINJA ? (m_QueuedNinjaMode ? 1 : 0) : -1;
 	const int GunMode = m_QueuedWeapon == WEAPON_GUN ? (m_QueuedGunMode ? 1 : 0) : -1;
 	SetWeapon(m_QueuedWeapon, LaserMode, NinjaMode, HammerMode, GunMode);
@@ -825,6 +1004,7 @@ void CCharacter::HandleWeaponSwitch()
 	int aOwnedWeapons[MAX_OWNED_WEAPON_SLOTS];
 	bool aOwnedHammerMode[MAX_OWNED_WEAPON_SLOTS];
 	bool aOwnedVacuumMode[MAX_OWNED_WEAPON_SLOTS];
+	bool aOwnedBurbulatorMode[MAX_OWNED_WEAPON_SLOTS];
 	bool aOwnedNinjaMode[MAX_OWNED_WEAPON_SLOTS];
 	bool aOwnedGunMode[MAX_OWNED_WEAPON_SLOTS];
 	int NumOwned = 0;
@@ -840,6 +1020,7 @@ void CCharacter::HandleWeaponSwitch()
 				aOwnedWeapons[NumOwned] = i;
 				aOwnedHammerMode[NumOwned] = false;
 				aOwnedVacuumMode[NumOwned] = false;
+				aOwnedBurbulatorMode[NumOwned] = false;
 				aOwnedNinjaMode[NumOwned] = false;
 				aOwnedGunMode[NumOwned++] = false;
 			}
@@ -896,6 +1077,17 @@ void CCharacter::HandleWeaponSwitch()
 				aOwnedWeapons[NumOwned] = WEAPON_GRENADE;
 				aOwnedHammerMode[NumOwned] = false;
 				aOwnedVacuumMode[NumOwned] = true;
+				aOwnedBurbulatorMode[NumOwned] = false;
+				aOwnedNinjaMode[NumOwned] = false;
+				aOwnedGunMode[NumOwned++] = false;
+			}
+			if(m_BurbulatorWeaponOwned)
+			{
+				if(NumOwned >= MAX_OWNED_WEAPON_SLOTS) break;
+				aOwnedWeapons[NumOwned] = WEAPON_GRENADE;
+				aOwnedHammerMode[NumOwned] = false;
+				aOwnedVacuumMode[NumOwned] = false;
+				aOwnedBurbulatorMode[NumOwned] = true;
 				aOwnedNinjaMode[NumOwned] = false;
 				aOwnedGunMode[NumOwned++] = false;
 			}
@@ -931,6 +1123,7 @@ void CCharacter::HandleWeaponSwitch()
 	int WantedWeapon = m_QueuedWeapon != -1 ? m_QueuedWeapon : m_Core.m_ActiveWeapon;
 	bool WantedHammerMode = m_QueuedWeapon != -1 ? m_QueuedHammerMode : m_SwapHammerWeaponMode;
 	bool WantedVacuumMode = m_QueuedWeapon != -1 ? m_QueuedVacuumMode : m_VacuumWeaponMode;
+	bool WantedBurbulatorMode = m_QueuedWeapon != -1 ? m_QueuedBurbulatorMode : m_BurbulatorWeaponMode;
 	bool WantedNinjaMode = m_QueuedWeapon != -1 ? m_QueuedNinjaMode : m_GorgoneWeaponMode;
 	bool WantedGunMode = m_QueuedWeapon != -1 ? m_QueuedGunMode : m_TelekinesisWeaponMode;
 
@@ -940,6 +1133,7 @@ void CCharacter::HandleWeaponSwitch()
 		if(aOwnedWeapons[i] == WantedWeapon &&
 			(aOwnedWeapons[i] != WEAPON_HAMMER || aOwnedHammerMode[i] == WantedHammerMode) &&
 			(aOwnedWeapons[i] != WEAPON_GRENADE || aOwnedVacuumMode[i] == WantedVacuumMode) &&
+			(aOwnedWeapons[i] != WEAPON_GRENADE || aOwnedBurbulatorMode[i] == WantedBurbulatorMode) &&
 			(aOwnedWeapons[i] != WEAPON_NINJA || aOwnedNinjaMode[i] == WantedNinjaMode) &&
 			(aOwnedWeapons[i] != WEAPON_GUN || aOwnedGunMode[i] == WantedGunMode))
 		{
@@ -978,9 +1172,11 @@ void CCharacter::HandleWeaponSwitch()
 		if(WantedWeapon == WEAPON_GRENADE)
 		{
 			if(m_GrenadeWeaponOwned)
-				WantedVacuumMode = false;
+				WantedVacuumMode = false, WantedBurbulatorMode = false;
 			else if(m_VacuumWeaponOwned)
-				WantedVacuumMode = true;
+				WantedVacuumMode = true, WantedBurbulatorMode = false;
+			else if(m_BurbulatorWeaponOwned)
+				WantedVacuumMode = false, WantedBurbulatorMode = true;
 		}
 		if(WantedWeapon == WEAPON_NINJA && m_GorgoneWeaponOwned)
 			WantedNinjaMode = true;
@@ -990,18 +1186,19 @@ void CCharacter::HandleWeaponSwitch()
 		WantedWeapon = aOwnedWeapons[CurrentIdx];
 		WantedHammerMode = aOwnedHammerMode[CurrentIdx];
 		WantedVacuumMode = aOwnedVacuumMode[CurrentIdx];
+		WantedBurbulatorMode = aOwnedBurbulatorMode[CurrentIdx];
 		WantedNinjaMode = aOwnedNinjaMode[CurrentIdx];
 		WantedGunMode = aOwnedGunMode[CurrentIdx];
 	}
 
 	const bool SameHammerMode = WantedWeapon != WEAPON_HAMMER || WantedHammerMode == m_SwapHammerWeaponMode;
-	const bool SameLaserMode = WantedWeapon != WEAPON_GRENADE || WantedVacuumMode == m_VacuumWeaponMode;
+	const bool SameLaserMode = WantedWeapon != WEAPON_GRENADE || (WantedVacuumMode == m_VacuumWeaponMode && WantedBurbulatorMode == m_BurbulatorWeaponMode);
 	const bool SameNinjaMode = WantedWeapon != WEAPON_NINJA || WantedNinjaMode == m_GorgoneWeaponMode;
 	const bool SameGunMode = WantedWeapon != WEAPON_GUN || WantedGunMode == m_TelekinesisWeaponMode;
 	const bool CanSelect = WantedWeapon >= 0 && WantedWeapon < NUM_WEAPONS &&
 		(WantedWeapon == WEAPON_HAMMER ? (!WantedHammerMode || m_SwapHammerWeaponOwned) :
 			WantedWeapon == WEAPON_GUN ? (WantedGunMode ? m_TelekinesisWeaponOwned : m_GunWeaponOwned) :
-			WantedWeapon == WEAPON_GRENADE ? (WantedVacuumMode ? m_VacuumWeaponOwned : m_GrenadeWeaponOwned) :
+			WantedWeapon == WEAPON_GRENADE ? (WantedBurbulatorMode ? m_BurbulatorWeaponOwned : (WantedVacuumMode ? m_VacuumWeaponOwned : m_GrenadeWeaponOwned)) :
 			WantedWeapon == WEAPON_NINJA ? WantedNinjaMode && m_GorgoneWeaponOwned :
 			m_Core.m_aWeapons[WantedWeapon].m_Got);
 	if(CanSelect && (WantedWeapon != m_Core.m_ActiveWeapon || !SameHammerMode || !SameLaserMode || !SameNinjaMode || !SameGunMode))
@@ -1009,6 +1206,7 @@ void CCharacter::HandleWeaponSwitch()
 		m_QueuedWeapon = WantedWeapon;
 		m_QueuedHammerMode = WantedHammerMode;
 		m_QueuedVacuumMode = WantedVacuumMode;
+		m_QueuedBurbulatorMode = WantedBurbulatorMode;
 		m_QueuedNinjaMode = WantedNinjaMode;
 		m_QueuedGunMode = WantedGunMode;
 	}
@@ -1033,6 +1231,12 @@ CCharacter *CCharacter::FindSwapHammerTarget(vec2 Direction, bool RequireCastRan
 	{
 		auto *pTarget = static_cast<CCharacter *>(apEnts[i]);
 		if(!pTarget || pTarget == this || !pTarget->IsAlive())
+			continue;
+		const NETADDR *pSelfAddr = Server()->ClientAddr(m_pPlayer->GetCid());
+		const NETADDR *pTargetAddr = Server()->ClientAddr(pTarget->GetPlayer()->GetCid());
+		if(pSelfAddr && pTargetAddr && net_addr_comp_noport(pSelfAddr, pTargetAddr) == 0)
+			continue;
+		if(GameServer()->BrainTeeManager()->JailUntil(pTarget->GetPlayer()->GetCid()) > 0)
 			continue;
 		if(!CanCollide(pTarget->GetPlayer()->GetCid()))
 			continue;
@@ -1270,6 +1474,9 @@ void CCharacter::FireWeapon()
 				pBestTarget->m_SendCore.m_Pos = SelfSendCorePos;
 				pBestTarget->m_ReckoningCore.m_Pos = SelfReckoningCorePos;
 
+				GameServer()->BrainTeeManager()->RefreshBaseEffects(m_pPlayer->GetCid());
+				GameServer()->BrainTeeManager()->RefreshBaseEffects(pBestTarget->GetPlayer()->GetCid());
+
 				GameServer()->CreateFinishEffect(m_Pos, TeamMask());
 				GameServer()->CreateFinishEffect(pBestTarget->m_Pos, pBestTarget->TeamMask());
 				StartSwapHammerCooldown();
@@ -1473,6 +1680,22 @@ void CCharacter::FireWeapon()
 
 	case WEAPON_GRENADE:
 	{
+		if(IsBurbulatorActive())
+		{
+			const int CooldownTicks = BurbulatorWeapon::COOLDOWN_SECONDS * Server()->TickSpeed();
+			if(m_BurbulatorCooldownUntilTick >= 0 && Server()->Tick() < m_BurbulatorCooldownUntilTick)
+			{
+				const int Left = std::max(1, (m_BurbulatorCooldownUntilTick - Server()->Tick() + Server()->TickSpeed() - 1) / Server()->TickSpeed());
+				if(m_BurbulatorCooldownNoticeTick < 0) { char aBuf[256]; str_format(aBuf, sizeof(aBuf), "Burbulator cooldown: %d sec                                                                                                                                                 ", Left); GameServer()->SendBroadcast(aBuf, m_pPlayer->GetCid()); m_BurbulatorCooldownNoticeTick = Server()->Tick(); }
+				m_ReloadTimer = std::max(1, Server()->TickSpeed() / 5); break;
+			}
+			new CBurbulatorBall(GameWorld(), ProjStartPos, Direction, m_pPlayer->GetCid());
+			GameServer()->CreateSound(m_Pos, SOUND_GRENADE_FIRE, TeamMask());
+			m_BurbulatorCooldownUntilTick = Server()->Tick() + CooldownTicks;
+			m_BurbulatorCooldownNoticeTick = -1;
+			m_ReloadTimer = std::max(1, Server()->TickSpeed() / 5);
+			break;
+		}
 		int Lifetime = (int)(Server()->TickSpeed() * GetTuning(m_TuneZone)->m_GrenadeLifetime);
 
 		new CProjectile(
@@ -1666,6 +1889,27 @@ void CCharacter::GiveSwapHammerWeapon(bool Remove)
 	m_SwapHammerCooldownNoticeTick = -1;
 	if(m_Core.m_ActiveWeapon != WEAPON_HAMMER || !m_SwapHammerWeaponMode)
 		SetWeapon(WEAPON_HAMMER, -1, -1, 1);
+}
+
+void CCharacter::GiveBurbulatorWeapon(bool Remove)
+{
+	if(Remove)
+	{
+		m_BurbulatorWeaponOwned = false;
+		m_BurbulatorWeaponMode = false;
+		m_BurbulatorCooldownUntilTick = -1;
+		m_BurbulatorCooldownNoticeTick = -1;
+		SyncGrenadeWeaponGot();
+		if(GetActiveWeapon() == WEAPON_GRENADE)
+			SetWeapon(m_GrenadeWeaponOwned ? WEAPON_GRENADE : WEAPON_GUN);
+		return;
+	}
+	m_BurbulatorWeaponOwned = true;
+	m_BurbulatorWeaponMode = true;
+	m_VacuumWeaponMode = false;
+	m_BurbulatorCooldownNoticeTick = -1;
+	SyncGrenadeWeaponGot();
+	SetWeapon(WEAPON_GRENADE, 0);
 }
 
 void CCharacter::SetEmote(int Emote, int Tick)
@@ -3529,6 +3773,8 @@ void CCharacter::ResetPickups()
 {
 	m_SwapHammerWeaponOwned = false;
 	m_SwapHammerWeaponMode = false;
+	m_BurbulatorWeaponOwned = false;
+	m_BurbulatorWeaponMode = false;
 	m_VacuumWeaponOwned = false;
 	m_GunWeaponOwned = true;
 	m_GrenadeWeaponOwned = false;
@@ -3542,6 +3788,8 @@ void CCharacter::ResetPickups()
 	m_GorgoneCooldownNoticeTick = -1;
 	m_SwapHammerCooldownUntilTick = -1;
 	m_SwapHammerCooldownNoticeTick = -1;
+	m_BurbulatorCooldownUntilTick = -1;
+	m_BurbulatorCooldownNoticeTick = -1;
 	mem_zero(m_aBaseAutoWeapons, sizeof(m_aBaseAutoWeapons));
 	m_VacuumWeaponMode = false;
 	for(int i = WEAPON_SHOTGUN; i < NUM_WEAPONS - 1; i++)
@@ -4042,6 +4290,19 @@ void CCharacter::StartVacuumCooldown()
 	m_VacuumCooldownUntilTick = Server()->Tick() + Server()->TickSpeed() * VacuumWeapon::COOLDOWN_SECONDS;
 }
 
+void CCharacter::ResetCustomWeaponCooldowns()
+{
+	m_VacuumCooldownUntilTick = -1;
+	m_GorgoneCooldownUntilTick = -1;
+	m_GorgoneCooldownNoticeTick = -1;
+	m_TelekinesisCooldownUntilTick = -1;
+	m_TelekinesisCooldownNoticeTick = -1;
+	m_SwapHammerCooldownUntilTick = -1;
+	m_SwapHammerCooldownNoticeTick = -1;
+	m_BurbulatorCooldownUntilTick = -1;
+	m_BurbulatorCooldownNoticeTick = -1;
+}
+
 void CCharacter::ResetVacuumLaunchState()
 {
 	m_VacuumLaunched = false;
@@ -4290,6 +4551,7 @@ void CCharacter::GiveVacuumWeapon(bool Remove)
 
 	m_VacuumWeaponOwned = true;
 	m_VacuumWeaponMode = true;
+	m_BurbulatorWeaponMode = false;
 	SyncGrenadeWeaponGot();
 	m_Core.m_aWeapons[WEAPON_GRENADE].m_Ammo = -1;
 	if(m_Core.m_ActiveWeapon != WEAPON_GRENADE || !m_VacuumWeaponMode)

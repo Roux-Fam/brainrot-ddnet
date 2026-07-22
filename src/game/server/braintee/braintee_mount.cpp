@@ -82,7 +82,6 @@ void CBrainTeeMount::Tick(CBrainTeeManager &Manager)
 	{
 		if(!m_aMounts[ClientId].m_Active)
 			continue;
-
 		CCharacter *pCarrier = pGameServer->GetPlayerChar(ClientId);
 		if(!pCarrier)
 			continue;
@@ -183,6 +182,7 @@ void CBrainTeeMount::Snap(CBrainTeeManager &Manager, int SnappingClient)
 		pGameServer->Server()->SnapNewItem(SnapId, PlayerInfo);
 
 		CNetObj_Character Character = {};
+		Character.m_Tick = pGameServer->Server()->Tick();
 		Character.m_X = (int)Pos.x;
 		Character.m_Y = (int)Pos.y;
 		Character.m_VelX = 0;

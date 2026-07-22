@@ -20,6 +20,7 @@ public:
 	void Tick() override;
 	void TickPaused() override;
 	void Snap(int SnappingClient) override;
+	void ResetRocketCooldown();
 
 private:
 	struct SSegment

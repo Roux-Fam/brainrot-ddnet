@@ -42,6 +42,7 @@ enum EBrainTeeShopSubPage
 	SUB_SHOP_WEAPON_SWAPPER,
 	SUB_SHOP_WEAPON_HELI,
 	SUB_SHOP_WEAPON_GORGONE,
+	SUB_SHOP_WEAPON_BURBULATOR,
 	SUB_SHOP_MISC_TRANSFER,
 	SUB_SHOP_DONATE,
 	SUB_SHOP_DONATE_VIP,
@@ -87,11 +88,13 @@ class CBrainTeeVoteMenu
 		int64_t m_WeaponHeliUntil = 0;
 		int64_t m_WeaponGorgoneUntil = 0;
 		int64_t m_WeaponTelekinesisUntil = 0;
+		int64_t m_WeaponBurbulatorUntil = 0;
 		bool m_WeaponVacuumEnabled = true;
 		bool m_WeaponSwapperEnabled = true;
 		bool m_WeaponHeliEnabled = true;
 		bool m_WeaponGorgoneEnabled = true;
 		bool m_WeaponTelekinesisEnabled = true;
+		bool m_WeaponBurbulatorEnabled = true;
 		int m_SelectedBrainTeeSlot = -1;
 		int m_RespawnMode = 0;
 		bool m_AutoLogin = false;

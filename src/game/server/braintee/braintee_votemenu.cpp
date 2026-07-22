@@ -40,6 +40,7 @@ static const char *SHOP_WEAPON_VACUUM_PAGE = "Пылесос";
 static const char *SHOP_WEAPON_SWAPPER_PAGE = "Сваппер";
 static const char *SHOP_WEAPON_HELI_PAGE = "Вертолётик";
 static const char *SHOP_WEAPON_GORGONE_PAGE = "Горгона";
+static const char *SHOP_WEAPON_BURBULATOR_PAGE = "Бурбулятор";
 static const char *SHOP_DONATE_PAGE = "Донат";
 static const char *SHOP_DONATE_VIP_PAGE = "VIP";
 static const char *SHOP_DONATE_LUCK_PAGE = "Удача";
@@ -47,14 +48,14 @@ static const char *SHOP_DONATE_MODERATOR_PAGE = "Модерка";
 static const char *SHOP_DONATE_DOOR_KEY_PAGE = "Door Key";
 static const char *SHOP_DONATE_UNJAIL_PAGE = "Разджейл";
 static const char *SHOP_DONATE_BUY_MODERATOR = "Купить модерку - 500 DDubles";
-static const char *SHOP_DONATE_BUY_DOOR_KEY = "Купить Door Key - 25 DDubles";
-static const char *SHOP_DONATE_BUY_VIP = "Купить VIP на 30 дней - 150 DDubles";
-static const char *SHOP_DONATE_BUY_UNJAIL = "Купить разджейл - 75 DDubles";
-static const char *SHOP_DONATE_BUY_LUCK_X2 = "Купить удачу x2 - 50 DDubles";
+static const char *SHOP_DONATE_BUY_DOOR_KEY = "Купить Door Key - 50 DDubles";
+static const char *SHOP_DONATE_BUY_VIP = "Купить VIP на 30 дней - 200 DDubles";
+static const char *SHOP_DONATE_BUY_UNJAIL = "Купить разджейл - 100 DDubles";
+static const char *SHOP_DONATE_BUY_LUCK_X2 = "Купить удачу x2 - 25 DDubles";
 static const char *SHOP_DONATE_BUY_LUCK_X3 = "Улучшить удачу до x3 - 25 DDubles";
 static const char *SHOP_DONATE_BUY_LUCK_X4 = "Улучшить удачу до x4 - 25 DDubles";
-static const char *SHOP_DONATE_BUY_LUCK_X5 = "Улучшить удачу до x5 - 50 DDubles";
-static const char *SHOP_DONATE_BUY_LUCK_X6 = "Улучшить удачу до x6 - 50 DDubles";
+static const char *SHOP_DONATE_BUY_LUCK_X5 = "Улучшить удачу до x5 - 25 DDubles";
+static const char *SHOP_DONATE_BUY_LUCK_X6 = "Улучшить удачу до x6 - 25 DDubles";
 static const char *SHOP_BUY = "Купить";
 static const char *INVENTORY_BASE_SHOTGUN = "Дробовик";
 static const char *INVENTORY_BASE_GRENADE = "Гранатомёт";
@@ -63,6 +64,7 @@ static const char *INVENTORY_WEAPON_VACUUM = "Пылесос";
 static const char *INVENTORY_WEAPON_SWAPPER = "Сваппер";
 static const char *INVENTORY_WEAPON_HELI = "Вертолётик";
 static const char *INVENTORY_WEAPON_GORGONE = "Горгона";
+static const char *INVENTORY_WEAPON_BURBULATOR = "Бурбулятор";
 static const char *INVENTORY_WEAPON_TELEKINESIS = "Телекинез";
 static const char *INVENTORY_DOOR_KEY = "Door Key";
 static const char *INVENTORY_HAMMER_CRIT = "Хаммер-крит";
@@ -72,6 +74,12 @@ static const char *INVENTORY_RENEW_HAMMER_STRENGTH = "Продлить пасс�
 
 static const char *ADMIN_VANISH = "Vanish";
 static const char *ADMIN_TELEKINESIS = "Telekinesis";
+static const char *ADMIN_NO_CUSTOM_WEAPON_COOLDOWN = "No custom weapon cooldown";
+static const char *ADMIN_ALL_CUSTOM_WEAPONS = "Выдать все кастомные оружия";
+static const char *ADMIN_VACUUM = "Vacuum";
+static const char *ADMIN_SWAPPER = "Swap Hammer";
+static const char *ADMIN_HELI = "Helicopter";
+static const char *ADMIN_GORGONE = "Gorgone";
 static const char *MAIN_MENU_PAGE = "Главное меню";
 static const char *SERVER_INFO_PAGE = "Инфо сервера";
 static const char *REBIRTH_RESET_ALL = "Сбрасывает всё";
@@ -467,22 +475,12 @@ void CBrainTeeVoteMenu::PrepareShop(int ClientId)
 	}
 	if(SubPage == SUB_SHOP_MISC_TRANSFER)
 	{
-		char aBuf[VOTE_DESC_LENGTH];
-		char aCost[32];
-		char aLeft[32];
-		FormatCompactBalance(pManager->BrainTeeTransferCost(), aCost, sizeof(aCost));
-		FormatRemainingTime(pManager->BrainTeeTransferUntil(ClientId), aLeft, sizeof(aLeft));
-		AddVoteSubheader("Перенос BrainTee");
-		str_format(aBuf, sizeof(aBuf), "Осталось: %s", aLeft);
-		AddVoteText(aBuf);
-		AddVoteText("Позволяет переносить BrainTee");
-		AddVoteText("на голове.");
-		str_format(aBuf, sizeof(aBuf), "Цена (5 дней): %s", aCost);
-		AddVoteText(aBuf);
-		if(LoggedIn)
-			AddVoteText(SHOP_BUY, EBrainTeeVotePrefix::ARROWHEAD);
-		else
-			AddVoteText("Войдите в аккаунт, чтобы покупать.");
+		AddVoteSubheader("BrainTee transfer");
+		AddVoteText("Free and always enabled.");
+		AddVoteText("Carry BrainTee on your head");
+		AddVoteText("after logging in.");
+		if(!LoggedIn)
+			AddVoteText("Login to use it.");
 		return;
 	}
 	if(SubPage == SUB_SHOP_BASE_SHOTGUN)
@@ -496,7 +494,7 @@ void CBrainTeeVoteMenu::PrepareShop(int ClientId)
 		AddVoteText("Выдаётся в базе.");
 		str_format(aBuf, sizeof(aBuf), "Осталось: %s", aLeft);
 		AddVoteText(aBuf);
-		str_format(aBuf, sizeof(aBuf), "Цена за 3 дня: %s", aCost);
+		str_format(aBuf, sizeof(aBuf), "Цена за 12 часов: %s", aCost);
 		AddVoteText(aBuf);
 		if(LoggedIn)
 			AddVoteText(SHOP_BUY, EBrainTeeVotePrefix::ARROWHEAD);
@@ -515,7 +513,7 @@ void CBrainTeeVoteMenu::PrepareShop(int ClientId)
 		AddVoteText("Выдаётся в базе.");
 		str_format(aBuf, sizeof(aBuf), "Осталось: %s", aLeft);
 		AddVoteText(aBuf);
-		str_format(aBuf, sizeof(aBuf), "Цена за 3 дня: %s", aCost);
+		str_format(aBuf, sizeof(aBuf), "Цена за 12 часов: %s", aCost);
 		AddVoteText(aBuf);
 		if(LoggedIn)
 			AddVoteText(SHOP_BUY, EBrainTeeVotePrefix::ARROWHEAD);
@@ -534,7 +532,7 @@ void CBrainTeeVoteMenu::PrepareShop(int ClientId)
 		AddVoteText("Выдаётся в базе.");
 		str_format(aBuf, sizeof(aBuf), "Осталось: %s", aLeft);
 		AddVoteText(aBuf);
-		str_format(aBuf, sizeof(aBuf), "Цена за 3 дня: %s", aCost);
+		str_format(aBuf, sizeof(aBuf), "Цена за 12 часов: %s", aCost);
 		AddVoteText(aBuf);
 		if(LoggedIn)
 			AddVoteText(SHOP_BUY, EBrainTeeVotePrefix::ARROWHEAD);
@@ -562,7 +560,7 @@ void CBrainTeeVoteMenu::PrepareShop(int ClientId)
 		AddVoteText("Вне базы не работает.");
 		str_format(aBuf, sizeof(aBuf), "Осталось: %s", aLeft);
 		AddVoteText(aBuf);
-		str_format(aBuf, sizeof(aBuf), "Цена за 5 дней: %s", aCost);
+		str_format(aBuf, sizeof(aBuf), "Цена за 12 часов: %s", aCost);
 		AddVoteText(aBuf);
 		if(LoggedIn)
 			AddVoteText(SHOP_BUY, EBrainTeeVotePrefix::ARROWHEAD);
@@ -709,13 +707,21 @@ void CBrainTeeVoteMenu::PrepareShop(int ClientId)
 		AddVoteText(SHOP_WEAPON_SWAPPER_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
 		AddVoteText(SHOP_WEAPON_HELI_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
 		AddVoteText(SHOP_WEAPON_GORGONE_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
+		AddVoteText(SHOP_WEAPON_BURBULATOR_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
+		return;
+	}
+	if(SubPage == SUB_SHOP_WEAPON_BURBULATOR)
+	{
+		AddVoteSubheader("??????????");
+		AddVoteText("?????????? ????????? ?? ?????.");
+		AddVoteText("??????? ???????? ?????????.");
 		return;
 	}
 	if(SubPage == SUB_SHOP_WEAPON_VACUUM || SubPage == SUB_SHOP_WEAPON_SWAPPER || SubPage == SUB_SHOP_WEAPON_HELI || SubPage == SUB_SHOP_WEAPON_GORGONE)
 	{
 		const char *pWeapon = SubPage == SUB_SHOP_WEAPON_VACUUM ? "vacuum" :
 				      SubPage == SUB_SHOP_WEAPON_SWAPPER ? "swapper" :
-				      SubPage == SUB_SHOP_WEAPON_HELI ? "heli" : "gorgone";
+				      SubPage == SUB_SHOP_WEAPON_HELI ? "heli" : SubPage == SUB_SHOP_WEAPON_GORGONE ? "gorgone" : "burbulator";
 		const char *pTitle = SubPage == SUB_SHOP_WEAPON_VACUUM ? "пылесос" :
 				     SubPage == SUB_SHOP_WEAPON_SWAPPER ? "сваппер" :
 				     SubPage == SUB_SHOP_WEAPON_HELI ? "вертолётик" : "горгона";
@@ -738,7 +744,7 @@ void CBrainTeeVoteMenu::PrepareShop(int ClientId)
 			str_format(aBuf, sizeof(aBuf), "Осталось: %s", aLeft);
 			AddVoteText(aBuf);
 		}
-		str_format(aBuf, sizeof(aBuf), "Цена (3 дня): %s", aCost);
+		str_format(aBuf, sizeof(aBuf), "Цена (12 часов): %s", aCost);
 		AddVoteText(aBuf);
 		if(LoggedIn)
 			AddVoteText(SHOP_BUY, EBrainTeeVotePrefix::ARROWHEAD);
@@ -794,7 +800,7 @@ void CBrainTeeVoteMenu::PrepareShop(int ClientId)
 		AddVoteText("VIP дает:");
 		AddVoteText("x2 принос денег от braintee на базе");
 		AddVoteText("Оффлайн доход braintee: x0.5");
-		AddVoteText("100% денег при продаже braintee");
+		AddVoteText("50% стоимости при продаже braintee");
 		AddVoteText("+60 секунд к таймеру закрытия двери базы");
 		AddVoteText("-----------------------------");
 		AddVoteSeparator();
@@ -869,7 +875,7 @@ void CBrainTeeVoteMenu::PrepareShop(int ClientId)
 		AddVoteSeparator();
 		AddVoteText("Одноразовый ключ");
 		AddVoteText("для двери базы противника.");
-		AddVoteText("Цена: 25 DDubles.");
+		AddVoteText("Цена: 50 DDubles.");
 		AddVoteSeparator();
 		AddVoteText(SHOP_DONATE_BUY_DOOR_KEY, EBrainTeeVotePrefix::ARROWHEAD);
 		return;
@@ -1053,6 +1059,11 @@ void CBrainTeeVoteMenu::PrepareInventory(int ClientId)
 		AddVoteCheckBox(INVENTORY_WEAPON_TELEKINESIS, pAcc->m_WeaponTelekinesisEnabled);
 		AnyWeapon = true;
 	}
+	if(pManager->HasCustomWeapon(ClientId, "burbulator"))
+	{
+		AddVoteCheckBox(INVENTORY_WEAPON_BURBULATOR, pAcc->m_WeaponBurbulatorEnabled);
+		AnyWeapon = true;
+	}
 	if(pAcc->m_DoorTokens > 0)
 	{
 		AddVoteCheckBox(INVENTORY_DOOR_KEY, pAcc->m_DoorTokenEnabled);
@@ -1091,7 +1102,6 @@ void CBrainTeeVoteMenu::PrepareRebirth(int ClientId)
 		AddVoteText("Сначала войдите в аккаунт.");
 		return;
 	}
-
 	char aBuf[VOTE_DESC_LENGTH];
 	const int Rebirths = pManager->RebirthCount(ClientId);
 	str_format(aBuf, sizeof(aBuf), "Перерождения: %d/%d", Rebirths, pManager->MaxRebirths());
@@ -1157,7 +1167,13 @@ void CBrainTeeVoteMenu::PrepareAdmin(int ClientId)
 	if(IsHeadAdmin)
 	{
 		CCharacter *pChr = m_pGameContext->GetPlayerChar(ClientId);
+		AddVoteCheckBox(ADMIN_VACUUM, pChr && pChr->HasVacuumWeapon());
+		AddVoteCheckBox(ADMIN_SWAPPER, pChr && pChr->HasSwapHammerWeapon());
+		AddVoteCheckBox(ADMIN_HELI, pChr && m_pGameContext->m_apPlayers[ClientId]->m_HasHeliCompanion);
+		AddVoteCheckBox(ADMIN_GORGONE, pChr && pChr->HasGorgoneWeapon());
 		AddVoteCheckBox(ADMIN_TELEKINESIS, pChr && pChr->HasTelekinesisWeapon());
+		AddVoteCheckBox(ADMIN_NO_CUSTOM_WEAPON_COOLDOWN, m_pGameContext->BrainTeeManager()->AdminCustomWeaponCooldownDisabled(ClientId));
+		AddVoteText(ADMIN_ALL_CUSTOM_WEAPONS, EBrainTeeVotePrefix::ARROWHEAD);
 	}
 }
 
@@ -1271,8 +1287,15 @@ bool CBrainTeeVoteMenu::IsCustomVoteOption(const CNetMsg_Cl_CallVote *pMsg, int 
 			SetShopSubPage(ClientId, SUB_SHOP_WEAPONS);
 			return true;
 		}
-		if(SubPage == SUB_SHOP_WEAPON_VACUUM || SubPage == SUB_SHOP_WEAPON_SWAPPER || SubPage == SUB_SHOP_WEAPON_HELI || SubPage == SUB_SHOP_WEAPON_GORGONE)
-		{
+	if(SubPage == SUB_SHOP_WEAPON_BURBULATOR)
+	{
+		AddVoteSubheader("??????????");
+		AddVoteText("?????????? ????????? ?? ?????.");
+		AddVoteText("??????? ???????? ?????????.");
+		return true;
+	}
+	if(SubPage == SUB_SHOP_WEAPON_VACUUM || SubPage == SUB_SHOP_WEAPON_SWAPPER || SubPage == SUB_SHOP_WEAPON_HELI || SubPage == SUB_SHOP_WEAPON_GORGONE)
+	{
 			SetShopSubPage(ClientId, SUB_SHOP_WEAPONS);
 			return true;
 		}
@@ -1440,6 +1463,16 @@ bool CBrainTeeVoteMenu::IsCustomVoteOption(const CNetMsg_Cl_CallVote *pMsg, int 
 			SetShopSubPage(ClientId, SUB_SHOP_DONATE_DOOR_KEY);
 			return true;
 		}
+		if(IsOption(pVote, SHOP_WEAPON_BURBULATOR_PAGE))
+		{
+			SetShopSubPage(ClientId, SUB_SHOP_WEAPON_BURBULATOR);
+			return true;
+		}
+		if(IsOption(pVote, SHOP_WEAPON_BURBULATOR_PAGE))
+		{
+			SetShopSubPage(ClientId, SUB_SHOP_WEAPON_BURBULATOR);
+			return true;
+		}
 		if(IsOption(pVote, SHOP_HAMMER_PAGE))
 		{
 			SetShopSubPage(ClientId, SUB_SHOP_HAMMER);
@@ -1512,8 +1545,6 @@ bool CBrainTeeVoteMenu::IsCustomVoteOption(const CNetMsg_Cl_CallVote *pMsg, int 
 				Bought = pManager->BuyBaseLaser(ClientId, Error);
 			else if(SubPage == SUB_SHOP_BASE_INVISIBLE)
 				Bought = pManager->BuyBaseInvisible(ClientId, Error);
-			else if(SubPage == SUB_SHOP_MISC_TRANSFER)
-				Bought = pManager->BuyBrainTeeTransfer(ClientId, Error);
 			else if(SubPage == SUB_SHOP_HAMMER_STRENGTH)
 				Bought = pManager->BuyHammerStrengthUpgrade(ClientId, Error);
 			else if(SubPage == SUB_SHOP_HAMMER_CRIT)
@@ -1530,6 +1561,11 @@ bool CBrainTeeVoteMenu::IsCustomVoteOption(const CNetMsg_Cl_CallVote *pMsg, int 
 				Bought = pManager->BuyCustomWeapon(ClientId, "heli", Error);
 			else if(SubPage == SUB_SHOP_WEAPON_GORGONE)
 				Bought = pManager->BuyCustomWeapon(ClientId, "gorgone", Error);
+			else if(SubPage == SUB_SHOP_WEAPON_BURBULATOR)
+			{
+				m_pGameContext->SendChatTarget(ClientId, "?????????? ????????? ?? ?????");
+				return true;
+			}
 			else
 				return true;
 
@@ -1561,6 +1597,8 @@ bool CBrainTeeVoteMenu::IsCustomVoteOption(const CNetMsg_Cl_CallVote *pMsg, int 
 			Changed = pManager->ToggleCustomWeaponEnabled(ClientId, "heli", Error);
 		else if(VoteOptionMatches(pVote, INVENTORY_WEAPON_GORGONE))
 			Changed = pManager->ToggleCustomWeaponEnabled(ClientId, "gorgone", Error);
+		else if(VoteOptionMatches(pVote, INVENTORY_WEAPON_BURBULATOR))
+			Changed = pManager->ToggleCustomWeaponEnabled(ClientId, "burbulator", Error);
 		else if(VoteOptionMatches(pVote, INVENTORY_WEAPON_TELEKINESIS))
 			Changed = pManager->ToggleCustomWeaponEnabled(ClientId, "telekinesis", Error);
 		else if(VoteOptionMatches(pVote, INVENTORY_HAMMER_CRIT))
@@ -1630,15 +1668,33 @@ bool CBrainTeeVoteMenu::IsCustomVoteOption(const CNetMsg_Cl_CallVote *pMsg, int 
 		}
 		if(IsHeadAdmin && VoteOptionMatches(pVote, ADMIN_TELEKINESIS))
 		{
-			CCharacter *pChr = m_pGameContext->GetPlayerChar(ClientId);
-			if(!pChr)
-			{
-				m_pGameContext->SendChatTarget(ClientId, "Spawn first");
-				return true;
-			}
-			const bool Remove = pChr->HasTelekinesisWeapon();
-			pChr->GiveTelekinesisWeapon(Remove);
-			m_pGameContext->SendChatTarget(ClientId, Remove ? "Telekinesis removed" : "Telekinesis enabled");
+			bool Enabled = false;
+			m_pGameContext->BrainTeeManager()->ToggleAdminCustomWeapon(ClientId, "telekinesis", Enabled);
+			m_pGameContext->SendChatTarget(ClientId, Enabled ? "Telekinesis enabled" : "Telekinesis removed");
+			return true;
+		}
+		if(IsHeadAdmin && (VoteOptionMatches(pVote, ADMIN_VACUUM) || VoteOptionMatches(pVote, ADMIN_SWAPPER) || VoteOptionMatches(pVote, ADMIN_HELI) || VoteOptionMatches(pVote, ADMIN_GORGONE)))
+		{
+			const char *pWeapon = VoteOptionMatches(pVote, ADMIN_VACUUM) ? "vacuum" : VoteOptionMatches(pVote, ADMIN_SWAPPER) ? "swapper" : VoteOptionMatches(pVote, ADMIN_HELI) ? "heli" : "gorgone";
+			bool Enabled = false;
+			m_pGameContext->BrainTeeManager()->ToggleAdminCustomWeapon(ClientId, pWeapon, Enabled);
+			m_pGameContext->SendChatTarget(ClientId, Enabled ? "Custom weapon enabled" : "Custom weapon removed");
+			return true;
+		}
+		if(IsHeadAdmin && VoteOptionMatches(pVote, ADMIN_NO_CUSTOM_WEAPON_COOLDOWN))
+		{
+			std::string Error;
+			CBrainTeeManager *pManager = m_pGameContext->BrainTeeManager();
+			if(!pManager->ToggleAdminCustomWeaponCooldown(ClientId, Error))
+				m_pGameContext->SendChatTarget(ClientId, Error.c_str());
+			else
+				m_pGameContext->SendChatTarget(ClientId, pManager->AdminCustomWeaponCooldownDisabled(ClientId) ? "Custom weapon cooldown disabled" : "Custom weapon cooldown enabled");
+			return true;
+		}
+		if(IsHeadAdmin && IsOption(pVote, ADMIN_ALL_CUSTOM_WEAPONS))
+		{
+			const bool Granted = m_pGameContext->BrainTeeManager()->GiveAllCustomWeapons(ClientId);
+			m_pGameContext->SendChatTarget(ClientId, Granted ? "Все кастомные оружия выданы" : "Сначала заспавнитесь");
 			return true;
 		}
 		return true;

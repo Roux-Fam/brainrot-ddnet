@@ -40,6 +40,8 @@ namespace
 static constexpr int DOOR_TIMER_DIGIT_ROWS = 5;
 static constexpr int DOOR_TIMER_DIGIT_COLS = 3;
 static constexpr int DOOR_TIMER_MAX_POINTS = 45;
+static constexpr int BUTTON_PARTICLE_POINTS = 8;
+static constexpr int DOOR_TIMER_SNAP_IDS = DOOR_TIMER_MAX_POINTS + BUTTON_PARTICLE_POINTS;
 static constexpr float DOOR_TIMER_POINT_STEP = 10.0f;
 static constexpr float DOOR_TIMER_X_OFFSET = 64.0f;
 
@@ -127,7 +129,7 @@ class CDoorTimerDisplay : public CEntity
 {
 	CBrainTeeBaseManager *m_pBaseManager = nullptr;
 	int m_BaseId = -1;
-	std::array<std::optional<int>, DOOR_TIMER_MAX_POINTS> m_aSnapIds{};
+	std::array<std::optional<int>, DOOR_TIMER_SNAP_IDS> m_aSnapIds{};
 
 	int FillPointPositions(vec2 *pPositions, int MaxPositions)
 	{
@@ -263,6 +265,27 @@ public:
 
 	void Snap(int SnappingClient) override
 	{
+		SBrainTeeBase *pBase = m_pBaseManager ? m_pBaseManager->GetBase(m_BaseId) : nullptr;
+		if(pBase && pBase->m_HasButton && pBase->m_aOwnerLogin[0] && g_Config.m_SvBrainTeeServerId >= 1 && g_Config.m_SvBrainTeeServerId <= 3)
+		{
+			const SBrainTeeAccount *pAccount = GameServer()->BrainTeeManager()->Accounts()->GetByClient(SnappingClient);
+			if(pAccount && str_comp(pAccount->m_aLogin, pBase->m_aOwnerLogin) == 0)
+			{
+				static const vec2 s_aOffsets[BUTTON_PARTICLE_POINTS] = {
+					vec2(0.0f, -18.0f), vec2(13.0f, -13.0f), vec2(18.0f, 0.0f), vec2(13.0f, 13.0f),
+					vec2(0.0f, 18.0f), vec2(-13.0f, 13.0f), vec2(-18.0f, 0.0f), vec2(-13.0f, -13.0f)};
+				const int StartId = DOOR_TIMER_MAX_POINTS;
+				const int Rotation = (Server()->Tick() / std::max(1, Server()->TickSpeed() / 2)) % BUTTON_PARTICLE_POINTS;
+				for(int i = 0; i < BUTTON_PARTICLE_POINTS; i++)
+				{
+					const int PointIndex = (i + Rotation) % BUTTON_PARTICLE_POINTS;
+					if(!m_aSnapIds[StartId + i].has_value() || NetworkClipped(SnappingClient, pBase->m_ButtonPos + s_aOffsets[PointIndex]))
+						continue;
+					SnapProjectile(SnappingClient, m_aSnapIds[StartId + i].value(), pBase->m_ButtonPos + s_aOffsets[PointIndex]);
+				}
+			}
+		}
+
 		vec2 aPositions[DOOR_TIMER_MAX_POINTS];
 		const int NumPoints = FillPointPositions(aPositions, DOOR_TIMER_MAX_POINTS);
 		if(NumPoints <= 0)
@@ -1046,12 +1069,22 @@ bool CBrainTeeBaseManager::TryClaimBase(int ClientId, int BaseId)
 	if(pBase->m_aOwnerLogin[0])
 		return false;
 
-	if(pAcc->m_BaseId >= 0)
+	if(pAcc->m_BaseId >= 0 && pAcc->m_OwnsBase)
+	{
+		// BaseId is stored in the shared database used by all game servers.
+		// Never clear it here: doing so allowed the same account to claim a
+		// second base on another server while the first one was still active.
 		return false;
+	}
 
 	str_copy(pBase->m_aOwnerLogin, pAcc->m_aLogin);
 	pBase->m_Members = pAcc->m_Members;
-	pAccounts->SetBase(pAcc->m_aLogin, BaseId);
+	if(!pAccounts->SetBase(pAcc->m_aLogin, BaseId))
+	{
+		pBase->m_aOwnerLogin[0] = '\0';
+		pBase->m_Members.clear();
+		return false;
+	}
 	m_pGameServer->BrainTeeManager()->OnBaseClaimed(pAcc->m_aLogin, BaseId);
 	m_pGameServer->SendChatTarget(ClientId, "You claimed this base!");
 	return true;

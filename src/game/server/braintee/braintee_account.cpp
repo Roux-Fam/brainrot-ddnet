@@ -30,7 +30,7 @@ static constexpr int64_t BRAINTEE_VIP_DURATION_SECONDS = 30 * 24 * 60 * 60;
 
 bool SBrainTeeAccount::IsVipActive() const
 {
-	return m_VipUntil > time_timestamp();
+	return m_VipUntil > time_timestamp() || m_RconRole != EBrainTeeAccountRole::NONE;
 }
 
 static EBrainTeeAccountRole ParseAccountRole(const char *pRole)
@@ -286,11 +286,13 @@ bool CBrainTeeAccountManager::LoadAccountFromDatabase(const char *pLogin)
 		else if(str_comp(pName, "weapon_heli_until") == 0) Acc.m_WeaponHeliUntil = Value;
 		else if(str_comp(pName, "weapon_gorgone_until") == 0) Acc.m_WeaponGorgoneUntil = Value;
 		else if(str_comp(pName, "weapon_telekinesis_until") == 0) Acc.m_WeaponTelekinesisUntil = Value;
+		else if(str_comp(pName, "weapon_burbulator_until") == 0) Acc.m_WeaponBurbulatorUntil = Value;
 		else if(str_comp(pName, "weapon_vacuum_enabled") == 0) Acc.m_WeaponVacuumEnabled = Value != 0;
 		else if(str_comp(pName, "weapon_swapper_enabled") == 0) Acc.m_WeaponSwapperEnabled = Value != 0;
 		else if(str_comp(pName, "weapon_heli_enabled") == 0) Acc.m_WeaponHeliEnabled = Value != 0;
 		else if(str_comp(pName, "weapon_gorgone_enabled") == 0) Acc.m_WeaponGorgoneEnabled = Value != 0;
 		else if(str_comp(pName, "weapon_telekinesis_enabled") == 0) Acc.m_WeaponTelekinesisEnabled = Value != 0;
+		else if(str_comp(pName, "weapon_burbulator_enabled") == 0) Acc.m_WeaponBurbulatorEnabled = Value != 0;
 		else if(str_comp(pName, "respawn_mode") == 0) Acc.m_RespawnMode = (int)Value;
 		else if(str_comp(pName, "tutorial_stage") == 0) Acc.m_TutorialStage = (int)Value;
 		else if(str_comp(pName, "auto_login") == 0) Acc.m_AutoLogin = Value != 0;
@@ -333,7 +335,10 @@ bool CBrainTeeAccountManager::LoadAccountFromDatabase(const char *pLogin)
 	Acc.m_Vanish = false;
 	auto Existing = m_Accounts.find(Acc.m_aLogin);
 	if(Existing != m_Accounts.end())
+	{
 		Acc.m_SessionClientId = Existing->second.m_SessionClientId;
+		Acc.m_Vanish = Existing->second.m_Vanish;
+	}
 	m_Accounts[Acc.m_aLogin] = Acc;
 	return true;
 }
@@ -569,21 +574,21 @@ bool CBrainTeeAccountManager::LoadLegacyJson()
 				Acc.m_BaseShotgunUntil = std::max<int64_t>(0, json_int_get(pBaseShotgunUntil));
 			else if(Acc.m_BaseShotgunUses > 0)
 			{
-				Acc.m_BaseShotgunUntil = time_timestamp() + 3 * 24 * 60 * 60;
+				Acc.m_BaseShotgunUntil = time_timestamp() + 12 * 60 * 60;
 				MigratedBaseWeapons = true;
 			}
 			if(pBaseGrenadeUntil && pBaseGrenadeUntil->type == json_integer)
 				Acc.m_BaseGrenadeUntil = std::max<int64_t>(0, json_int_get(pBaseGrenadeUntil));
 			else if(Acc.m_BaseGrenadeUses > 0)
 			{
-				Acc.m_BaseGrenadeUntil = time_timestamp() + 3 * 24 * 60 * 60;
+				Acc.m_BaseGrenadeUntil = time_timestamp() + 12 * 60 * 60;
 				MigratedBaseWeapons = true;
 			}
 			if(pBaseLaserUntil && pBaseLaserUntil->type == json_integer)
 				Acc.m_BaseLaserUntil = std::max<int64_t>(0, json_int_get(pBaseLaserUntil));
 			else if(Acc.m_BaseLaserUses > 0)
 			{
-				Acc.m_BaseLaserUntil = time_timestamp() + 3 * 24 * 60 * 60;
+				Acc.m_BaseLaserUntil = time_timestamp() + 12 * 60 * 60;
 				MigratedBaseWeapons = true;
 			}
 
@@ -895,9 +900,9 @@ bool CBrainTeeAccountManager::AccountPersistedEqual(const SBrainTeeAccount &A, c
 		A.m_BaseShotgunUntil != B.m_BaseShotgunUntil || A.m_BaseGrenadeUntil != B.m_BaseGrenadeUntil || A.m_BaseLaserUntil != B.m_BaseLaserUntil || A.m_BrainTeeTransferUntil != B.m_BrainTeeTransferUntil ||
 		A.m_BaseShotgunEnabled != B.m_BaseShotgunEnabled || A.m_BaseGrenadeEnabled != B.m_BaseGrenadeEnabled || A.m_BaseLaserEnabled != B.m_BaseLaserEnabled ||
 		A.m_WeaponVacuumUntil != B.m_WeaponVacuumUntil || A.m_WeaponSwapperUntil != B.m_WeaponSwapperUntil || A.m_WeaponHeliUntil != B.m_WeaponHeliUntil ||
-		A.m_WeaponGorgoneUntil != B.m_WeaponGorgoneUntil || A.m_WeaponTelekinesisUntil != B.m_WeaponTelekinesisUntil ||
+		A.m_WeaponGorgoneUntil != B.m_WeaponGorgoneUntil || A.m_WeaponTelekinesisUntil != B.m_WeaponTelekinesisUntil || A.m_WeaponBurbulatorUntil != B.m_WeaponBurbulatorUntil ||
 		A.m_WeaponVacuumEnabled != B.m_WeaponVacuumEnabled || A.m_WeaponSwapperEnabled != B.m_WeaponSwapperEnabled || A.m_WeaponHeliEnabled != B.m_WeaponHeliEnabled ||
-		A.m_WeaponGorgoneEnabled != B.m_WeaponGorgoneEnabled || A.m_WeaponTelekinesisEnabled != B.m_WeaponTelekinesisEnabled ||
+		A.m_WeaponGorgoneEnabled != B.m_WeaponGorgoneEnabled || A.m_WeaponTelekinesisEnabled != B.m_WeaponTelekinesisEnabled || A.m_WeaponBurbulatorEnabled != B.m_WeaponBurbulatorEnabled ||
 		A.m_RespawnMode != B.m_RespawnMode || A.m_TutorialStage != B.m_TutorialStage || A.m_AutoLogin != B.m_AutoLogin ||
 		A.m_DoorTokens != B.m_DoorTokens || A.m_DoorTokenEnabled != B.m_DoorTokenEnabled || A.m_RconRole != B.m_RconRole ||
 		str_comp(A.m_aAuthIp, B.m_aAuthIp) != 0 || str_comp(A.m_aTimeoutCode, B.m_aTimeoutCode) != 0 ||
@@ -914,10 +919,124 @@ bool CBrainTeeAccountManager::AccountPersistedEqual(const SBrainTeeAccount &A, c
 	return true;
 }
 
-bool CBrainTeeAccountManager::SaveAccountToDatabase(const SBrainTeeAccount &Acc)
+static bool SavedBrainTeesEqual(const std::vector<SBrainTeeSavedSlot> &A, const std::vector<SBrainTeeSavedSlot> &B)
 {
+	if(A.size() != B.size())
+		return false;
+	for(size_t i = 0; i < A.size(); i++)
+	{
+		if(str_comp(A[i].m_aDefinitionId, B[i].m_aDefinitionId) != 0 || A[i].m_SlotIndex != B[i].m_SlotIndex ||
+			A[i].m_Purchased != B[i].m_Purchased || A[i].m_Mutation != B[i].m_Mutation || A[i].m_StoredBalance != B[i].m_StoredBalance)
+			return false;
+	}
+	return true;
+}
+
+static void MergeConcurrentAccountChanges(const SBrainTeeAccount &Base, const SBrainTeeAccount &Local, SBrainTeeAccount &Remote)
+{
+	// Balance, DDubles and door tokens are already updated atomically by their
+	// dedicated methods. Only merge them when an older composite operation changed
+	// the local snapshot (for example rebirth or transfer).
+	if(Local.m_Balance != Base.m_Balance)
+		Remote.m_Balance = std::max(0, Remote.m_Balance + (Local.m_Balance - Base.m_Balance));
+	if(Local.m_Rubles != Base.m_Rubles)
+		Remote.m_Rubles = std::max(0, Remote.m_Rubles + (Local.m_Rubles - Base.m_Rubles));
+	if(Local.m_DoorTokens != Base.m_DoorTokens)
+		Remote.m_DoorTokens = std::max(0, Remote.m_DoorTokens + (Local.m_DoorTokens - Base.m_DoorTokens));
+
+#define MERGE_ACCOUNT_FIELD(Field) \
+	if(Local.Field != Base.Field) \
+		Remote.Field = Local.Field
+	MERGE_ACCOUNT_FIELD(m_VipUntil);
+	MERGE_ACCOUNT_FIELD(m_OfflineIncomeSince);
+	MERGE_ACCOUNT_FIELD(m_VipPrefixEnabled);
+	MERGE_ACCOUNT_FIELD(m_Rebirths);
+	MERGE_ACCOUNT_FIELD(m_BaseId);
+	MERGE_ACCOUNT_FIELD(m_OwnsBase);
+	MERGE_ACCOUNT_FIELD(m_BaseTimerUpgradeLevel);
+	MERGE_ACCOUNT_FIELD(m_HammerStrengthUpgradeLevel);
+	MERGE_ACCOUNT_FIELD(m_HammerCritChanceUpgradeLevel);
+	MERGE_ACCOUNT_FIELD(m_HammerCritPowerUpgradeLevel);
+	MERGE_ACCOUNT_FIELD(m_HammerStrengthUntil);
+	MERGE_ACCOUNT_FIELD(m_HammerCritChanceUntil);
+	MERGE_ACCOUNT_FIELD(m_HammerCritPowerUntil);
+	MERGE_ACCOUNT_FIELD(m_HammerMode);
+	MERGE_ACCOUNT_FIELD(m_BaseShotgunPurchased);
+	MERGE_ACCOUNT_FIELD(m_BaseGrenadePurchased);
+	MERGE_ACCOUNT_FIELD(m_BaseLaserPurchased);
+	MERGE_ACCOUNT_FIELD(m_BaseInvisibleUntil);
+	MERGE_ACCOUNT_FIELD(m_BaseShotgunUses);
+	MERGE_ACCOUNT_FIELD(m_BaseGrenadeUses);
+	MERGE_ACCOUNT_FIELD(m_BaseLaserUses);
+	MERGE_ACCOUNT_FIELD(m_BaseShotgunUntil);
+	MERGE_ACCOUNT_FIELD(m_BaseGrenadeUntil);
+	MERGE_ACCOUNT_FIELD(m_BaseLaserUntil);
+	MERGE_ACCOUNT_FIELD(m_BrainTeeTransferUntil);
+	MERGE_ACCOUNT_FIELD(m_BaseShotgunEnabled);
+	MERGE_ACCOUNT_FIELD(m_BaseGrenadeEnabled);
+	MERGE_ACCOUNT_FIELD(m_BaseLaserEnabled);
+	MERGE_ACCOUNT_FIELD(m_WeaponVacuumUntil);
+	MERGE_ACCOUNT_FIELD(m_WeaponSwapperUntil);
+	MERGE_ACCOUNT_FIELD(m_WeaponHeliUntil);
+	MERGE_ACCOUNT_FIELD(m_WeaponGorgoneUntil);
+	MERGE_ACCOUNT_FIELD(m_WeaponTelekinesisUntil);
+	MERGE_ACCOUNT_FIELD(m_WeaponBurbulatorUntil);
+	MERGE_ACCOUNT_FIELD(m_WeaponVacuumEnabled);
+	MERGE_ACCOUNT_FIELD(m_WeaponSwapperEnabled);
+	MERGE_ACCOUNT_FIELD(m_WeaponHeliEnabled);
+	MERGE_ACCOUNT_FIELD(m_WeaponGorgoneEnabled);
+	MERGE_ACCOUNT_FIELD(m_WeaponTelekinesisEnabled);
+	MERGE_ACCOUNT_FIELD(m_WeaponBurbulatorEnabled);
+	MERGE_ACCOUNT_FIELD(m_RespawnMode);
+	MERGE_ACCOUNT_FIELD(m_TutorialStage);
+	MERGE_ACCOUNT_FIELD(m_AutoLogin);
+	MERGE_ACCOUNT_FIELD(m_DoorTokenEnabled);
+	MERGE_ACCOUNT_FIELD(m_RconRole);
+	if(str_comp(Local.m_aPasswordHash, Base.m_aPasswordHash) != 0)
+		str_copy(Remote.m_aPasswordHash, Local.m_aPasswordHash);
+	if(str_comp(Local.m_aAuthIp, Base.m_aAuthIp) != 0)
+		str_copy(Remote.m_aAuthIp, Local.m_aAuthIp);
+	if(str_comp(Local.m_aTimeoutCode, Base.m_aTimeoutCode) != 0)
+		str_copy(Remote.m_aTimeoutCode, Local.m_aTimeoutCode);
+	if(str_comp(Local.m_aTeamLeaderLogin, Base.m_aTeamLeaderLogin) != 0)
+		str_copy(Remote.m_aTeamLeaderLogin, Local.m_aTeamLeaderLogin);
+	if(Local.m_Members != Base.m_Members)
+		Remote.m_Members = Local.m_Members;
+	if(!SavedBrainTeesEqual(Local.m_SavedBaseBrainTees, Base.m_SavedBaseBrainTees))
+		Remote.m_SavedBaseBrainTees = Local.m_SavedBaseBrainTees;
+#undef MERGE_ACCOUNT_FIELD
+
+	Remote.m_SessionClientId = Local.m_SessionClientId;
+	Remote.m_Vanish = Local.m_Vanish;
+}
+
+bool CBrainTeeAccountManager::SaveAccountToDatabase(const SBrainTeeAccount &LocalAcc, SBrainTeeAccount *pSavedAcc)
+{
+	// LoadAccountFromDatabase replaces the object stored in m_Accounts. LocalAcc
+	// usually references that exact object, so keep an independent snapshot or
+	// concurrent merge will silently lose local changes (notably saved braintees).
+	const SBrainTeeAccount LocalSnapshot = LocalAcc;
 	if(!BrainTeeSqlExec(m_pDatabase, "BEGIN IMMEDIATE", "begin account save"))
 		return false;
+
+	SBrainTeeAccount Acc = LocalSnapshot;
+	const auto BaselineIt = m_LastSavedAccounts.find(LocalSnapshot.m_aLogin);
+	if(BaselineIt != m_LastSavedAccounts.end())
+	{
+		if(!LoadAccountFromDatabase(LocalSnapshot.m_aLogin))
+		{
+			BrainTeeSqlExec(m_pDatabase, "ROLLBACK", "rollback missing account");
+			return false;
+		}
+		const SBrainTeeAccount *pRemote = GetByLogin(LocalSnapshot.m_aLogin);
+		if(!pRemote)
+		{
+			BrainTeeSqlExec(m_pDatabase, "ROLLBACK", "rollback missing account cache");
+			return false;
+		}
+		Acc = *pRemote;
+		MergeConcurrentAccountChanges(BaselineIt->second, LocalSnapshot, Acc);
+	}
 	bool Success = true;
 	sqlite3_stmt *pStmt = nullptr;
 	auto Prepare = [&](const char *pSql) {
@@ -973,8 +1092,8 @@ bool CBrainTeeAccountManager::SaveAccountToDatabase(const SBrainTeeAccount &Acc)
 		SAVE_ACCOUNT_VALUE("base_shotgun_uses", m_BaseShotgunUses); SAVE_ACCOUNT_VALUE("base_grenade_uses", m_BaseGrenadeUses); SAVE_ACCOUNT_VALUE("base_laser_uses", m_BaseLaserUses);
 		SAVE_ACCOUNT_VALUE("base_shotgun_until", m_BaseShotgunUntil); SAVE_ACCOUNT_VALUE("base_grenade_until", m_BaseGrenadeUntil); SAVE_ACCOUNT_VALUE("base_laser_until", m_BaseLaserUntil); SAVE_ACCOUNT_VALUE("braintee_transfer_until", m_BrainTeeTransferUntil);
 		SAVE_ACCOUNT_VALUE("base_shotgun_enabled", m_BaseShotgunEnabled); SAVE_ACCOUNT_VALUE("base_grenade_enabled", m_BaseGrenadeEnabled); SAVE_ACCOUNT_VALUE("base_laser_enabled", m_BaseLaserEnabled);
-		SAVE_ACCOUNT_VALUE("weapon_vacuum_until", m_WeaponVacuumUntil); SAVE_ACCOUNT_VALUE("weapon_swapper_until", m_WeaponSwapperUntil); SAVE_ACCOUNT_VALUE("weapon_heli_until", m_WeaponHeliUntil); SAVE_ACCOUNT_VALUE("weapon_gorgone_until", m_WeaponGorgoneUntil); SAVE_ACCOUNT_VALUE("weapon_telekinesis_until", m_WeaponTelekinesisUntil);
-		SAVE_ACCOUNT_VALUE("weapon_vacuum_enabled", m_WeaponVacuumEnabled); SAVE_ACCOUNT_VALUE("weapon_swapper_enabled", m_WeaponSwapperEnabled); SAVE_ACCOUNT_VALUE("weapon_heli_enabled", m_WeaponHeliEnabled); SAVE_ACCOUNT_VALUE("weapon_gorgone_enabled", m_WeaponGorgoneEnabled); SAVE_ACCOUNT_VALUE("weapon_telekinesis_enabled", m_WeaponTelekinesisEnabled);
+		SAVE_ACCOUNT_VALUE("weapon_vacuum_until", m_WeaponVacuumUntil); SAVE_ACCOUNT_VALUE("weapon_swapper_until", m_WeaponSwapperUntil); SAVE_ACCOUNT_VALUE("weapon_heli_until", m_WeaponHeliUntil); SAVE_ACCOUNT_VALUE("weapon_gorgone_until", m_WeaponGorgoneUntil); SAVE_ACCOUNT_VALUE("weapon_telekinesis_until", m_WeaponTelekinesisUntil); SAVE_ACCOUNT_VALUE("weapon_burbulator_until", m_WeaponBurbulatorUntil);
+		SAVE_ACCOUNT_VALUE("weapon_vacuum_enabled", m_WeaponVacuumEnabled); SAVE_ACCOUNT_VALUE("weapon_swapper_enabled", m_WeaponSwapperEnabled); SAVE_ACCOUNT_VALUE("weapon_heli_enabled", m_WeaponHeliEnabled); SAVE_ACCOUNT_VALUE("weapon_gorgone_enabled", m_WeaponGorgoneEnabled); SAVE_ACCOUNT_VALUE("weapon_telekinesis_enabled", m_WeaponTelekinesisEnabled); SAVE_ACCOUNT_VALUE("weapon_burbulator_enabled", m_WeaponBurbulatorEnabled);
 		SAVE_ACCOUNT_VALUE("respawn_mode", m_RespawnMode); SAVE_ACCOUNT_VALUE("tutorial_stage", m_TutorialStage); SAVE_ACCOUNT_VALUE("auto_login", m_AutoLogin); SAVE_ACCOUNT_VALUE("door_tokens", m_DoorTokens); SAVE_ACCOUNT_VALUE("door_token_enabled", m_DoorTokenEnabled);
 #undef SAVE_ACCOUNT_VALUE
 		sqlite3_finalize(pStmt);
@@ -1011,6 +1130,48 @@ bool CBrainTeeAccountManager::SaveAccountToDatabase(const SBrainTeeAccount &Acc)
 		Success = false;
 	if(!Success)
 		log_error("braintee_sql", "failed saving account '%s': %s", Acc.m_aLogin, sqlite3_errmsg(m_pDatabase));
+	else if(pSavedAcc)
+		*pSavedAcc = Acc;
+	return Success;
+}
+
+bool CBrainTeeAccountManager::ReadAccountValue(const char *pLogin, const char *pName, int &Value) const
+{
+	if(!m_pDatabase || !pLogin || !pName) return false;
+	sqlite3_stmt *pStmt = nullptr;
+	bool Success = sqlite3_prepare_v2(m_pDatabase, "SELECT value FROM account_values WHERE login=?1 AND name=?2", -1, &pStmt, nullptr) == SQLITE_OK;
+	if(Success)
+	{
+		sqlite3_bind_text(pStmt, 1, pLogin, -1, SQLITE_TRANSIENT);
+		sqlite3_bind_text(pStmt, 2, pName, -1, SQLITE_TRANSIENT);
+		Success = sqlite3_step(pStmt) == SQLITE_ROW;
+		if(Success) Value = sqlite3_column_int(pStmt, 0);
+	}
+	if(pStmt) sqlite3_finalize(pStmt);
+	return Success;
+}
+
+bool CBrainTeeAccountManager::ChangeAccountValue(const char *pLogin, const char *pName, int Amount, bool SetValue, bool RequireFunds, bool ClampToZero, int &NewValue)
+{
+	if(!m_pDatabase || !pLogin || !pName || !BrainTeeSqlExec(m_pDatabase, "BEGIN IMMEDIATE", "begin atomic account value update")) return false;
+	sqlite3_stmt *pStmt = nullptr;
+	bool Success = sqlite3_prepare_v2(m_pDatabase, "INSERT OR IGNORE INTO account_values(login,name,value) VALUES(?1,?2,0)", -1, &pStmt, nullptr) == SQLITE_OK;
+	if(Success)
+	{
+		sqlite3_bind_text(pStmt, 1, pLogin, -1, SQLITE_TRANSIENT); sqlite3_bind_text(pStmt, 2, pName, -1, SQLITE_TRANSIENT);
+		Success = sqlite3_step(pStmt) == SQLITE_DONE;
+	}
+	if(pStmt) sqlite3_finalize(pStmt); pStmt = nullptr;
+	const char *pSql = SetValue ? "UPDATE account_values SET value=?1 WHERE login=?2 AND name=?3" : RequireFunds ? "UPDATE account_values SET value=value-?1 WHERE login=?2 AND name=?3 AND value>=?1" : ClampToZero ? "UPDATE account_values SET value=MAX(0,value+?1) WHERE login=?2 AND name=?3" : "UPDATE account_values SET value=value+?1 WHERE login=?2 AND name=?3";
+	if(Success) Success = sqlite3_prepare_v2(m_pDatabase, pSql, -1, &pStmt, nullptr) == SQLITE_OK;
+	if(Success)
+	{
+		sqlite3_bind_int(pStmt, 1, Amount); sqlite3_bind_text(pStmt, 2, pLogin, -1, SQLITE_TRANSIENT); sqlite3_bind_text(pStmt, 3, pName, -1, SQLITE_TRANSIENT);
+		Success = sqlite3_step(pStmt) == SQLITE_DONE && sqlite3_changes(m_pDatabase) == 1;
+	}
+	if(pStmt) sqlite3_finalize(pStmt);
+	if(Success) Success = ReadAccountValue(pLogin, pName, NewValue);
+	if(!BrainTeeSqlExec(m_pDatabase, Success ? "COMMIT" : "ROLLBACK", Success ? "commit atomic account value update" : "rollback atomic account value update")) Success = false;
 	return Success;
 }
 
@@ -1019,15 +1180,19 @@ bool CBrainTeeAccountManager::SaveToDisk()
 	if(!m_pDatabase)
 		return false;
 	bool Success = true;
-	for(const auto &Entry : m_Accounts)
+	for(auto &Entry : m_Accounts)
 	{
 		auto Old = m_LastSavedAccounts.find(Entry.first);
 		if(Old != m_LastSavedAccounts.end() && AccountPersistedEqual(Entry.second, Old->second))
 			continue;
-		if(!SaveAccountToDatabase(Entry.second))
+		SBrainTeeAccount SavedAcc;
+		if(!SaveAccountToDatabase(Entry.second, &SavedAcc))
 			Success = false;
 		else
-			m_LastSavedAccounts[Entry.first] = Entry.second;
+		{
+			Entry.second = SavedAcc;
+			m_LastSavedAccounts[Entry.first] = SavedAcc;
+		}
 	}
 	return Success;
 }
@@ -1439,70 +1604,46 @@ int CBrainTeeAccountManager::Balance(int ClientId) const
 
 bool CBrainTeeAccountManager::AddBalance(const char *pLogin, int Amount)
 {
-	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
-	if(!pAcc)
-		return false;
-	pAcc->m_Balance += Amount;
-	SaveToDisk();
-	return true;
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin); int NewValue = 0;
+	if(!pAcc || !ChangeAccountValue(pLogin, "balance", Amount, false, false, false, NewValue)) return false;
+	pAcc->m_Balance = NewValue; m_LastSavedAccounts[pLogin].m_Balance = NewValue; return true;
 }
 
 bool CBrainTeeAccountManager::SetBalance(const char *pLogin, int Amount)
 {
-	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
-	if(!pAcc)
-		return false;
-	pAcc->m_Balance = std::max(0, Amount);
-	SaveToDisk();
-	return true;
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin); int NewValue = 0;
+	if(!pAcc || !ChangeAccountValue(pLogin, "balance", std::max(0, Amount), true, false, false, NewValue)) return false;
+	pAcc->m_Balance = NewValue; m_LastSavedAccounts[pLogin].m_Balance = NewValue; return true;
 }
 
 bool CBrainTeeAccountManager::SpendBalance(const char *pLogin, int Amount)
 {
-	if(Amount < 0)
-		return false;
-
-	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
-	if(!pAcc || pAcc->m_Balance < Amount)
-		return false;
-
-	pAcc->m_Balance -= Amount;
-	SaveToDisk();
-	return true;
+	if(Amount < 0) return false;
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin); int NewValue = 0;
+	if(!pAcc || !ChangeAccountValue(pLogin, "balance", Amount, false, true, false, NewValue)) return false;
+	pAcc->m_Balance = NewValue; m_LastSavedAccounts[pLogin].m_Balance = NewValue; return true;
 }
 
 bool CBrainTeeAccountManager::AddRubles(const char *pLogin, int Amount)
 {
-	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
-	if(!pAcc)
-		return false;
-	pAcc->m_Rubles = std::max(0, pAcc->m_Rubles + Amount);
-	SaveToDisk();
-	return true;
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin); int NewValue = 0;
+	if(!pAcc || !ChangeAccountValue(pLogin, "rubles", Amount, false, false, true, NewValue)) return false;
+	pAcc->m_Rubles = NewValue; m_LastSavedAccounts[pLogin].m_Rubles = NewValue; return true;
 }
 
 bool CBrainTeeAccountManager::SetRubles(const char *pLogin, int Amount)
 {
-	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
-	if(!pAcc)
-		return false;
-	pAcc->m_Rubles = std::max(0, Amount);
-	SaveToDisk();
-	return true;
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin); int NewValue = 0;
+	if(!pAcc || !ChangeAccountValue(pLogin, "rubles", std::max(0, Amount), true, false, false, NewValue)) return false;
+	pAcc->m_Rubles = NewValue; m_LastSavedAccounts[pLogin].m_Rubles = NewValue; return true;
 }
 
 bool CBrainTeeAccountManager::SpendRubles(const char *pLogin, int Amount)
 {
-	if(Amount < 0)
-		return false;
-
-	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
-	if(!pAcc || pAcc->m_Rubles < Amount)
-		return false;
-
-	pAcc->m_Rubles -= Amount;
-	SaveToDisk();
-	return true;
+	if(Amount < 0) return false;
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin); int NewValue = 0;
+	if(!pAcc || !ChangeAccountValue(pLogin, "rubles", Amount, false, true, false, NewValue)) return false;
+	pAcc->m_Rubles = NewValue; m_LastSavedAccounts[pLogin].m_Rubles = NewValue; return true;
 }
 
 bool CBrainTeeAccountManager::SetVipUntil(const char *pLogin, int64_t Until)
@@ -1570,12 +1711,12 @@ bool CBrainTeeAccountManager::Transfer(const char *pFromLogin, const char *pToLo
 	SBrainTeeAccount *pTo = GetByLogin(pToLogin);
 	if(!pFrom || !pTo)
 	{
-		ErrorOut = "Аккаунт не найден";
+		ErrorOut = "РђРєРєР°СѓРЅС‚ РЅРµ РЅР°Р№РґРµРЅ";
 		return false;
 	}
 	if(pFrom->m_Balance < Amount)
 	{
-		ErrorOut = "Недостаточно монет";
+		ErrorOut = "РќРµРґРѕСЃС‚Р°С‚РѕС‡РЅРѕ РјРѕРЅРµС‚";
 		return false;
 	}
 	pFrom->m_Balance -= Amount;
@@ -1584,13 +1725,135 @@ bool CBrainTeeAccountManager::Transfer(const char *pFromLogin, const char *pToLo
 	return true;
 }
 
+bool CBrainTeeAccountManager::DeleteAccount(const char *pLogin)
+{
+	if(!pLogin || !pLogin[0] || !m_pDatabase)
+		return false;
+	if(m_Accounts.find(pLogin) == m_Accounts.end() && !LoadAccountFromDatabase(pLogin))
+		return false;
+	if(!BrainTeeSqlExec(m_pDatabase, "BEGIN IMMEDIATE", "begin account delete"))
+		return false;
+	sqlite3_stmt *pStmt = nullptr;
+	bool Success = sqlite3_prepare_v2(m_pDatabase, "DELETE FROM team_members WHERE member_login=?1", -1, &pStmt, nullptr) == SQLITE_OK;
+	if(Success) { sqlite3_bind_text(pStmt, 1, pLogin, -1, SQLITE_TRANSIENT); Success = sqlite3_step(pStmt) == SQLITE_DONE; }
+	if(pStmt) sqlite3_finalize(pStmt);
+	pStmt = nullptr;
+	if(Success) Success = sqlite3_prepare_v2(m_pDatabase, "DELETE FROM accounts WHERE login=?1", -1, &pStmt, nullptr) == SQLITE_OK;
+	if(Success) { sqlite3_bind_text(pStmt, 1, pLogin, -1, SQLITE_TRANSIENT); Success = sqlite3_step(pStmt) == SQLITE_DONE && sqlite3_changes(m_pDatabase) > 0; }
+	if(pStmt) sqlite3_finalize(pStmt);
+	if(!BrainTeeSqlExec(m_pDatabase, Success ? "COMMIT" : "ROLLBACK", Success ? "commit account delete" : "rollback account delete")) Success = false;
+	if(!Success) return false;
+	m_Accounts.erase(pLogin);
+	m_LastSavedAccounts.erase(pLogin);
+	for(auto &Entry : m_Accounts)
+	{
+		SBrainTeeAccount &Acc = Entry.second;
+		Acc.m_Members.erase(std::remove(Acc.m_Members.begin(), Acc.m_Members.end(), std::string(pLogin)), Acc.m_Members.end());
+		if(str_comp_nocase(Acc.m_aTeamLeaderLogin, pLogin) == 0) Acc.m_aTeamLeaderLogin[0] = ' ';
+	}
+	m_PendingInvites.clear();
+	return SaveToDisk();
+}
+
+bool CBrainTeeAccountManager::ResetToFactorySettings(const char *pLogin)
+{
+	if(!pLogin || !pLogin[0] || !m_pDatabase)
+		return false;
+	if(m_Accounts.find(pLogin) == m_Accounts.end() && !LoadAccountFromDatabase(pLogin))
+		return false;
+	SBrainTeeAccount *pCurrent = GetByLogin(pLogin);
+	if(!pCurrent)
+		return false;
+	const SBrainTeeAccount Backup = *pCurrent;
+
+	if(!BrainTeeSqlExec(m_pDatabase, "BEGIN IMMEDIATE", "begin factory account reset"))
+		return false;
+	sqlite3_stmt *pStmt = nullptr;
+	bool Success = sqlite3_prepare_v2(m_pDatabase, "DELETE FROM team_members WHERE owner_login=?1 OR member_login=?1", -1, &pStmt, nullptr) == SQLITE_OK;
+	if(Success)
+	{
+		sqlite3_bind_text(pStmt, 1, pLogin, -1, SQLITE_TRANSIENT);
+		Success = sqlite3_step(pStmt) == SQLITE_DONE;
+	}
+	if(pStmt) sqlite3_finalize(pStmt);
+	pStmt = nullptr;
+	if(Success)
+		Success = sqlite3_prepare_v2(m_pDatabase, "UPDATE accounts SET team_leader_login='' WHERE login=?1", -1, &pStmt, nullptr) == SQLITE_OK;
+	if(Success)
+	{
+		sqlite3_bind_text(pStmt, 1, pLogin, -1, SQLITE_TRANSIENT);
+		Success = sqlite3_step(pStmt) == SQLITE_DONE;
+	}
+	if(pStmt) sqlite3_finalize(pStmt);
+	if(!BrainTeeSqlExec(m_pDatabase, Success ? "COMMIT" : "ROLLBACK", Success ? "commit factory account reset" : "rollback factory account reset"))
+		Success = false;
+	if(!Success)
+		return false;
+
+	SBrainTeeAccount Fresh;
+	str_copy(Fresh.m_aLogin, Backup.m_aLogin);
+	str_copy(Fresh.m_aPasswordHash, Backup.m_aPasswordHash);
+	str_copy(Fresh.m_aAuthIp, Backup.m_aAuthIp);
+	str_copy(Fresh.m_aTimeoutCode, Backup.m_aTimeoutCode);
+	Fresh.m_RconRole = Backup.m_RconRole;
+	Fresh.m_SessionClientId = Backup.m_SessionClientId;
+	Fresh.m_Vanish = Backup.m_Vanish;
+	Fresh.m_Balance = BRAINTEE_START_BALANCE;
+	m_Accounts[pLogin] = Fresh;
+	m_LastSavedAccounts.erase(pLogin);
+
+	for(auto &Entry : m_Accounts)
+	{
+		SBrainTeeAccount &Acc = Entry.second;
+		Acc.m_Members.erase(std::remove(Acc.m_Members.begin(), Acc.m_Members.end(), std::string(pLogin)), Acc.m_Members.end());
+		if(str_comp_nocase(Acc.m_aTeamLeaderLogin, pLogin) == 0)
+			Acc.m_aTeamLeaderLogin[0] = '\0';
+	}
+	m_PendingInvites.clear();
+	if(SaveToDisk())
+		return true;
+	m_Accounts[pLogin] = Backup;
+	return false;
+}
+
 bool CBrainTeeAccountManager::SetBase(const char *pLogin, int BaseId)
 {
 	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
-	if(!pAcc)
+	if(!pAcc || !m_pDatabase)
 		return false;
+	if(BaseId >= 0)
+	{
+		if(!BrainTeeSqlExec(m_pDatabase, "BEGIN IMMEDIATE", "begin atomic base claim"))
+			return false;
+		sqlite3_stmt *pStmt = nullptr;
+		int OwnsBase = 0;
+		bool Success = sqlite3_prepare_v2(m_pDatabase, "SELECT value FROM account_values WHERE login=?1 AND name='owns_base'", -1, &pStmt, nullptr) == SQLITE_OK;
+		if(Success)
+		{
+			sqlite3_bind_text(pStmt, 1, pLogin, -1, SQLITE_TRANSIENT);
+			if(sqlite3_step(pStmt) == SQLITE_ROW) OwnsBase = sqlite3_column_int(pStmt, 0);
+		}
+		if(pStmt) sqlite3_finalize(pStmt);
+		if(Success && OwnsBase != 0) Success = false;
+		if(Success)
+		{
+			Success = sqlite3_prepare_v2(m_pDatabase, "INSERT OR REPLACE INTO account_values(login,name,value) VALUES(?1,'base_id',?2)", -1, &pStmt, nullptr) == SQLITE_OK;
+			if(Success) { sqlite3_bind_text(pStmt, 1, pLogin, -1, SQLITE_TRANSIENT); sqlite3_bind_int(pStmt, 2, BaseId); Success = sqlite3_step(pStmt) == SQLITE_DONE; }
+			if(pStmt) sqlite3_finalize(pStmt);
+		}
+		if(Success)
+		{
+			Success = sqlite3_prepare_v2(m_pDatabase, "INSERT OR REPLACE INTO account_values(login,name,value) VALUES(?1,'owns_base',1)", -1, &pStmt, nullptr) == SQLITE_OK;
+			if(Success) { sqlite3_bind_text(pStmt, 1, pLogin, -1, SQLITE_TRANSIENT); Success = sqlite3_step(pStmt) == SQLITE_DONE; }
+			if(pStmt) sqlite3_finalize(pStmt);
+		}
+		BrainTeeSqlExec(m_pDatabase, Success ? "COMMIT" : "ROLLBACK", "finish atomic base claim");
+		if(!Success) return false;
+	}
 	pAcc->m_BaseId = BaseId;
 	pAcc->m_OwnsBase = BaseId >= 0;
+	if(pAcc->m_OwnsBase)
+		pAcc->m_RespawnMode = 1;
 	SaveToDisk();
 	return true;
 }
@@ -1600,9 +1863,21 @@ bool CBrainTeeAccountManager::ClearBaseOwnership(const char *pLogin)
 	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
 	if(!pAcc)
 		return false;
+	if(m_pDatabase && BrainTeeSqlExec(m_pDatabase, "BEGIN IMMEDIATE", "begin atomic base release"))
+	{
+		sqlite3_stmt *pStmt = nullptr;
+		bool Success = sqlite3_prepare_v2(m_pDatabase, "UPDATE account_values SET value=CASE name WHEN 'base_id' THEN -1 ELSE 0 END WHERE login=?1 AND name IN ('base_id','owns_base')", -1, &pStmt, nullptr) == SQLITE_OK;
+		if(Success)
+		{
+			sqlite3_bind_text(pStmt, 1, pLogin, -1, SQLITE_TRANSIENT);
+			Success = sqlite3_step(pStmt) == SQLITE_DONE;
+		}
+		if(pStmt) sqlite3_finalize(pStmt);
+		BrainTeeSqlExec(m_pDatabase, Success ? "COMMIT" : "ROLLBACK", "finish atomic base release");
+		if(!Success) return false;
+	}
 	pAcc->m_BaseId = -1;
 	pAcc->m_OwnsBase = false;
-	SaveToDisk();
 	return true;
 }
 
@@ -1913,24 +2188,46 @@ bool CBrainTeeAccountManager::SetBaseInvisibleUntil(const char *pLogin, int64_t 
 	return true;
 }
 
+bool CBrainTeeAccountManager::SetWeaponBurbulatorEnabled(const char *pLogin, bool Enabled)
+{
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
+	if(!pAcc) return false;
+	pAcc->m_WeaponBurbulatorEnabled = Enabled;
+	SaveToDisk();
+	return true;
+}
+
+bool CBrainTeeAccountManager::SetWeaponBurbulatorUntil(const char *pLogin, int64_t Until)
+{
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
+	if(!pAcc) return false;
+	pAcc->m_WeaponBurbulatorUntil = std::max<int64_t>(0, Until);
+	SaveToDisk();
+	return true;
+}
+
 bool CBrainTeeAccountManager::PerformRebirth(const char *pLogin, int Cost, int MaxRebirths, std::string &ErrorOut)
 {
 	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
 	if(!pAcc)
 	{
-		ErrorOut = "Сначала войдите в аккаунт";
+		ErrorOut = "РЎРЅР°С‡Р°Р»Р° РІРѕР№РґРёС‚Рµ РІ Р°РєРєР°СѓРЅС‚";
 		return false;
 	}
 	if(pAcc->m_Rebirths >= MaxRebirths)
 	{
-		ErrorOut = "Достигнут максимум перерождений";
+		ErrorOut = "Р”РѕСЃС‚РёРіРЅСѓС‚ РјР°РєСЃРёРјСѓРј РїРµСЂРµСЂРѕР¶РґРµРЅРёР№";
 		return false;
 	}
 	if(Cost < 0 || pAcc->m_Balance < Cost)
 	{
-		ErrorOut = "Недостаточно монет";
+		char aError[160];
+		str_format(aError, sizeof(aError), "Недостаточно монет для перерождения. Нужно: %d, у вас: %d", std::max(0, Cost), pAcc->m_Balance);
+		ErrorOut = aError;
 		return false;
 	}
+
+
 
 	const SBrainTeeAccount Backup = *pAcc;
 	pAcc->m_Rebirths++;
@@ -1962,17 +2259,19 @@ bool CBrainTeeAccountManager::PerformRebirth(const char *pLogin, int Cost, int M
 	pAcc->m_WeaponHeliUntil = 0;
 	pAcc->m_WeaponGorgoneUntil = 0;
 	pAcc->m_WeaponTelekinesisUntil = 0;
+	pAcc->m_WeaponBurbulatorUntil = 0;
 	pAcc->m_WeaponVacuumEnabled = true;
 	pAcc->m_WeaponSwapperEnabled = true;
 	pAcc->m_WeaponHeliEnabled = true;
 	pAcc->m_WeaponGorgoneEnabled = true;
 	pAcc->m_WeaponTelekinesisEnabled = true;
+	pAcc->m_WeaponBurbulatorEnabled = true;
 	pAcc->m_SavedBaseBrainTees.clear();
 
 	if(!SaveToDisk())
 	{
 		*pAcc = Backup;
-		ErrorOut = "Не удалось сохранить перерождение";
+		ErrorOut = "РќРµ СѓРґР°Р»РѕСЃСЊ СЃРѕС…СЂР°РЅРёС‚СЊ РїРµСЂРµСЂРѕР¶РґРµРЅРёРµ";
 		return false;
 	}
 	return true;
