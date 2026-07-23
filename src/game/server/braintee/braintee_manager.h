@@ -10,6 +10,7 @@
 
 #include <engine/shared/protocol.h>
 
+#include <base/hash.h>
 #include <base/vmath.h>
 
 #include <string>
@@ -49,7 +50,7 @@ class CBrainTeeManager
 		int64_t m_Until = 0;
 		char m_aLogin[64] = "";
 		char m_aIp[48] = "";
-		char m_aTimeoutDigits[64] = "";
+		char m_aTimeoutHash[SHA256_MAXSTRSIZE] = "";
 		char m_aReason[128] = "Причина не указана";
 	};
 
@@ -75,6 +76,7 @@ class CBrainTeeManager
 	int m_LastGlobalHardRollTick = 0;
 	int m_LastGuaranteedGodSpawnTick = 0;
 	int m_LastPersistTick = 0;
+	std::unordered_set<std::string> m_CompleteBaseInventories;
 	int m_LuckMultiplier = 1;
 	int64_t m_LuckUntil = 0;
 	int m_LastGlobalLuckPollTick = 0;
@@ -105,9 +107,9 @@ class CBrainTeeManager
 	int m_aLogoutLastSeconds[SERVER_MAX_CLIENTS] = {};
 
 	std::vector<SBrainTeeSavedSlot> CollectBaseBrainTees(int BaseId, const char *pOwnerLogin) const;
-	void PersistBaseInventory(const char *pOwnerLogin);
+	bool PersistBaseInventory(const char *pOwnerLogin);
 	void ClearRuntimeBase(int BaseId, const char *pOwnerLogin);
-	void LoadBaseBrainTees(const char *pOwnerLogin, int BaseId);
+	bool LoadBaseBrainTees(const char *pOwnerLogin, int BaseId);
 	bool SpawnSavedBrainTee(const SBrainTeeSavedSlot &Slot, int BaseId, const char *pOwnerLogin);
 	void ProcessPeriodicPersist();
 	void ProcessLogouts();
@@ -319,6 +321,7 @@ public:
 	CBrainTeeBaseManager *Bases() { return &m_Bases; }
 	const CBrainTeeBaseManager *Bases() const { return &m_Bases; }
 	CBrainTeeMount *Mount() { return &m_Mount; }
+	int ClearLooseWorldBrainTees();
 	int NumEntities() const { return (int)m_vpEntities.size(); }
 	void CreateRconParticles(int Effect);
 	int MapTileWidth() const { return m_MapTileWidth; }

@@ -32,6 +32,7 @@ public:
 
 	static constexpr int ABANDON_DESPAWN_BASE_SECONDS = 20;
 	static constexpr int ABANDON_DESPAWN_OWNER_SECONDS = 180;
+	static constexpr int CLAIM_RELEASED_DESPAWN_SECONDS = 120;
 	static constexpr int FREE_DESPAWN_SECONDS = 60;
 	static constexpr int CLAIM_MAX_DISTANCE = 1000;
 	static constexpr int CLAIM_FREEZE_RELEASE_SECONDS = 15;

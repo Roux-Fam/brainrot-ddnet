@@ -627,6 +627,7 @@ private:
 	static void ConBrainTeeSpawnId(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeHardSpawn(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeAdminSpawn(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeClearMap(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeGiveMoney(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeSetMoney(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeGiveRubles(IConsole::IResult *pResult, void *pUserData);
