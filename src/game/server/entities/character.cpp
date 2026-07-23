@@ -4108,7 +4108,8 @@ void CCharacter::ProcessVacuumSuction(vec2 Direction)
 		const float Dist = length(ToMouth);
 		if(Dist <= CaptureDist)
 		{
-			if(!IsVacuumPathClear(m_Pos, Mouth) || !IsVacuumPosFree(Mouth) || !IsVacuumPathClear(pTarget->m_Pos, Mouth))
+			if(!IsVacuumPathClear(m_Pos, Mouth) || !IsVacuumPosFree(Mouth) || !IsVacuumPathClear(pTarget->m_Pos, Mouth) ||
+				!pTarget->IsVacuumStepAllowed(pTarget->m_Pos, Mouth))
 				continue;
 
 			m_VacuumVictimId = pTarget->GetPlayer()->GetCid();
@@ -4123,6 +4124,10 @@ void CCharacter::ProcessVacuumSuction(vec2 Direction)
 			continue;
 
 		if(!pTarget->IsVacuumPathClear(pTarget->m_Pos, Mouth))
+			continue;
+
+		const vec2 PullStep = pTarget->m_Pos + normalize(ToMouth) * std::min(VacuumWeapon::PULL_SPEED, Dist);
+		if(!pTarget->IsVacuumStepAllowed(pTarget->m_Pos, PullStep))
 			continue;
 
 		pTarget->EnableVacuumPassThrough();
@@ -4194,6 +4199,40 @@ bool CCharacter::IsVacuumPosFree(vec2 Pos)
 bool CCharacter::IsVacuumPathClear(vec2 From, vec2 To)
 {
 	return !Collision()->IntersectLine(From, To, nullptr, nullptr);
+}
+
+bool CCharacter::IsVacuumRestrictedPos(vec2 Pos)
+{
+	CBrainTeeManager *pManager = GameServer()->BrainTeeManager();
+	if(!pManager || !pManager->Bases())
+		return false;
+
+	CBrainTeeBaseManager *pBases = pManager->Bases();
+	if(pBases->FindBaseIdAtSell(Pos) >= 0)
+		return true;
+
+	const int DoorBaseId = pBases->FindBaseIdAtDoor(Pos);
+	if(DoorBaseId < 0 || !pBases->IsDoorClosed(DoorBaseId))
+		return false;
+
+	const SBrainTeeAccount *pAccount = pManager->Accounts()->GetByClient(m_pPlayer->GetCid());
+	return !pAccount || !pBases->CanUseBase(DoorBaseId, pAccount->m_aLogin);
+}
+
+bool CCharacter::IsVacuumStepAllowed(vec2 From, vec2 To)
+{
+	if(Collision()->IntersectLine(From, To, nullptr, nullptr))
+		return false;
+
+	const float Dist = distance(From, To);
+	const int Steps = std::max(1, (int)std::ceil(Dist / 4.0f));
+	for(int Step = 1; Step <= Steps; Step++)
+	{
+		const vec2 CheckPos = mix(From, To, Step / (float)Steps);
+		if(Collision()->TestBox(CheckPos, CCharacterCore::PhysicalSizeVec2()) || IsVacuumRestrictedPos(CheckPos))
+			return false;
+	}
+	return true;
 }
 
 bool CCharacter::VacuumMoveTowards(vec2 Target, float MaxStep)
@@ -4352,7 +4391,8 @@ bool CCharacter::PlaceVacuumHoldVictim(CCharacter *pVictim, vec2 Direction)
 		return false;
 
 	const vec2 HoldPos = VacuumWeapon::MouthPos(m_Pos, Direction, GetProximityRadius());
-	if(!IsVacuumPathClear(m_Pos, HoldPos) || !IsVacuumPosFree(HoldPos) || !IsVacuumPathClear(pVictim->m_Pos, HoldPos))
+	if(!IsVacuumPathClear(m_Pos, HoldPos) || !IsVacuumPosFree(HoldPos) || !IsVacuumPathClear(pVictim->m_Pos, HoldPos) ||
+		!pVictim->IsVacuumStepAllowed(pVictim->m_Pos, HoldPos))
 		return false;
 
 	pVictim->ReleaseHook();
@@ -4382,6 +4422,11 @@ void CCharacter::LaunchVacuumVictim(vec2 Direction)
 	pVictim->ResetVacuumHeldState(this, false);
 
 	const vec2 SpawnPos = VacuumWeapon::LaunchPos(m_Pos, Direction, GetProximityRadius());
+	if(!pVictim->IsVacuumStepAllowed(pVictim->m_Pos, SpawnPos))
+	{
+		StartVacuumCooldown();
+		return;
+	}
 	pVictim->m_Pos = SpawnPos;
 	pVictim->m_Core.m_Pos = SpawnPos;
 	pVictim->m_PrevPos = SpawnPos;

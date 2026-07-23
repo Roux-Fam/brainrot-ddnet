@@ -4937,7 +4937,7 @@ void CGameContext::ConBrainTeeTeamDel(IConsole::IResult *pResult, void *pUserDat
 	const int ClientId = pResult->m_ClientId;
 	if(pResult->NumArguments() < 1)
 	{
-		pSelf->SendChatTarget(ClientId, "Использование: /team_del <имя>");
+		pSelf->SendChatTarget(ClientId, "Использование: /team_kick <имя>");
 		return;
 	}
 
@@ -5334,6 +5334,7 @@ void CGameContext::RegisterChatCommands()
         Console()->Register("team_accept", "", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeTeamAccept, this, "Accept the latest team invite");
         Console()->Register("team_decline", "?r[player name]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeTeamDecline, this, "Decline team invite");
         Console()->Register("team_del", "r[player name]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeTeamDel, this, "Remove player from your team");
+        Console()->Register("team_kick", "r[player name]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeTeamDel, this, "Remove player from your team");
         Console()->Register("team_leave", "", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeTeamLeave, this, "Leave your team");
         Console()->Register("home", "", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeHome, this, "Toggle respawn between spawn and base");
         }

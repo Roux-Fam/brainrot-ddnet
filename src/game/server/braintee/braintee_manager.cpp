@@ -513,7 +513,7 @@ void CBrainTeeManager::ScanMapTiles()
 		const int Y = Entry.first / m_MapTileWidth;
 		const vec2 Pos(X * 32.0f + 16.0f, Y * 32.0f + 16.0f);
 		m_Roulette.OnMapTile(Entry.second, Pos);
-		if(BrainTeeTiles::IsJailTile(Entry.second) && g_Config.m_SvBrainTeeServerId != 3)
+		if(BrainTeeTiles::IsJailTile(Entry.second))
 		{
 			m_vJailSpawns.push_back(Pos);
 		}
@@ -1262,8 +1262,20 @@ void CBrainTeeManager::CollectMoneyOnHit(CCharacter *pPlayer, CBrainTeeEntity *p
 
 void CBrainTeeManager::ProcessSessionIntegrity()
 {
-	if(m_pGameContext && m_pGameContext->Server())
-		m_Accounts.ProcessDuplicateSessions(m_pGameContext->Server());
+	if(!m_pGameContext || !m_pGameContext->Server())
+		return;
+
+	m_Accounts.ProcessDuplicateSessions(m_pGameContext->Server());
+	const int TickSpeed = std::max(1, m_pGameContext->Server()->TickSpeed());
+	if(m_pGameContext->Server()->Tick() % TickSpeed != 0)
+		return;
+
+	for(int ClientId = 0; ClientId < SERVER_MAX_CLIENTS; ClientId++)
+	{
+		const SBrainTeeAccount *pAccount = m_Accounts.GetByClient(ClientId);
+		if(pAccount && pAccount->m_OwnsBase && pAccount->m_BaseId >= 0)
+			SyncTeamToBase(pAccount->m_aLogin);
+	}
 }
 
 void CBrainTeeManager::OnPlayerLoggedIn(int ClientId, const char *pLogin)

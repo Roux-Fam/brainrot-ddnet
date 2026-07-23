@@ -79,8 +79,7 @@ class CBrainTeeRoulette
 	SWager *FindWager(const char *pLogin, int RoundId = -1);
 	const SWager *FindWager(const char *pLogin, int RoundId = -1) const;
 	bool SavedSlotMatches(const SWager &Wager) const;
-	bool IsWinningBet(int BetTile, int Result) const;
-	int PayoutForTile(int BetTile) const;
+	int WinningPayout(int BetTile, int Result) const;
 	const SBrainTeeDefinition *RewardDefinition(const SWager &Wager, int Payout) const;
 	bool MountReward(int ClientId, SWager &Wager);
 	void RefundRound();

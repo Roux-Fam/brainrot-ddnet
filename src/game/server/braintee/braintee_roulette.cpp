@@ -89,7 +89,8 @@ const char *BetName(int Tile)
 
 bool CBrainTeeRoulette::Enabled() const
 {
-	return m_pManager && m_pManager->GameServer() && g_Config.m_SvBrainTeeServerId == 3;
+	return m_pManager && m_pManager->GameServer() &&
+		g_Config.m_SvBrainTeeServerId >= 1 && g_Config.m_SvBrainTeeServerId <= 3;
 }
 
 void CBrainTeeRoulette::Init(CBrainTeeManager *pManager)
@@ -176,8 +177,10 @@ bool CBrainTeeRoulette::SaveJournal() const
 	if(!Enabled() || !m_pManager->GameServer()->Storage())
 		return false;
 
+	char aJournal[128];
+	str_format(aJournal, sizeof(aJournal), "braintee_roulette_rus%d.txt", g_Config.m_SvBrainTeeServerId);
 	char aTemp[128];
-	str_format(aTemp, sizeof(aTemp), "%s.%d.tmp", JOURNAL_FILE, m_pManager->GameServer()->Server()->Port());
+	str_format(aTemp, sizeof(aTemp), "%s.%d.tmp", aJournal, m_pManager->GameServer()->Server()->Port());
 	IOHANDLE File = m_pManager->GameServer()->Storage()->OpenFile(aTemp, IOFLAG_WRITE, IStorage::TYPE_SAVE);
 	if(!File)
 		return false;
@@ -194,7 +197,7 @@ bool CBrainTeeRoulette::SaveJournal() const
 	const std::string Data = Output.str();
 	io_write(File, Data.data(), Data.size());
 	io_close(File);
-	return m_pManager->GameServer()->Storage()->RenameFile(aTemp, JOURNAL_FILE, IStorage::TYPE_SAVE);
+	return m_pManager->GameServer()->Storage()->RenameFile(aTemp, aJournal, IStorage::TYPE_SAVE);
 }
 
 void CBrainTeeRoulette::LoadJournal()
@@ -206,7 +209,9 @@ void CBrainTeeRoulette::LoadJournal()
 	m_SpinDeadline = 0;
 	m_vWagers.clear();
 
-	IOHANDLE File = m_pManager->GameServer()->Storage()->OpenFile(JOURNAL_FILE, IOFLAG_READ, IStorage::TYPE_SAVE);
+	char aJournal[128];
+	str_format(aJournal, sizeof(aJournal), "braintee_roulette_rus%d.txt", g_Config.m_SvBrainTeeServerId);
+	IOHANDLE File = m_pManager->GameServer()->Storage()->OpenFile(aJournal, IOFLAG_READ, IStorage::TYPE_SAVE);
 	if(!File)
 		return;
 	char *pData = io_read_all_str(File);
@@ -332,7 +337,7 @@ bool CBrainTeeRoulette::StartSelection(int ClientId, std::string &ErrorOut)
 {
 	if(!Enabled())
 	{
-		ErrorOut = "Казино доступно только на RUS-3";
+		ErrorOut = "Казино сейчас недоступно";
 		return false;
 	}
 	if(m_Phase == EPhase::SPINNING || (m_Phase == EPhase::BETTING && time_timestamp() >= m_BettingDeadline))
@@ -524,29 +529,20 @@ bool CBrainTeeRoulette::OnHammerFire(CCharacter *pPlayer, vec2 TargetPos)
 	return true;
 }
 
-bool CBrainTeeRoulette::IsWinningBet(int BetTile, int Result) const
+int CBrainTeeRoulette::WinningPayout(int BetTile, int Result) const
 {
 	switch(BetTile)
 	{
-	case TILE_BRAINTEE_ROULETTE_1_12: return Result >= 1 && Result <= 12;
-	case TILE_BRAINTEE_ROULETTE_13_24: return Result >= 13 && Result <= 24;
-	case TILE_BRAINTEE_ROULETTE_25_36: return Result >= 25 && Result <= 36;
-	case TILE_BRAINTEE_ROULETTE_ZERO: return Result == 0;
-	case TILE_BRAINTEE_ROULETTE_RED: return Result != 0 && IsRedNumber(Result);
-	case TILE_BRAINTEE_ROULETTE_BLACK: return Result != 0 && !IsRedNumber(Result);
-	case TILE_BRAINTEE_ROULETTE_ODD: return Result != 0 && Result % 2 == 1;
-	case TILE_BRAINTEE_ROULETTE_EVEN: return Result != 0 && Result % 2 == 0;
-	default: return false;
+	case TILE_BRAINTEE_ROULETTE_1_12: return Result >= 1 && Result <= 12 ? 3 : 0;
+	case TILE_BRAINTEE_ROULETTE_13_24: return Result >= 13 && Result <= 24 ? 3 : 0;
+	case TILE_BRAINTEE_ROULETTE_25_36: return Result >= 25 && Result <= 36 ? 3 : 0;
+	case TILE_BRAINTEE_ROULETTE_ZERO: return Result == 0 ? 36 : 0;
+	case TILE_BRAINTEE_ROULETTE_RED: return Result != 0 && IsRedNumber(Result) ? 2 : 0;
+	case TILE_BRAINTEE_ROULETTE_BLACK: return Result != 0 && !IsRedNumber(Result) ? 2 : 0;
+	case TILE_BRAINTEE_ROULETTE_ODD: return Result != 0 && Result % 2 == 1 ? 2 : 0;
+	case TILE_BRAINTEE_ROULETTE_EVEN: return Result != 0 && Result % 2 == 0 ? 2 : 0;
+	default: return 0;
 	}
-}
-
-int CBrainTeeRoulette::PayoutForTile(int BetTile) const
-{
-	if(BetTile >= TILE_BRAINTEE_ROULETTE_1_12 && BetTile <= TILE_BRAINTEE_ROULETTE_25_36)
-		return 3;
-	if(BetTile == TILE_BRAINTEE_ROULETTE_ZERO)
-		return 36;
-	return 2;
 }
 
 const SBrainTeeDefinition *CBrainTeeRoulette::RewardDefinition(const SWager &Wager, int Payout) const
@@ -616,7 +612,8 @@ void CBrainTeeRoulette::SettleRound()
 			++It;
 			continue;
 		}
-		if(!IsWinningBet(It->m_BetTile, m_Result))
+		const int Payout = WinningPayout(It->m_BetTile, m_Result);
+		if(Payout <= 0)
 		{
 			const int ClientId = m_pManager->m_Accounts.FindClientByLogin(It->m_aLogin);
 			if(ClientId >= 0)
@@ -624,10 +621,11 @@ void CBrainTeeRoulette::SettleRound()
 			It = m_vWagers.erase(It);
 			continue;
 		}
-		const int Payout = PayoutForTile(It->m_BetTile);
 		if(const SBrainTeeDefinition *pReward = RewardDefinition(*It, Payout))
 			str_copy(It->m_aDefinitionId, pReward->m_aId);
 		It->m_State = EWagerState::REWARD;
+		log_info("braintee-roulette", "winner '%s': tile=%d result=%d payout=x%d reward='%s'",
+			It->m_aLogin, It->m_BetTile, m_Result, Payout, It->m_aDefinitionId);
 		const int ClientId = m_pManager->m_Accounts.FindClientByLogin(It->m_aLogin);
 		if(ClientId >= 0)
 		{
@@ -685,7 +683,12 @@ void CBrainTeeRoulette::DeliverPendingRewards()
 		if(Wager.m_State != EWagerState::REWARD)
 			continue;
 		const int ClientId = m_pManager->m_Accounts.FindClientByLogin(Wager.m_aLogin);
-		if(ClientId < 0 || m_MountedRewards.find(ClientId) != m_MountedRewards.end())
+		if(ClientId < 0)
+			continue;
+		auto Mounted = m_MountedRewards.find(ClientId);
+		if(Mounted != m_MountedRewards.end() && str_comp(Mounted->second.c_str(), Wager.m_aLogin) != 0)
+			m_MountedRewards.erase(Mounted);
+		else if(Mounted != m_MountedRewards.end())
 			continue;
 		MountReward(ClientId, Wager);
 	}
@@ -807,47 +810,14 @@ void CBrainTeeRoulette::ShowCasinoState()
 		CCharacter *pPlayer = m_pManager->GameServer()->GetPlayerChar(ClientId);
 		const int Tile = pPlayer ? m_pManager->MapTileAt((int)std::floor(pPlayer->m_Pos.x / 32.0f), (int)std::floor(pPlayer->m_Pos.y / 32.0f)) : 0;
 		const bool Inside = pPlayer && BrainTeeTiles::IsRouletteTile(Tile);
-		if(m_aInsideCasino[ClientId] && !Inside && m_Phase == EPhase::BETTING)
+		if(m_aInsideCasino[ClientId] && !Inside)
 		{
 			const SBrainTeeAccount *pAcc = m_pManager->m_Accounts.GetByClient(ClientId);
 			SWager *pWager = pAcc ? FindWager(pAcc->m_aLogin, m_RoundId) : nullptr;
 			if(pWager && pWager->m_State == EWagerState::ESCROW)
 			{
-				const EPhase OldPhase = m_Phase;
-				const int OldRoundId = m_RoundId;
-				const int64_t OldBettingDeadline = m_BettingDeadline;
-				pWager->m_State = EWagerState::REWARD;
-
-				bool HasEscrow = false;
-				for(const SWager &Wager : m_vWagers)
-				{
-					if(Wager.m_RoundId == OldRoundId && Wager.m_State == EWagerState::ESCROW)
-					{
-						HasEscrow = true;
-						break;
-					}
-				}
-				if(!HasEscrow)
-				{
-					m_Phase = EPhase::IDLE;
-					m_BettingDeadline = 0;
-					m_Result = -1;
-					m_RoundId++;
-				}
-
-				if(!SaveJournal())
-				{
-					pWager->m_State = EWagerState::ESCROW;
-					m_Phase = OldPhase;
-					m_RoundId = OldRoundId;
-					m_BettingDeadline = OldBettingDeadline;
-					m_pManager->GameServer()->SendChatTarget(ClientId, "Не получилось отменить ставку. Вернитесь в казино");
-				}
-				else
-				{
-					m_aSelectionUntilTick[ClientId] = 0;
-					m_pManager->GameServer()->SendChatTarget(ClientId, "Вы вышли до запуска. BrainTee возвращается на голову");
-				}
+				m_aSelectionUntilTick[ClientId] = 0;
+				m_pManager->GameServer()->SendChatTarget(ClientId, "Ставка уже принята и останется в текущем раунде");
 			}
 		}
 		if(Inside && !m_aInsideCasino[ClientId])
@@ -989,7 +959,7 @@ void CBrainTeeRoulette::RefundRound()
 std::string CBrainTeeRoulette::Status() const
 {
 	if(!Enabled())
-		return "roulette disabled (only RUS-3)";
+		return "roulette disabled";
 	int Escrow = 0;
 	int Rewards = 0;
 	for(const SWager &Wager : m_vWagers)
@@ -1009,7 +979,7 @@ bool CBrainTeeRoulette::Cancel(std::string &MessageOut)
 {
 	if(!Enabled())
 	{
-		MessageOut = "roulette disabled (only RUS-3)";
+		MessageOut = "roulette disabled";
 		return false;
 	}
 	if(m_Phase == EPhase::IDLE)

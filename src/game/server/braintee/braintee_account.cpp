@@ -1504,9 +1504,21 @@ void CBrainTeeAccountManager::RefreshActiveAccountValues()
 		return;
 	m_LastAccountRefresh = Now;
 
-	sqlite3_stmt *pStmt = nullptr;
-	if(sqlite3_prepare_v2(m_pDatabase, "SELECT name,value FROM account_values WHERE login=?1", -1, &pStmt, nullptr) != SQLITE_OK)
+	sqlite3_stmt *pValuesStmt = nullptr;
+	sqlite3_stmt *pLeaderStmt = nullptr;
+	sqlite3_stmt *pMembersStmt = nullptr;
+	if(sqlite3_prepare_v2(m_pDatabase, "SELECT name,value FROM account_values WHERE login=?1", -1, &pValuesStmt, nullptr) != SQLITE_OK ||
+		sqlite3_prepare_v2(m_pDatabase, "SELECT team_leader_login FROM accounts WHERE login=?1 COLLATE NOCASE", -1, &pLeaderStmt, nullptr) != SQLITE_OK ||
+		sqlite3_prepare_v2(m_pDatabase, "SELECT member_login FROM team_members WHERE owner_login=?1 COLLATE NOCASE ORDER BY member_login", -1, &pMembersStmt, nullptr) != SQLITE_OK)
+	{
+		if(pValuesStmt)
+			sqlite3_finalize(pValuesStmt);
+		if(pLeaderStmt)
+			sqlite3_finalize(pLeaderStmt);
+		if(pMembersStmt)
+			sqlite3_finalize(pMembersStmt);
 		return;
+	}
 	for(const auto &Entry : m_ClientLogins)
 	{
 		auto AccountIt = m_Accounts.find(Entry.second);
@@ -1518,24 +1530,50 @@ void CBrainTeeAccountManager::RefreshActiveAccountValues()
 
 		SBrainTeeAccount RefreshedAccount = AccountIt->second;
 		SBrainTeeAccount RefreshedBaseline = BaselineIt->second;
-		sqlite3_bind_text(pStmt, 1, Entry.second.c_str(), -1, SQLITE_TRANSIENT);
+		sqlite3_bind_text(pValuesStmt, 1, Entry.second.c_str(), -1, SQLITE_TRANSIENT);
 		int StepResult = SQLITE_ROW;
-		while((StepResult = sqlite3_step(pStmt)) == SQLITE_ROW)
+		while((StepResult = sqlite3_step(pValuesStmt)) == SQLITE_ROW)
 		{
-			const char *pName = (const char *)sqlite3_column_text(pStmt, 0);
-			const int64_t Value = sqlite3_column_int64(pStmt, 1);
+			const char *pName = (const char *)sqlite3_column_text(pValuesStmt, 0);
+			const int64_t Value = sqlite3_column_int64(pValuesStmt, 1);
 			if(ApplySynchronizedAccountValue(RefreshedAccount, pName, Value))
 				ApplySynchronizedAccountValue(RefreshedBaseline, pName, Value);
 		}
-		if(StepResult == SQLITE_DONE)
+		sqlite3_reset(pValuesStmt);
+		sqlite3_clear_bindings(pValuesStmt);
+		if(StepResult != SQLITE_DONE)
+			continue;
+
+		sqlite3_bind_text(pLeaderStmt, 1, Entry.second.c_str(), -1, SQLITE_TRANSIENT);
+		if(sqlite3_step(pLeaderStmt) != SQLITE_ROW)
 		{
-			AccountIt->second = RefreshedAccount;
-			BaselineIt->second = RefreshedBaseline;
+			sqlite3_reset(pLeaderStmt);
+			sqlite3_clear_bindings(pLeaderStmt);
+			continue;
 		}
-		sqlite3_reset(pStmt);
-		sqlite3_clear_bindings(pStmt);
+		const char *pLeader = (const char *)sqlite3_column_text(pLeaderStmt, 0);
+		str_copy(RefreshedAccount.m_aTeamLeaderLogin, pLeader ? pLeader : "");
+		str_copy(RefreshedBaseline.m_aTeamLeaderLogin, pLeader ? pLeader : "");
+		sqlite3_reset(pLeaderStmt);
+		sqlite3_clear_bindings(pLeaderStmt);
+
+		std::vector<std::string> Members;
+		sqlite3_bind_text(pMembersStmt, 1, Entry.second.c_str(), -1, SQLITE_TRANSIENT);
+		while((StepResult = sqlite3_step(pMembersStmt)) == SQLITE_ROW)
+			Members.emplace_back((const char *)sqlite3_column_text(pMembersStmt, 0));
+		sqlite3_reset(pMembersStmt);
+		sqlite3_clear_bindings(pMembersStmt);
+		if(StepResult != SQLITE_DONE)
+			continue;
+
+		RefreshedAccount.m_Members = Members;
+		RefreshedBaseline.m_Members = Members;
+		AccountIt->second = RefreshedAccount;
+		BaselineIt->second = RefreshedBaseline;
 	}
-	sqlite3_finalize(pStmt);
+	sqlite3_finalize(pValuesStmt);
+	sqlite3_finalize(pLeaderStmt);
+	sqlite3_finalize(pMembersStmt);
 }
 
 bool CBrainTeeAccountManager::CreateRotatingDatabaseBackup()
