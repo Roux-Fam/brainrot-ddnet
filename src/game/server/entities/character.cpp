@@ -1489,7 +1489,9 @@ void CCharacter::FireWeapon()
 
 		CEntity *apEnts[MAX_CLIENTS];
 		int Hits = 0;
-		if(GameServer()->BrainTeeManager()->TryDropMountedBrainTee(this))
+		if(GameServer()->BrainTeeManager()->OnRouletteHammerFire(this, CursorWorld))
+			Hits++;
+		else if(GameServer()->BrainTeeManager()->TryDropMountedBrainTee(this))
 			Hits++;
 		int Num = GameServer()->m_World.FindEntities(ProjStartPos, GetProximityRadius() * 0.5f, apEnts,
 			MAX_CLIENTS, CGameWorld::ENTTYPE_CHARACTER);

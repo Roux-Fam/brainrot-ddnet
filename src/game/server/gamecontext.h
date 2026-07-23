@@ -627,6 +627,9 @@ private:
 	static void ConBrainTeeSpawnId(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeHardSpawn(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeAdminSpawn(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeClearMap(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeRouletteStatus(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeRouletteCancel(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeGiveMoney(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeSetMoney(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeGiveRubles(IConsole::IResult *pResult, void *pUserData);
@@ -640,6 +643,9 @@ private:
 	static void ConBrainTeeAccountFactoryReset(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeAccountClearBase(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeAccountGiveVip(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeAccountInfo(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeAccountEdit(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeGiveOnBase(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeAdminAbuseLuckyServer(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeJail(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeUnjail(IConsole::IResult *pResult, void *pUserData);
@@ -653,6 +659,8 @@ private:
 
 	static void ConBrainTeeRegister(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeLogin(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeLogout(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeBet(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeePay(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeMoney(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeTeamAdd(IConsole::IResult *pResult, void *pUserData);

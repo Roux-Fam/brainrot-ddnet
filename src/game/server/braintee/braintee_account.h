@@ -108,6 +108,7 @@ class CBrainTeeAccountManager
 	IStorage *m_pStorage = nullptr;
 	sqlite3 *m_pDatabase = nullptr;
 	int64_t m_LastSessionHeartbeat = 0;
+	int64_t m_LastAccountRefresh = 0;
 	int64_t m_LastDatabaseBackup = 0;
 	char m_aServerSessionId[64] = "";
 
@@ -117,8 +118,12 @@ class CBrainTeeAccountManager
 	bool OpenDatabase();
 	bool CreateDatabaseSchema();
 	bool LoadAccountsFromDatabase();
-	bool LoadAccountFromDatabase(const char *pLogin);
+	bool LoadAccountFromDatabase(const char *pLogin, bool UpdateBaseline = true);
 	bool SaveAccountToDatabase(const SBrainTeeAccount &LocalAcc, SBrainTeeAccount *pSavedAcc = nullptr);
+	bool SaveSavedBaseBrainTeesToDatabase(const char *pLogin, const std::vector<SBrainTeeSavedSlot> &Slots);
+	bool ValidateDatabaseSessionForWrite(const char *pLogin) const;
+	const std::string *LocalSessionTokenForLogin(const char *pLogin) const;
+	void ClearCachedBaseOwnership(const char *pLogin);
 	bool ReadAccountValue(const char *pLogin, const char *pName, int &Value) const;
 	bool ChangeAccountValue(const char *pLogin, const char *pName, int Amount, bool SetValue, bool RequireFunds, bool ClampToZero, int &NewValue);
 	bool GetDatabaseTeamLeader(const char *pMemberLogin, char *pOwnerLogin, int OwnerLoginSize) const;
@@ -129,18 +134,20 @@ class CBrainTeeAccountManager
 	bool ClaimDatabaseSession(const char *pLogin, int ClientId, std::string &ErrorOut);
 	void ReleaseDatabaseSession(int ClientId, const char *pLogin);
 	void HeartbeatDatabaseSessions(IServer *pServer);
+	void RefreshActiveAccountValues();
 	bool CreateRotatingDatabaseBackup();
 	void ProcessDatabaseBackups();
 
 public:
 	~CBrainTeeAccountManager();
-	void Init(IStorage *pStorage);
+	bool Init(IStorage *pStorage);
 	bool LoadFromDisk();
+	bool RefreshAccount(const char *pLogin);
 
 	bool Register(const char *pLogin, const char *pPassword, std::string &ErrorOut);
 	bool Login(int ClientId, const char *pLogin, const char *pPassword, std::string &ErrorOut);
 	bool TryAutoLogin(int ClientId, const NETADDR *pAddr, const char *pTimeoutCode);
-	void UpdateSessionCredentials(int ClientId, const NETADDR *pAddr, const char *pTimeoutCode);
+	bool UpdateSessionCredentials(int ClientId, const NETADDR *pAddr, const char *pTimeoutCode);
 	void ProcessDuplicateSessions(class IServer *pServer);
 	void Logout(int ClientId);
 	void OnDisconnect(int ClientId);
@@ -159,6 +166,7 @@ public:
 	bool AddRubles(const char *pLogin, int Amount);
 	bool SetRubles(const char *pLogin, int Amount);
 	bool SpendRubles(const char *pLogin, int Amount);
+	bool SetRebirths(const char *pLogin, int Rebirths);
 	bool SetVipUntil(const char *pLogin, int64_t Until);
 	bool SetOfflineIncomeSince(const char *pLogin, int64_t Since);
 	bool SetVipPrefixEnabled(const char *pLogin, bool Enabled);

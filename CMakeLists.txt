@@ -2971,6 +2971,8 @@ if(SERVER)
     braintee/braintee_rarity.h
     braintee/braintee_registry.cpp
     braintee/braintee_registry.h
+    braintee/braintee_roulette.cpp
+    braintee/braintee_roulette.h
     braintee/braintee_spawner.cpp
     braintee/braintee_spawner.h
     braintee/braintee_tiles.cpp

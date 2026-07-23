@@ -29,6 +29,8 @@ bool IsValidGameTile(int Index)
 		Index == TILE_BRAINTEE_SELL ||
 		Index == TILE_BRAINTEE_RICH_HOOK ||
 		Index == TILE_BRAINTEE_BLOCKER ||
+		Index == TILE_BRAINTEE_JAIL ||
+		(Index >= TILE_BRAINTEE_ROULETTE_CENTER && Index <= TILE_BRAINTEE_ROULETTE_EVEN) ||
 		(Index >= TILE_BRAINTEE_SPAWNER && Index <= TILE_BRAINTEE_ADMIN_SPAWNER) ||
 		(Index >= TILE_WALLJUMP && Index <= TILE_SOLO_DISABLE) ||
 		(Index >= TILE_REFILL_JUMPS && Index <= TILE_STOPA) ||
@@ -60,6 +62,8 @@ bool IsValidFrontTile(int Index)
 		Index == TILE_BRAINTEE_SELL ||
 		Index == TILE_BRAINTEE_RICH_HOOK ||
 		Index == TILE_BRAINTEE_BLOCKER ||
+		Index == TILE_BRAINTEE_JAIL ||
+		(Index >= TILE_BRAINTEE_ROULETTE_CENTER && Index <= TILE_BRAINTEE_ROULETTE_EVEN) ||
 		(Index >= TILE_BRAINTEE_SPAWNER && Index <= TILE_BRAINTEE_ADMIN_SPAWNER) ||
 		(Index >= TILE_WALLJUMP && Index <= TILE_SOLO_DISABLE) ||
 		(Index >= TILE_REFILL_JUMPS && Index <= TILE_STOPA) ||

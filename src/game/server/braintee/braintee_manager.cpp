@@ -65,9 +65,9 @@ static constexpr int BRAINTEE_DONATE_DOOR_TOKEN_RUBLES = 50;
 static constexpr int BRAINTEE_DONATE_VIP_RUBLES = 200;
 static constexpr int BRAINTEE_DONATE_UNJAIL_RUBLES = 100;
 static constexpr int64_t BRAINTEE_VIP_SECONDS = 30 * 24 * 60 * 60;
-static constexpr int64_t BRAINTEE_JAIL_EVASION_SECONDS = 60 * 60;
 static const char *BRAINTEE_JAIL_FILE = "braintee_jails.txt";
 static const char *BRAINTEE_TUTORIAL_IP_FILE = "braintee_tutorial_ips.txt";
+static const char *BRAINTEE_GLOBAL_LUCK_FILE = "braintee_admin_luck_global.txt";
 
 static unsigned char AdminCustomWeaponBit(const char *pWeapon)
 {
@@ -140,17 +140,14 @@ static void BrainTeeFormatClientIp(const NETADDR *pAddr, char *pOut, int OutSize
 	net_addr_str(&Addr, pOut, OutSize, false);
 }
 
-static void BrainTeeTimeoutDigits(const char *pCode, char *pOut, int OutSize)
+static void BrainTeeTimeoutHash(const char *pCode, char *pOut, int OutSize)
 {
 	if(OutSize <= 0)
 		return;
-	int Pos = 0;
-	for(int i = 0; pCode && pCode[i] && Pos < OutSize - 1; i++)
-	{
-		if(pCode[i] >= '0' && pCode[i] <= '9')
-			pOut[Pos++] = pCode[i];
-	}
-	pOut[Pos] = '\0';
+	pOut[0] = '\0';
+	if(!pCode || !pCode[0])
+		return;
+	sha256_str(sha256(pCode, str_length(pCode)), pOut, OutSize);
 }
 
 static void BrainTeeSnapStrToInts(int *pInts, size_t NumInts, const char *pString)
@@ -290,6 +287,7 @@ void CBrainTeeManager::Init(CGameContext *pGameContext)
 {
 	BrainTeeDbg("Init: begin");
 	m_pGameContext = pGameContext;
+	m_Roulette.Init(this);
 	Reset();
 	m_MapTiles.clear();
 	m_MapTileWidth = 0;
@@ -298,11 +296,13 @@ void CBrainTeeManager::Init(CGameContext *pGameContext)
 	m_Bases.Init(pGameContext);
 	m_Mount.ClearAll();
 	BrainTeeDbg("Init: accounts.LoadFromDisk");
-	m_Accounts.Init(pGameContext->Storage());
+	if(!m_Accounts.Init(pGameContext->Storage()))
+		log_error("braintee", "account database is unavailable; account operations are disabled");
 	LoadJails();
 	LoadTutorialIps();
 	BrainTeeDbg("Init: reload config");
 	ReloadConfig();
+	m_Roulette.OnConfigLoaded();
 	m_Spawner.Init(&m_Registry, m_pGameContext->m_World.m_Core.m_pPrng);
 	if(m_Registry.IsLoaded())
 		log_info("braintee", "ready (%d definitions)", (int)m_Registry.Definitions().size());
@@ -318,6 +318,7 @@ bool CBrainTeeManager::ReloadConfig()
 
 void CBrainTeeManager::Reset()
 {
+	m_Roulette.ResetRuntime();
 	m_vpEntities.clear();
 	m_vSpawnPoints.clear();
 	m_vJailSpawns.clear();
@@ -332,9 +333,12 @@ void CBrainTeeManager::Reset()
 		m_aTutorialWaitingForBase[ClientId] = false;
 		m_aTutorialTargetBase[ClientId] = -1;
 		m_aaTutorialLineSnapIds[ClientId].fill(std::nullopt);
+		m_aLogoutEndTick[ClientId] = 0;
+		m_aLogoutLastSeconds[ClientId] = -1;
 	}
 	m_LastGlobalHardRollTick = 0;
 	m_LastGuaranteedGodSpawnTick = m_pGameContext ? m_pGameContext->Server()->Tick() : 0;
+	m_CompleteBaseInventories.clear();
 	mem_zero(m_aVanishReturnValid, sizeof(m_aVanishReturnValid));
 	mem_zero(m_aVanishPreviousSuper, sizeof(m_aVanishPreviousSuper));
 	mem_zero(m_aVanishPreviousSolo, sizeof(m_aVanishPreviousSolo));
@@ -383,6 +387,7 @@ void CBrainTeeManager::PrepareMapShutdown()
 	m_MapTileHeight = 0;
 	mem_zero(m_aVirtualClientIdsUsed, sizeof(m_aVirtualClientIdsUsed));
 	m_BaseOwnerVirtualIds.clear();
+	m_CompleteBaseInventories.clear();
 	BrainTeeDbg("PrepareMapShutdown: done");
 }
 
@@ -414,6 +419,7 @@ void CBrainTeeManager::BuildBases()
 void CBrainTeeManager::ScanMapTiles()
 {
 	m_MapTiles.clear();
+	m_Roulette.OnMapScanBegin();
 	m_vJailSpawns.clear();
 	m_MapTileWidth = 0;
 	m_MapTileHeight = 0;
@@ -503,11 +509,13 @@ void CBrainTeeManager::ScanMapTiles()
 	int NumButton = 0;
 	for(const auto &Entry : m_MapTiles)
 	{
-		if(BrainTeeTiles::IsJailTile(Entry.second))
+		const int X = Entry.first % m_MapTileWidth;
+		const int Y = Entry.first / m_MapTileWidth;
+		const vec2 Pos(X * 32.0f + 16.0f, Y * 32.0f + 16.0f);
+		m_Roulette.OnMapTile(Entry.second, Pos);
+		if(BrainTeeTiles::IsJailTile(Entry.second) && g_Config.m_SvBrainTeeServerId != 3)
 		{
-			const int X = Entry.first % m_MapTileWidth;
-			const int Y = Entry.first / m_MapTileWidth;
-			m_vJailSpawns.emplace_back(X * 32.0f + 16.0f, Y * 32.0f + 16.0f);
+			m_vJailSpawns.push_back(Pos);
 		}
 		else if(BrainTeeTiles::IsBaseTile(Entry.second))
 			NumBases++;
@@ -637,6 +645,24 @@ void CBrainTeeManager::OnEntityDestroyed(CBrainTeeEntity *pEntity)
 	auto It = std::find(m_vpEntities.begin(), m_vpEntities.end(), pEntity);
 	if(It != m_vpEntities.end())
 		m_vpEntities.erase(It);
+}
+
+int CBrainTeeManager::ClearLooseWorldBrainTees()
+{
+	int Removed = 0;
+	for(CBrainTeeEntity *pEntity : m_vpEntities)
+	{
+		if(!pEntity || pEntity->IsMarkedForDestroy())
+			continue;
+
+		const CBrainTeeEntity::EState State = pEntity->State();
+		if(State != CBrainTeeEntity::EState::FREE && State != CBrainTeeEntity::EState::ABANDONED)
+			continue;
+
+		pEntity->ScheduleDestroy();
+		Removed++;
+	}
+	return Removed;
 }
 
 void CBrainTeeManager::SnapBaseOwners(int SnappingClient)
@@ -1250,6 +1276,7 @@ void CBrainTeeManager::OnPlayerLoggedIn(int ClientId, const char *pLogin)
 	const SBrainTeeAccount *pAcc = m_Accounts.GetByLogin(pLogin);
 	if(!pAcc)
 		return;
+	m_Roulette.OnPlayerLoggedIn(ClientId);
 	ApplyVipOfflineIncome(ClientId, pLogin);
 	pAcc = m_Accounts.GetByLogin(pLogin);
 	if(!pAcc)
@@ -1316,8 +1343,20 @@ void CBrainTeeManager::OnPlayerLoggedIn(int ClientId, const char *pLogin)
 
 	if(pAcc->m_OwnsBase && pAcc->m_BaseId >= 0)
 	{
-		SyncTeamToBase(pAcc->m_aLogin);
-		LoadBaseBrainTees(pAcc->m_aLogin, pAcc->m_BaseId);
+		SBrainTeeBase *pBase = m_Bases.GetBase(pAcc->m_BaseId);
+		if(pBase && (!pBase->m_aOwnerLogin[0] || str_comp(pBase->m_aOwnerLogin, pAcc->m_aLogin) == 0))
+		{
+			str_copy(pBase->m_aOwnerLogin, pAcc->m_aLogin);
+			pBase->m_Members = pAcc->m_Members;
+			SyncTeamToBase(pAcc->m_aLogin);
+			LoadBaseBrainTees(pAcc->m_aLogin, pAcc->m_BaseId);
+		}
+		else
+		{
+			log_warn("braintee", "not restoring stale base %d for '%s': occupied locally", pAcc->m_BaseId, pAcc->m_aLogin);
+			m_Accounts.ClearBaseOwnership(pAcc->m_aLogin);
+			m_pGameContext->SendChatTarget(ClientId, "Your previous base is occupied. Claim a free base; your BrainTees are safe.");
+		}
 	}
 }
 
@@ -1574,6 +1613,11 @@ bool CBrainTeeManager::TryDropMountedBrainTee(CCharacter *pPlayer)
 		return false;
 
 	const int ClientId = pPlayer->GetPlayer()->GetCid();
+	if(m_Roulette.IsRewardMounted(ClientId))
+	{
+		m_pGameContext->SendChatTarget(ClientId, "Награду рулетки нельзя бросить: отнесите её на базу");
+		return true;
+	}
 	SBrainTeeMountState *pMount = m_Mount.Get(ClientId);
 	if(!pMount || !pMount->m_Active)
 		return false;
@@ -1663,9 +1707,20 @@ bool CBrainTeeManager::PlaceCarriedAt(int ClientId, int BaseId, int SlotIndex)
 			return false;
 	}
 
-	if(!SpawnCarriedBrainTee(*pMount, BaseId, SlotIndex, ClientId, pMount->m_IsStolen))
+	if(!m_Roulette.PreparePlacement(ClientId, BaseId, SlotIndex))
 		return false;
+	if(!SpawnCarriedBrainTee(*pMount, BaseId, SlotIndex, ClientId, pMount->m_IsStolen))
+	{
+		m_Roulette.PlacementFailed(ClientId);
+		return false;
+	}
 
+	if(!m_Roulette.PlacementFinished(ClientId))
+	{
+		if(CBrainTeeEntity *pEntity = FindByVirtualClientId(pMount->m_VirtualClientId))
+			pEntity->SetCarried(ClientId);
+		return false;
+	}
 	m_Mount.Dismount(*this, ClientId, false);
 	AdvanceTutorialAfterPlacement(ClientId);
 	return true;
@@ -2194,18 +2249,123 @@ void CBrainTeeManager::OnPlayerDeath(int ClientId)
 {
 	if(ClientId >= 0 && ClientId < SERVER_MAX_CLIENTS)
 		m_aBaseInvincibleApplied[ClientId] = false;
-	DropCarriedBrainTeeOnDeath(ClientId);
+	if(!m_Roulette.StashMountedReward(ClientId))
+		DropCarriedBrainTeeOnDeath(ClientId);
 	ReleaseClaimByOwner(ClientId);
+}
+
+bool CBrainTeeManager::StartRouletteSelection(int ClientId, std::string &ErrorOut)
+{
+	return m_Roulette.StartSelection(ClientId, ErrorOut);
+}
+
+bool CBrainTeeManager::OnRouletteHammerFire(CCharacter *pPlayer, vec2 TargetPos)
+{
+	return m_Roulette.OnHammerFire(pPlayer, TargetPos);
+}
+
+std::string CBrainTeeManager::RouletteStatus() const
+{
+	return m_Roulette.Status();
+}
+
+bool CBrainTeeManager::CancelRoulette(std::string &MessageOut)
+{
+	return m_Roulette.Cancel(MessageOut);
+}
+
+bool CBrainTeeManager::RequestLogout(int ClientId, std::string &ErrorOut)
+{
+	if(!m_pGameContext || ClientId < 0 || ClientId >= SERVER_MAX_CLIENTS || !m_pGameContext->m_apPlayers[ClientId])
+	{
+		ErrorOut = "Команда доступна только игроку";
+		return false;
+	}
+	if(!m_Accounts.GetByClient(ClientId))
+	{
+		ErrorOut = "Вы не вошли в аккаунт";
+		return false;
+	}
+	if(m_aLogoutEndTick[ClientId] > m_pGameContext->Server()->Tick())
+	{
+		ErrorOut = "Выход из аккаунта уже запущен";
+		return false;
+	}
+	if(!m_pGameContext->m_apPlayers[ClientId]->GetCharacter())
+	{
+		ErrorOut = "Для выхода из аккаунта нужно быть живым";
+		return false;
+	}
+
+	const int TickSpeed = std::max(1, m_pGameContext->Server()->TickSpeed());
+	m_aLogoutEndTick[ClientId] = m_pGameContext->Server()->Tick() + LOGOUT_DELAY_SECONDS * TickSpeed;
+	m_aLogoutLastSeconds[ClientId] = -1;
+	return true;
+}
+
+void CBrainTeeManager::ProcessLogouts()
+{
+	if(!m_pGameContext || !m_pGameContext->Server())
+		return;
+
+	const int CurrentTick = m_pGameContext->Server()->Tick();
+	const int TickSpeed = std::max(1, m_pGameContext->Server()->TickSpeed());
+	for(int ClientId = 0; ClientId < SERVER_MAX_CLIENTS; ClientId++)
+	{
+		if(m_aLogoutEndTick[ClientId] <= 0)
+			continue;
+
+		CPlayer *pPlayer = m_pGameContext->m_apPlayers[ClientId];
+		if(!pPlayer || !m_Accounts.GetByClient(ClientId))
+		{
+			m_aLogoutEndTick[ClientId] = 0;
+			m_aLogoutLastSeconds[ClientId] = -1;
+			continue;
+		}
+
+		const int RemainingTicks = m_aLogoutEndTick[ClientId] - CurrentTick;
+		if(RemainingTicks > 0)
+		{
+			const int RemainingSeconds = (RemainingTicks + TickSpeed - 1) / TickSpeed;
+			if(RemainingSeconds != m_aLogoutLastSeconds[ClientId])
+			{
+				char aBuf[128];
+				str_format(aBuf, sizeof(aBuf), "Выход из аккаунта через %d сек.", RemainingSeconds);
+				m_pGameContext->SendBroadcast(aBuf, ClientId, true);
+				m_aLogoutLastSeconds[ClientId] = RemainingSeconds;
+			}
+			continue;
+		}
+
+		m_aLogoutEndTick[ClientId] = 0;
+		m_aLogoutLastSeconds[ClientId] = -1;
+		if(!pPlayer->GetCharacter())
+		{
+			m_pGameContext->SendBroadcast("", ClientId, true);
+			m_pGameContext->SendChatTarget(ClientId, "Выход отменен: персонаж должен быть живым");
+			continue;
+		}
+
+		pPlayer->KillCharacter(WEAPON_SELF);
+		OnPlayerLogout(ClientId);
+		pPlayer->Respawn();
+		m_pGameContext->SendBroadcast("", ClientId, true);
+		m_pGameContext->SendChatTarget(ClientId, "Вы вышли из аккаунта");
+	}
 }
 
 void CBrainTeeManager::OnPlayerLogout(int ClientId)
 {
 	if(ClientId >= 0 && ClientId < SERVER_MAX_CLIENTS)
 	{
+		m_aLogoutEndTick[ClientId] = 0;
+		m_aLogoutLastSeconds[ClientId] = -1;
 		m_aAdminAllCustomWeapons[ClientId] = false;
 		m_aAdminCustomWeaponMask[ClientId] = 0;
 	}
-	ReturnCarriedBrainTee(ClientId);
+	const bool RouletteRewardStashed = m_Roulette.StashMountedReward(ClientId);
+	if(!RouletteRewardStashed)
+		ReturnCarriedBrainTee(ClientId);
 	ProcessCarryDrop(ClientId);
 	ReleaseClaimByOwner(ClientId);
 
@@ -2228,14 +2388,13 @@ void CBrainTeeManager::OnPlayerLogout(int ClientId)
 		char aLogin[sizeof(pAcc->m_aLogin)];
 		str_copy(aLogin, pAcc->m_aLogin);
 		const int RuntimeBaseId = m_Bases.BaseIdForOwner(aLogin);
-		const int BaseId = RuntimeBaseId >= 0 ? RuntimeBaseId : (pAcc->m_OwnsBase ? pAcc->m_BaseId : -1);
 
-		if(BaseId >= 0)
+		if(RuntimeBaseId >= 0)
 		{
-			BrainTeeDbg("OnPlayerLogout: client %d save and clear base %d for '%s'", ClientId, BaseId, aLogin);
+			BrainTeeDbg("OnPlayerLogout: client %d save and clear base %d for '%s'", ClientId, RuntimeBaseId, aLogin);
 			PersistBaseInventory(aLogin);
-			ClearRuntimeBase(BaseId, aLogin);
-			m_Bases.ReleaseBase(BaseId);
+			ClearRuntimeBase(RuntimeBaseId, aLogin);
+			m_Bases.ReleaseBase(RuntimeBaseId);
 		}
 		// Always clear the shared ownership record. The local account cache can
 		// be stale when another server wrote the claim.
@@ -2252,6 +2411,7 @@ void CBrainTeeManager::OnPlayerLogout(int ClientId)
 void CBrainTeeManager::OnPlayerDisconnect(int ClientId)
 {
 	OnPlayerLogout(ClientId);
+	m_Roulette.OnPlayerDisconnect(ClientId);
 	if(ClientId >= 0 && ClientId < SERVER_MAX_CLIENTS)
 	{
 		m_aClientJailRecord[ClientId] = -1;
@@ -3309,6 +3469,28 @@ bool CBrainTeeManager::ActivateServerLuck(int Multiplier, int Minutes)
 	return true;
 }
 
+bool CBrainTeeManager::ActivateGlobalServerLuck(int Multiplier, int Minutes)
+{
+	if(!m_pGameContext || Multiplier < 1 || Minutes <= 0)
+		return false;
+
+	const int64_t Until = time_timestamp() + (int64_t)Minutes * 60;
+	IOHANDLE File = m_pGameContext->Storage()->OpenFile(BRAINTEE_GLOBAL_LUCK_FILE, IOFLAG_WRITE, IStorage::TYPE_SAVE);
+	if(!File)
+		return false;
+
+	char aState[96];
+	str_format(aState, sizeof(aState), "%d %lld\n", Multiplier, (long long)Until);
+	io_write(File, aState, str_length(aState));
+	io_close(File);
+
+	m_LuckMultiplier = Multiplier;
+	m_LuckUntil = Until;
+	m_LastGlobalLuckUntil = Until;
+	m_Spawner.SetLuckMultiplier(Multiplier);
+	return true;
+}
+
 int CBrainTeeManager::ServerLuckMultiplier() const
 {
 	return BrainTeeIsActiveUntil(m_LuckUntil) ? m_LuckMultiplier : 1;
@@ -3625,32 +3807,45 @@ std::vector<SBrainTeeSavedSlot> CBrainTeeManager::CollectBaseBrainTees(int BaseI
 		Slot.m_StoredBalance = pEntity->StoredBalance();
 		Slots.push_back(Slot);
 	}
+	std::sort(Slots.begin(), Slots.end(), [](const SBrainTeeSavedSlot &A, const SBrainTeeSavedSlot &B) {
+		return A.m_SlotIndex < B.m_SlotIndex;
+	});
 
 	return Slots;
 }
 
-void CBrainTeeManager::PersistBaseInventory(const char *pOwnerLogin)
+bool CBrainTeeManager::PersistBaseInventory(const char *pOwnerLogin)
 {
 	if(!pOwnerLogin || !pOwnerLogin[0])
-		return;
+		return false;
 
-	const SBrainTeeAccount *pAcc = m_Accounts.GetByLogin(pOwnerLogin);
-	if(!pAcc)
-		return;
 	const int RuntimeBaseId = m_Bases.BaseIdForOwner(pOwnerLogin);
-	const int BaseId = RuntimeBaseId >= 0 ? RuntimeBaseId : (pAcc->m_OwnsBase ? pAcc->m_BaseId : -1);
-	if(BaseId < 0)
-		return;
+	if(RuntimeBaseId < 0 || !m_Bases.IsOwner(RuntimeBaseId, pOwnerLogin))
+	{
+		BrainTeeDbg("PersistBaseInventory: skip '%s' without a locally owned base", pOwnerLogin);
+		return false;
+	}
+	if(m_CompleteBaseInventories.find(pOwnerLogin) == m_CompleteBaseInventories.end())
+	{
+		BrainTeeDbg("PersistBaseInventory: skip incomplete inventory for '%s'", pOwnerLogin);
+		return false;
+	}
 
-	const auto Slots = CollectBaseBrainTees(BaseId, pOwnerLogin);
-	BrainTeeDbg("PersistBaseInventory: '%s' base %d -> %d saved slots", pOwnerLogin, BaseId, (int)Slots.size());
-	m_Accounts.SetSavedBaseBrainTees(pOwnerLogin, Slots);
+	const auto Slots = CollectBaseBrainTees(RuntimeBaseId, pOwnerLogin);
+	BrainTeeDbg("PersistBaseInventory: '%s' base %d -> %d saved slots", pOwnerLogin, RuntimeBaseId, (int)Slots.size());
+	if(!m_Accounts.SetSavedBaseBrainTees(pOwnerLogin, Slots))
+	{
+		log_error("braintee", "failed to persist base inventory for '%s'", pOwnerLogin);
+		return false;
+	}
+	return true;
 }
 
 void CBrainTeeManager::ClearRuntimeBase(int BaseId, const char *pOwnerLogin)
 {
 	if(BaseId < 0 || !pOwnerLogin || !pOwnerLogin[0])
 		return;
+	m_CompleteBaseInventories.erase(pOwnerLogin);
 
 	for(CBrainTeeEntity *pEntity : m_vpEntities)
 	{
@@ -3696,7 +3891,19 @@ bool CBrainTeeManager::SpawnSavedBrainTee(const SBrainTeeSavedSlot &Slot, int Ba
 	const vec2 Pos = pBase->m_vSlots[Slot.m_SlotIndex];
 	const int VirtualClientId = AllocateVirtualClientId();
 	if(VirtualClientId < 0)
+	{
+		// Saved inventory has priority over temporary world spawns. The entity is
+		// retried by ProcessPeriodicPersist after the scheduled destroy frees an ID.
+		for(CBrainTeeEntity *pCandidate : m_vpEntities)
+		{
+			if(!pCandidate || pCandidate->IsMarkedForDestroy() || pCandidate->IsPurchased() ||
+				pCandidate->State() == CBrainTeeEntity::EState::BASED || pCandidate->State() == CBrainTeeEntity::EState::CARRIED)
+				continue;
+			pCandidate->ScheduleDestroy();
+			break;
+		}
 		return false;
+	}
 
 	const int DefIndex = FindDefinitionIndex(*pDef);
 	CBrainTeeEntity *pEntity = new CBrainTeeEntity(&m_pGameContext->m_World, Pos, *pDef, DefIndex, VirtualClientId, Slot.m_Mutation);
@@ -3707,14 +3914,20 @@ bool CBrainTeeManager::SpawnSavedBrainTee(const SBrainTeeSavedSlot &Slot, int Ba
 	return true;
 }
 
-void CBrainTeeManager::LoadBaseBrainTees(const char *pOwnerLogin, int BaseId)
+bool CBrainTeeManager::LoadBaseBrainTees(const char *pOwnerLogin, int BaseId)
 {
 	BrainTeeDbg("LoadBaseBrainTees: owner='%s' base=%d", pOwnerLogin ? pOwnerLogin : "", BaseId);
+	if(!pOwnerLogin || !pOwnerLogin[0] || BaseId < 0)
+		return false;
+	m_CompleteBaseInventories.erase(pOwnerLogin);
 	const std::vector<SBrainTeeSavedSlot> *pSlots = m_Accounts.GetSavedBaseBrainTees(pOwnerLogin);
-	if(!pSlots || pSlots->empty())
+	if(!pSlots)
+		return false;
+	if(pSlots->empty())
 	{
-		BrainTeeDbg("LoadBaseBrainTees: no saved slots for '%s'", pOwnerLogin ? pOwnerLogin : "");
-		return;
+		BrainTeeDbg("LoadBaseBrainTees: no saved slots for '%s'", pOwnerLogin);
+		m_CompleteBaseInventories.insert(pOwnerLogin);
+		return true;
 	}
 
 	BrainTeeDbg("LoadBaseBrainTees: %d saved slots to spawn", (int)pSlots->size());
@@ -3722,12 +3935,27 @@ void CBrainTeeManager::LoadBaseBrainTees(const char *pOwnerLogin, int BaseId)
 	int Loaded = 0;
 	for(const SBrainTeeSavedSlot &Slot : *pSlots)
 	{
-		if(SpawnSavedBrainTee(Slot, BaseId, pOwnerLogin))
+		CBrainTeeEntity *pExisting = FindBasedAt(BaseId, Slot.m_SlotIndex);
+		if(pExisting && str_comp(pExisting->OwnerLogin(), pOwnerLogin) == 0 &&
+			str_comp(pExisting->Definition().m_aId, Slot.m_aDefinitionId) == 0 &&
+			pExisting->Mutation() == Slot.m_Mutation)
+		{
+			Loaded++;
+			continue;
+		}
+		if(!pExisting && SpawnSavedBrainTee(Slot, BaseId, pOwnerLogin))
 			Loaded++;
 	}
 
-	if(Loaded > 0)
-		log_info("braintee", "loaded %d braintees for '%s' on base %d", Loaded, pOwnerLogin, BaseId);
+	if(Loaded != (int)pSlots->size())
+	{
+		log_error("braintee", "base inventory for '%s' is incomplete on base %d: %d/%d loaded; database snapshot is protected",
+			pOwnerLogin, BaseId, Loaded, (int)pSlots->size());
+		return false;
+	}
+	m_CompleteBaseInventories.insert(pOwnerLogin);
+	log_info("braintee", "loaded %d braintees for '%s' on base %d", Loaded, pOwnerLogin, BaseId);
+	return true;
 }
 
 void CBrainTeeManager::OnBaseClaimed(const char *pOwnerLogin, int BaseId)
@@ -3756,7 +3984,11 @@ void CBrainTeeManager::ProcessPeriodicPersist()
 		const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
 		if(!pAcc || m_Bases.BaseIdForOwner(pAcc->m_aLogin) < 0)
 			continue;
-		PersistBaseInventory(pAcc->m_aLogin);
+		const int BaseId = m_Bases.BaseIdForOwner(pAcc->m_aLogin);
+		if(m_CompleteBaseInventories.find(pAcc->m_aLogin) == m_CompleteBaseInventories.end())
+			LoadBaseBrainTees(pAcc->m_aLogin, BaseId);
+		else
+			PersistBaseInventory(pAcc->m_aLogin);
 	}
 }
 
@@ -3771,6 +4003,46 @@ void CBrainTeeManager::ProcessServerLuck()
 	}
 
 	m_Spawner.SetLuckMultiplier(m_LuckMultiplier);
+}
+
+void CBrainTeeManager::ProcessGlobalServerLuck()
+{
+	if(!m_pGameContext)
+		return;
+	const int CurrentTick = m_pGameContext->Server()->Tick();
+	const int PollTicks = std::max(1, m_pGameContext->Server()->TickSpeed());
+	if(m_LastGlobalLuckPollTick > 0 && CurrentTick - m_LastGlobalLuckPollTick < PollTicks)
+		return;
+	m_LastGlobalLuckPollTick = CurrentTick;
+
+	IOHANDLE File = m_pGameContext->Storage()->OpenFile(BRAINTEE_GLOBAL_LUCK_FILE, IOFLAG_READ, IStorage::TYPE_SAVE);
+	if(!File)
+		return;
+	char aState[96];
+	const unsigned Read = io_read(File, aState, sizeof(aState) - 1);
+	io_close(File);
+	aState[Read] = '\0';
+
+	int Multiplier = 0;
+	long long UntilValue = 0;
+	std::istringstream State(aState);
+	if(!(State >> Multiplier >> UntilValue) || Multiplier < 1 || UntilValue < 0)
+		return;
+	const int64_t Until = UntilValue;
+	if(BrainTeeIsActiveUntil(Until))
+	{
+		m_LuckMultiplier = Multiplier;
+		m_LuckUntil = Until;
+		m_LastGlobalLuckUntil = Until;
+		m_Spawner.SetLuckMultiplier(Multiplier);
+	}
+	else if(m_LastGlobalLuckUntil > 0 && m_LuckUntil == m_LastGlobalLuckUntil)
+	{
+		m_LuckMultiplier = 1;
+		m_LuckUntil = 0;
+		m_LastGlobalLuckUntil = 0;
+		m_Spawner.SetLuckMultiplier(1);
+	}
 }
 
 void CBrainTeeManager::ProcessVanish()
@@ -4247,8 +4519,8 @@ void CBrainTeeManager::LoadJails(bool Log)
 		SJailRecord Record;
 		std::string Login;
 		std::string Ip;
-		std::string TimeoutDigits;
-		if(!(Row >> Record.m_Until >> Login >> Ip >> TimeoutDigits) || Record.m_Until <= Now)
+		std::string TimeoutHash;
+		if(!(Row >> Record.m_Until >> Login >> Ip >> TimeoutHash) || Record.m_Until <= Now)
 			continue;
 		std::string Reason;
 		std::getline(Row >> std::ws, Reason);
@@ -4256,11 +4528,11 @@ void CBrainTeeManager::LoadJails(bool Log)
 			str_copy(Record.m_aLogin, Login.c_str());
 		if(Ip != "-")
 			str_copy(Record.m_aIp, Ip.c_str());
-		if(TimeoutDigits != "-")
-			str_copy(Record.m_aTimeoutDigits, TimeoutDigits.c_str());
+		if(TimeoutHash != "-")
+			str_copy(Record.m_aTimeoutHash, TimeoutHash.c_str());
 		if(!Reason.empty())
 			str_copy(Record.m_aReason, Reason.c_str());
-		if(Record.m_aLogin[0] || Record.m_aIp[0] || Record.m_aTimeoutDigits[0])
+		if(Record.m_aLogin[0] || (Record.m_aIp[0] && Record.m_aTimeoutHash[0]))
 			m_vJails.push_back(Record);
 	}
 	free(pData);
@@ -4293,7 +4565,7 @@ bool CBrainTeeManager::SaveJails() const
 		str_format(aLine, sizeof(aLine), "%lld %s %s %s %s\n", (long long)Record.m_Until,
 			Record.m_aLogin[0] ? Record.m_aLogin : "-",
 			Record.m_aIp[0] ? Record.m_aIp : "-",
-			Record.m_aTimeoutDigits[0] ? Record.m_aTimeoutDigits : "-", aReason);
+			Record.m_aTimeoutHash[0] ? Record.m_aTimeoutHash : "-", aReason);
 		io_write(File, aLine, str_length(aLine));
 	}
 	io_close(File);
@@ -4308,15 +4580,21 @@ int CBrainTeeManager::ResolveJailForClient(int ClientId, bool UpdateIdentity)
 
 	char aLogin[64] = "";
 	char aIp[48] = "";
-	char aTimeoutDigits[64] = "";
+	char aTimeoutHash[SHA256_MAXSTRSIZE] = "";
 	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
 	if(pAcc)
 		str_copy(aLogin, pAcc->m_aLogin);
 	BrainTeeFormatClientIp(m_pGameContext->Server()->ClientAddr(ClientId), aIp, sizeof(aIp));
-	BrainTeeTimeoutDigits(m_pGameContext->m_apPlayers[ClientId]->m_aTimeoutCode, aTimeoutDigits, sizeof(aTimeoutDigits));
+	BrainTeeTimeoutHash(m_pGameContext->m_apPlayers[ClientId]->m_aTimeoutCode, aTimeoutHash, sizeof(aTimeoutHash));
+	auto MatchesRecord = [&](const SJailRecord &Record) {
+		const bool LoginMatch = aLogin[0] && Record.m_aLogin[0] && str_comp(aLogin, Record.m_aLogin) == 0;
+		const bool IpMatch = aIp[0] && Record.m_aIp[0] && str_comp(aIp, Record.m_aIp) == 0;
+		const bool TimeoutMatch = aTimeoutHash[0] && Record.m_aTimeoutHash[0] && str_comp(aTimeoutHash, Record.m_aTimeoutHash) == 0;
+		return LoginMatch || (IpMatch && TimeoutMatch);
+	};
 
 	int RecordIndex = m_aClientJailRecord[ClientId];
-	if(RecordIndex < 0 || RecordIndex >= (int)m_vJails.size() || m_vJails[RecordIndex].m_Until <= time_timestamp())
+	if(RecordIndex < 0 || RecordIndex >= (int)m_vJails.size() || m_vJails[RecordIndex].m_Until <= time_timestamp() || !MatchesRecord(m_vJails[RecordIndex]))
 	{
 		RecordIndex = -1;
 		for(int i = 0; i < (int)m_vJails.size(); i++)
@@ -4324,10 +4602,7 @@ int CBrainTeeManager::ResolveJailForClient(int ClientId, bool UpdateIdentity)
 			const SJailRecord &Record = m_vJails[i];
 			if(Record.m_Until <= time_timestamp())
 				continue;
-			const bool LoginMatch = aLogin[0] && Record.m_aLogin[0] && str_comp(aLogin, Record.m_aLogin) == 0;
-			const bool IpMatch = aIp[0] && Record.m_aIp[0] && str_comp(aIp, Record.m_aIp) == 0;
-			const bool TimeoutMatch = aTimeoutDigits[0] && Record.m_aTimeoutDigits[0] && str_comp(aTimeoutDigits, Record.m_aTimeoutDigits) == 0;
-			if(LoginMatch || IpMatch || TimeoutMatch)
+			if(MatchesRecord(Record))
 			{
 				RecordIndex = i;
 				break;
@@ -4341,33 +4616,24 @@ int CBrainTeeManager::ResolveJailForClient(int ClientId, bool UpdateIdentity)
 	if(UpdateIdentity)
 	{
 		SJailRecord &Record = m_vJails[RecordIndex];
-		const bool SameIp = Record.m_aIp[0] && aIp[0] && str_comp(Record.m_aIp, aIp) == 0;
-		// Different accounts on the same IP are one jail group, not evasion.
-		// A changed IP matched by account or /timeout still extends the term.
-		const bool Mismatch = !SameIp && (
-			(Record.m_aLogin[0] && aLogin[0] && str_comp(Record.m_aLogin, aLogin) != 0) ||
-			(Record.m_aIp[0] && aIp[0] && str_comp(Record.m_aIp, aIp) != 0) ||
-			(Record.m_aTimeoutDigits[0] && aTimeoutDigits[0] && str_comp(Record.m_aTimeoutDigits, aTimeoutDigits) != 0));
+		const bool LoginMatch = aLogin[0] && Record.m_aLogin[0] && str_comp(aLogin, Record.m_aLogin) == 0;
+		const bool DeviceMatch = aIp[0] && Record.m_aIp[0] && str_comp(aIp, Record.m_aIp) == 0 &&
+			aTimeoutHash[0] && Record.m_aTimeoutHash[0] && str_comp(aTimeoutHash, Record.m_aTimeoutHash) == 0;
+		const bool CanRefreshDevice = LoginMatch || !Record.m_aLogin[0];
 		bool Changed = false;
-		if(aLogin[0] && (!Record.m_aLogin[0] || !SameIp) && str_comp(Record.m_aLogin, aLogin) != 0)
+		if(!Record.m_aLogin[0] && aLogin[0] && DeviceMatch)
 		{
 			str_copy(Record.m_aLogin, aLogin);
 			Changed = true;
 		}
-		if(aIp[0] && str_comp(Record.m_aIp, aIp) != 0)
+		if(CanRefreshDevice && aIp[0] && str_comp(Record.m_aIp, aIp) != 0)
 		{
 			str_copy(Record.m_aIp, aIp);
 			Changed = true;
 		}
-		if(aTimeoutDigits[0] && (!Record.m_aTimeoutDigits[0] || !SameIp) && str_comp(Record.m_aTimeoutDigits, aTimeoutDigits) != 0)
+		if(CanRefreshDevice && aTimeoutHash[0] && str_comp(Record.m_aTimeoutHash, aTimeoutHash) != 0)
 		{
-			str_copy(Record.m_aTimeoutDigits, aTimeoutDigits);
-			Changed = true;
-		}
-		if(Mismatch)
-		{
-			Record.m_Until += BRAINTEE_JAIL_EVASION_SECONDS;
-			m_pGameContext->SendChatTarget(ClientId, "Jail evasion detected: +1 hour");
+			str_copy(Record.m_aTimeoutHash, aTimeoutHash);
 			Changed = true;
 		}
 		if(Changed)
@@ -4402,6 +4668,14 @@ bool CBrainTeeManager::JailPlayer(int ClientId, int Hours, const char *pReason, 
 		ErrorOut = "Map has no jail tile 200";
 		return false;
 	}
+	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
+	char aTimeoutHash[SHA256_MAXSTRSIZE] = "";
+	BrainTeeTimeoutHash(m_pGameContext->m_apPlayers[ClientId]->m_aTimeoutCode, aTimeoutHash, sizeof(aTimeoutHash));
+	if(!pAcc && !aTimeoutHash[0])
+	{
+		ErrorOut = "Player has no stable jail identity (login or timeout code required)";
+		return false;
+	}
 	Hours = std::clamp(Hours, 1, 24 * 365);
 	// Other game server processes use the same jail file. Merge their latest
 	// changes before modifying it locally.
@@ -4415,23 +4689,21 @@ bool CBrainTeeManager::JailPlayer(int ClientId, int Hours, const char *pReason, 
 		m_aClientJailRecord[ClientId] = RecordIndex;
 	}
 	SJailRecord &Record = m_vJails[RecordIndex];
-	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
 	if(pAcc)
 		str_copy(Record.m_aLogin, pAcc->m_aLogin);
 	BrainTeeFormatClientIp(m_pGameContext->Server()->ClientAddr(ClientId), Record.m_aIp, sizeof(Record.m_aIp));
-	BrainTeeTimeoutDigits(m_pGameContext->m_apPlayers[ClientId]->m_aTimeoutCode, Record.m_aTimeoutDigits, sizeof(Record.m_aTimeoutDigits));
+	str_copy(Record.m_aTimeoutHash, aTimeoutHash);
 	str_copy(Record.m_aReason, pReason && pReason[0] ? pReason : "Причина не указана");
 	Record.m_Until = std::max<int64_t>(Record.m_Until, time_timestamp()) + (int64_t)Hours * 60 * 60;
 	SaveJails();
 
-	// The ID only selects an IP. Jail every connected player sharing it.
+	// ClientId only selects the target. Apply the record to other clients only
+	// when their login or strong IP + timeout identity resolves to this record.
 	for(int OtherId = 0; OtherId < SERVER_MAX_CLIENTS; OtherId++)
 	{
 		if(!m_pGameContext->m_apPlayers[OtherId] || m_pGameContext->Server()->ClientSlotEmpty(OtherId))
 			continue;
-		char aOtherIp[48];
-		BrainTeeFormatClientIp(m_pGameContext->Server()->ClientAddr(OtherId), aOtherIp, sizeof(aOtherIp));
-		if(str_comp(aOtherIp, Record.m_aIp) != 0)
+		if(ResolveJailForClient(OtherId, false) != RecordIndex)
 			continue;
 		m_aClientJailRecord[OtherId] = RecordIndex;
 		m_aClientJailApplied[OtherId] = true;
@@ -4576,6 +4848,57 @@ bool CBrainTeeManager::ClearBaseForAccount(const char *pLogin)
 	return m_Accounts.ClearBaseOwnership(pLogin);
 }
 
+bool CBrainTeeManager::GiveBrainTeeOnBase(const char *pLogin, const char *pDefinitionId, std::string &ErrorOut)
+{
+	const SBrainTeeAccount *pAcc = m_Accounts.GetByLogin(pLogin);
+	if(!pAcc)
+	{
+		ErrorOut = "account not found";
+		return false;
+	}
+	if(!m_Registry.FindById(pDefinitionId))
+	{
+		ErrorOut = "braintee id not found";
+		return false;
+	}
+
+	const int RuntimeBaseId = m_Bases.BaseIdForOwner(pLogin);
+	const int BaseId = RuntimeBaseId >= 0 ? RuntimeBaseId : (pAcc->m_OwnsBase ? pAcc->m_BaseId : -1);
+	const SBrainTeeBase *pBase = m_Bases.GetBase(BaseId);
+	if(!pBase || !m_Bases.IsOwner(BaseId, pLogin))
+	{
+		ErrorOut = "account has no active base on this server";
+		return false;
+	}
+
+	int FreeSlot = -1;
+	for(int Slot = 0; Slot < (int)pBase->m_vSlots.size(); Slot++)
+	{
+		if(!FindBasedAt(BaseId, Slot))
+		{
+			FreeSlot = Slot;
+			break;
+		}
+	}
+	if(FreeSlot < 0)
+	{
+		ErrorOut = "base has no free slots";
+		return false;
+	}
+
+	SBrainTeeSavedSlot Slot;
+	str_copy(Slot.m_aDefinitionId, pDefinitionId);
+	Slot.m_SlotIndex = FreeSlot;
+	Slot.m_Purchased = true;
+	if(!SpawnSavedBrainTee(Slot, BaseId, pLogin))
+	{
+		ErrorOut = "failed to spawn braintee";
+		return false;
+	}
+	PersistBaseInventory(pLogin);
+	return true;
+}
+
 bool CBrainTeeManager::SetBaseForClient(int ClientId, int BaseId)
 {
 	const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
@@ -4595,7 +4918,14 @@ bool CBrainTeeManager::SetBaseForClient(int ClientId, int BaseId)
 
 	str_copy(pBase->m_aOwnerLogin, pAcc->m_aLogin);
 	pBase->m_Members = pAcc->m_Members;
-	return m_Accounts.SetBase(pAcc->m_aLogin, BaseId);
+	if(!m_Accounts.SetBase(pAcc->m_aLogin, BaseId))
+	{
+		pBase->m_aOwnerLogin[0] = '\0';
+		pBase->m_Members.clear();
+		return false;
+	}
+	OnBaseClaimed(pAcc->m_aLogin, BaseId);
+	return true;
 }
 
 #if 0 // Removed BrainTee upgrader implementation.
@@ -4764,7 +5094,9 @@ bool CBrainTeeManager::TryUpgraderFire(CCharacter *pPlayer)
 
 void CBrainTeeManager::Tick()
 {
+	ProcessLogouts();
 	ProcessServerLuck();
+	ProcessGlobalServerLuck();
 	ProcessVanish();
 	ProcessTutorials();
 	ProcessBaseAfk();
@@ -4781,6 +5113,7 @@ void CBrainTeeManager::Tick()
 	ProcessUnpinPlacement();
 	ProcessClaimedRelease();
 	ProcessClaimedPlacement();
+	m_Roulette.Tick();
 	m_Mount.Tick(*this);
 	ProcessStolenReturns();
 	ProcessHoverInfo();
@@ -4794,6 +5127,7 @@ void CBrainTeeManager::Tick()
 	const int TickSpeed = m_pGameContext->Server()->TickSpeed();
 	const int AbandonBaseTicks = CBrainTeeEntity::ABANDON_DESPAWN_BASE_SECONDS * TickSpeed;
 	const int AbandonOwnerTicks = CBrainTeeEntity::ABANDON_DESPAWN_OWNER_SECONDS * TickSpeed;
+	const int ClaimReleasedTicks = CBrainTeeEntity::CLAIM_RELEASED_DESPAWN_SECONDS * TickSpeed;
 	const int FreeDespawnTicks = FREE_DESPAWN_SECONDS * TickSpeed;
 
 	for(CBrainTeeEntity *pEntity : m_vpEntities)
@@ -4803,9 +5137,9 @@ void CBrainTeeManager::Tick()
 
 		if(pEntity->State() == CBrainTeeEntity::EState::ABANDONED)
 		{
-			if(pEntity->AbandonReason() == CBrainTeeEntity::EAbandonReason::CLAIM_RELEASED)
-				continue;
-			const int DespawnTicks = pEntity->AbandonReason() == CBrainTeeEntity::EAbandonReason::OWNER_REMOVED ? AbandonOwnerTicks : AbandonBaseTicks;
+			const int DespawnTicks = pEntity->AbandonReason() == CBrainTeeEntity::EAbandonReason::CLAIM_RELEASED ? ClaimReleasedTicks :
+				pEntity->AbandonReason() == CBrainTeeEntity::EAbandonReason::OWNER_REMOVED ? AbandonOwnerTicks :
+				AbandonBaseTicks;
 			if(pEntity->AbandonStartTick() >= 0 && CurrentTick - pEntity->AbandonStartTick() >= DespawnTicks)
 				pEntity->ScheduleDestroy();
 		}
@@ -4819,4 +5153,9 @@ void CBrainTeeManager::Tick()
 	// Entities marked for destroy are cleaned up by CGameWorld::RemoveEntities(),
 	// which calls Destroy() -> ~CBrainTeeEntity() -> OnEntityDestroyed(), removing
 	// them from m_vpEntities. Destroying them here as well would double-free.
+}
+
+void CBrainTeeManager::SnapRoulette(int SnappingClient)
+{
+	m_Roulette.Snap(SnappingClient);
 }
