@@ -398,20 +398,20 @@ bool CCharacter::Spawn(CPlayer *pPlayer, vec2 Pos)
 	m_VacuumCollisionDisabledByHold = false;
 	m_VacuumChangedCollision = false;
 	m_VacuumCaptureStartTick = -1;
-	m_VacuumCooldownUntilTick = -1;
+	m_VacuumCooldownUntilTick = pPlayer->m_VacuumCooldownUntilTick;
 	m_VacuumLastParticleTick = 0;
 	m_VacuumParticleCount = 0;
 	m_VacuumAimDirection = vec2(1.0f, 0.0f);
-	m_GorgoneCooldownUntilTick = -1;
+	m_GorgoneCooldownUntilTick = pPlayer->m_GorgoneCooldownUntilTick;
 	m_GorgoneCooldownNoticeTick = -1;
-	m_BurbulatorCooldownUntilTick = -1;
+	m_BurbulatorCooldownUntilTick = pPlayer->m_BurbulatorCooldownUntilTick;
 	m_BurbulatorCooldownNoticeTick = -1;
-	m_TelekinesisCooldownUntilTick = -1;
+	m_TelekinesisCooldownUntilTick = pPlayer->m_TelekinesisCooldownUntilTick;
 	m_TelekinesisCooldownNoticeTick = -1;
 	m_TelekinesisVictimId = -1;
 	m_TelekinesisHasCursorPos = false;
 	SyncGunWeaponGot();
-	m_SwapHammerCooldownUntilTick = -1;
+	m_SwapHammerCooldownUntilTick = pPlayer->m_SwapHammerCooldownUntilTick;
 	m_SwapHammerCooldownNoticeTick = -1;
 	m_SlowEffectUntilTick = -1;
 	m_CustomWeaponBroadcastState = 0;
@@ -2246,6 +2246,12 @@ void CCharacter::StopRecording()
 
 void CCharacter::Die(int Killer, int Weapon, bool SendKillMsg)
 {
+	m_pPlayer->m_VacuumCooldownUntilTick = m_VacuumCooldownUntilTick;
+	m_pPlayer->m_GorgoneCooldownUntilTick = m_GorgoneCooldownUntilTick;
+	m_pPlayer->m_TelekinesisCooldownUntilTick = m_TelekinesisCooldownUntilTick;
+	m_pPlayer->m_SwapHammerCooldownUntilTick = m_SwapHammerCooldownUntilTick;
+	m_pPlayer->m_BurbulatorCooldownUntilTick = m_BurbulatorCooldownUntilTick;
+
 	if(Killer != WEAPON_GAME && m_SetSavePos[RESCUEMODE_AUTO])
 		GetPlayer()->m_LastDeath = m_RescueTee[RESCUEMODE_AUTO];
 	StopRecording();

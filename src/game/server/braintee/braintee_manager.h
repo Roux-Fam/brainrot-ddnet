@@ -54,6 +54,7 @@ class CBrainTeeManager
 		char m_aLogin[64] = "";
 		char m_aIp[48] = "";
 		char m_aTimeoutHash[SHA256_MAXSTRSIZE] = "";
+		char m_aNameHash[SHA256_MAXSTRSIZE] = "";
 		char m_aReason[128] = "Причина не указана";
 	};
 
@@ -71,6 +72,7 @@ class CBrainTeeManager
 	int m_aClientJailRecord[SERVER_MAX_CLIENTS] = {};
 	bool m_aClientJailApplied[SERVER_MAX_CLIENTS] = {};
 	int m_LastJailBroadcastTick = 0;
+	bool m_PreparingMapShutdown = false;
 	std::unordered_map<int, int> m_MapTiles;
 	std::unordered_map<int, int> m_BaseOwnerVirtualIds;
 	int m_MapTileWidth = 0;
@@ -167,6 +169,7 @@ class CBrainTeeManager
 	void CollectMoneyOnHit(CCharacter *pPlayer, CBrainTeeEntity *pEntity);
 	void ProcessCarryDrop(int ClientId);
 	void ProcessStolenReturns();
+	void RewardInterruptedStealOnDisconnect(int OwnerClientId);
 	void ProcessHoverInfo();
 	void ProcessClaimedRelease();
 	void ProcessClaimedPlacement();
@@ -304,6 +307,7 @@ public:
 	bool OnRouletteHammerFire(CCharacter *pPlayer, vec2 TargetPos);
 	std::string RouletteStatus() const;
 	bool CancelRoulette(std::string &MessageOut);
+	bool ForceRouletteResult(int Result, std::string &MessageOut);
 	void OnPlayerLogout(int ClientId);
 	void OnPlayerDisconnect(int ClientId);
 	void OnTimeoutCode(int ClientId, const char *pTimeoutCode);

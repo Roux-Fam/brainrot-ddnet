@@ -90,7 +90,7 @@ const char *BetName(int Tile)
 bool CBrainTeeRoulette::Enabled() const
 {
 	return m_pManager && m_pManager->GameServer() &&
-		g_Config.m_SvBrainTeeServerId >= 1 && g_Config.m_SvBrainTeeServerId <= 3;
+		g_Config.m_SvBrainTeeServerId >= 1 && g_Config.m_SvBrainTeeServerId <= 6;
 }
 
 void CBrainTeeRoulette::Init(CBrainTeeManager *pManager)
@@ -117,6 +117,7 @@ void CBrainTeeRoulette::ResetRuntime()
 	m_vCenters.clear();
 	m_MountedRewards.clear();
 	m_SpinStartTick = 0;
+	m_ForcedResult = -1;
 	m_SpinStartAngle = -pi / 2.0f;
 	m_IdleAngle = -pi / 2.0f;
 	for(int ClientId = 0; ClientId < SERVER_MAX_CLIENTS; ClientId++)
@@ -398,6 +399,12 @@ bool CBrainTeeRoulette::OnHammerFire(CCharacter *pPlayer, vec2 TargetPos)
 	const int CurrentTick = m_pManager->GameServer()->Server()->Tick();
 	if(ClientId < 0 || ClientId >= SERVER_MAX_CLIENTS)
 		return false;
+	const int PlayerTile = m_pManager->MapTileAt((int)std::floor(pPlayer->m_Pos.x / 32.0f), (int)std::floor(pPlayer->m_Pos.y / 32.0f));
+	if(!BrainTeeTiles::IsRouletteTile(PlayerTile))
+	{
+		m_aSelectionUntilTick[ClientId] = 0;
+		return false;
+	}
 
 	const SBrainTeeAccount *pAcc = m_pManager->m_Accounts.GetByClient(ClientId);
 	SWager *pExistingWager = pAcc ? FindWager(pAcc->m_aLogin, m_RoundId) : nullptr;
@@ -421,7 +428,6 @@ bool CBrainTeeRoulette::OnHammerFire(CCharacter *pPlayer, vec2 TargetPos)
 	int Tile = m_pManager->MapTileAt((int)std::floor(TargetPos.x / 32.0f), (int)std::floor(TargetPos.y / 32.0f));
 	if(!BrainTeeTiles::IsRouletteBetTile(Tile))
 	{
-		const int PlayerTile = m_pManager->MapTileAt((int)std::floor(pPlayer->m_Pos.x / 32.0f), (int)std::floor(pPlayer->m_Pos.y / 32.0f));
 		if(BrainTeeTiles::IsRouletteBetTile(PlayerTile))
 			Tile = PlayerTile;
 	}
@@ -429,6 +435,12 @@ bool CBrainTeeRoulette::OnHammerFire(CCharacter *pPlayer, vec2 TargetPos)
 	{
 		return true;
 	}
+	const CClientMask EffectMask = pPlayer->TeamMask();
+	const auto CreateCursorBetEffect = [&]() {
+		m_pManager->GameServer()->CreateDeath(TargetPos, ClientId, EffectMask);
+		m_pManager->GameServer()->CreateHammerHit(TargetPos, EffectMask);
+		m_pManager->GameServer()->CreateSound(TargetPos, SOUND_PICKUP_ARMOR, EffectMask);
+	};
 
 	if(CanChangeWager)
 	{
@@ -444,6 +456,7 @@ bool CBrainTeeRoulette::OnHammerFire(CCharacter *pPlayer, vec2 TargetPos)
 		char aBuf[128];
 		str_format(aBuf, sizeof(aBuf), "Теперь вы ставите на %s", BetName(Tile));
 		m_pManager->GameServer()->SendChatTarget(ClientId, aBuf);
+		CreateCursorBetEffect();
 		return true;
 	}
 
@@ -511,10 +524,9 @@ bool CBrainTeeRoulette::OnHammerFire(CCharacter *pPlayer, vec2 TargetPos)
 		m_MountedRewards.erase(MountedReward);
 
 	const vec2 EffectPos = pPlayer->m_Pos + vec2(0.0f, -48.0f);
-	const CClientMask EffectMask = pPlayer->TeamMask();
 	m_pManager->GameServer()->CreatePlayerSpawn(EffectPos, EffectMask);
 	m_pManager->GameServer()->CreateBirthdayEffect(EffectPos, EffectMask);
-	m_pManager->GameServer()->CreateSound(EffectPos, SOUND_PICKUP_ARMOR, EffectMask);
+	CreateCursorBetEffect();
 
 	const int VirtualId = pMount->m_VirtualClientId;
 	m_pManager->m_Mount.Dismount(*m_pManager, ClientId, false);
@@ -552,31 +564,45 @@ const SBrainTeeDefinition *CBrainTeeRoulette::RewardDefinition(const SWager &Wag
 		return nullptr;
 	const int64_t TargetCost = (int64_t)pOriginal->m_Cost * Payout;
 	const SBrainTeeDefinition *pBest = nullptr;
+	const SBrainTeeDefinition *pNext = nullptr;
 	for(const SBrainTeeDefinition &Def : m_pManager->m_Registry.Definitions())
 	{
-		if(Def.m_Cost <= pOriginal->m_Cost || (int64_t)Def.m_Cost > TargetCost)
+		if(Def.m_Cost <= pOriginal->m_Cost)
 			continue;
-		if(!pBest || Def.m_Cost > pBest->m_Cost ||
-			(Def.m_Cost == pBest->m_Cost && Def.m_IncomePerSecond > pBest->m_IncomePerSecond) ||
-			(Def.m_Cost == pBest->m_Cost && Def.m_IncomePerSecond == pBest->m_IncomePerSecond && str_comp(Def.m_aId, pBest->m_aId) < 0))
+		if(!pNext || Def.m_Cost < pNext->m_Cost ||
+			(Def.m_Cost == pNext->m_Cost && Def.m_IncomePerSecond > pNext->m_IncomePerSecond) ||
+			(Def.m_Cost == pNext->m_Cost && Def.m_IncomePerSecond == pNext->m_IncomePerSecond && str_comp(Def.m_aId, pNext->m_aId) < 0))
+			pNext = &Def;
+		if((int64_t)Def.m_Cost <= TargetCost &&
+			(!pBest || Def.m_Cost > pBest->m_Cost ||
+				(Def.m_Cost == pBest->m_Cost && Def.m_IncomePerSecond > pBest->m_IncomePerSecond) ||
+				(Def.m_Cost == pBest->m_Cost && Def.m_IncomePerSecond == pBest->m_IncomePerSecond && str_comp(Def.m_aId, pBest->m_aId) < 0)))
 			pBest = &Def;
 	}
-	return pBest ? pBest : pOriginal;
+	return pBest ? pBest : (pNext ? pNext : pOriginal);
 }
 
 void CBrainTeeRoulette::StartSpin()
 {
 	if(m_Phase != EPhase::BETTING)
 		return;
-	CPrng *pPrng = m_pManager->GameServer()->m_World.m_Core.m_pPrng;
-	if(!pPrng)
-		return;
-	const uint32_t RejectionThreshold = (uint32_t)(-uint32_t(37)) % 37;
-	uint32_t RandomValue;
-	do
-		RandomValue = pPrng->RandomBits();
-	while(RandomValue < RejectionThreshold);
-	m_Result = (int)(RandomValue % 37);
+	if(m_ForcedResult >= 0)
+	{
+		m_Result = m_ForcedResult;
+		m_ForcedResult = -1;
+	}
+	else
+	{
+		CPrng *pPrng = m_pManager->GameServer()->m_World.m_Core.m_pPrng;
+		if(!pPrng)
+			return;
+		const uint32_t RejectionThreshold = (uint32_t)(-uint32_t(37)) % 37;
+		uint32_t RandomValue;
+		do
+			RandomValue = pPrng->RandomBits();
+		while(RandomValue < RejectionThreshold);
+		m_Result = (int)(RandomValue % 37);
+	}
 	m_Phase = EPhase::SPINNING;
 	m_SpinDeadline = time_timestamp() + SPIN_SECONDS;
 	m_SpinStartTick = m_pManager->GameServer()->Server()->Tick();
@@ -621,8 +647,13 @@ void CBrainTeeRoulette::SettleRound()
 			It = m_vWagers.erase(It);
 			continue;
 		}
+		const SBrainTeeDefinition *pOriginal = m_pManager->m_Registry.FindById(It->m_aDefinitionId);
 		if(const SBrainTeeDefinition *pReward = RewardDefinition(*It, Payout))
+		{
 			str_copy(It->m_aDefinitionId, pReward->m_aId);
+			if(pOriginal == pReward)
+				It->m_Mutation = EBrainTeeMutation::RAINBOW;
+		}
 		It->m_State = EWagerState::REWARD;
 		log_info("braintee-roulette", "winner '%s': tile=%d result=%d payout=x%d reward='%s'",
 			It->m_aLogin, It->m_BetTile, m_Result, Payout, It->m_aDefinitionId);
@@ -726,6 +757,41 @@ bool CBrainTeeRoulette::IsRewardMounted(int ClientId) const
 	return m_MountedRewards.find(ClientId) != m_MountedRewards.end();
 }
 
+bool CBrainTeeRoulette::DiscardAccountWagers(const char *pLogin, int ClientId)
+{
+	if(!pLogin || !pLogin[0])
+		return false;
+
+	bool Changed = false;
+	for(auto It = m_vWagers.begin(); It != m_vWagers.end();)
+	{
+		if(str_comp(It->m_aLogin, pLogin) == 0)
+		{
+			It = m_vWagers.erase(It);
+			Changed = true;
+		}
+		else
+			++It;
+	}
+	for(auto It = m_MountedRewards.begin(); It != m_MountedRewards.end();)
+	{
+		if(str_comp(It->second.c_str(), pLogin) == 0)
+			It = m_MountedRewards.erase(It);
+		else
+			++It;
+	}
+	if(ClientId >= 0 && ClientId < SERVER_MAX_CLIENTS)
+		m_aSelectionUntilTick[ClientId] = 0;
+	if(!Changed)
+		return true;
+	if(!SaveJournal())
+	{
+		log_error("braintee-roulette", "failed to persist wager cleanup after rebirth for '%s'", pLogin);
+		return false;
+	}
+	return true;
+}
+
 bool CBrainTeeRoulette::PreparePlacement(int ClientId, int BaseId, int SlotIndex)
 {
 	auto Mounted = m_MountedRewards.find(ClientId);
@@ -812,11 +878,11 @@ void CBrainTeeRoulette::ShowCasinoState()
 		const bool Inside = pPlayer && BrainTeeTiles::IsRouletteTile(Tile);
 		if(m_aInsideCasino[ClientId] && !Inside)
 		{
+			m_aSelectionUntilTick[ClientId] = 0;
 			const SBrainTeeAccount *pAcc = m_pManager->m_Accounts.GetByClient(ClientId);
 			SWager *pWager = pAcc ? FindWager(pAcc->m_aLogin, m_RoundId) : nullptr;
 			if(pWager && pWager->m_State == EWagerState::ESCROW)
 			{
-				m_aSelectionUntilTick[ClientId] = 0;
 				m_pManager->GameServer()->SendChatTarget(ClientId, "Ставка уже принята и останется в текущем раунде");
 			}
 		}
@@ -952,6 +1018,7 @@ void CBrainTeeRoulette::RefundRound()
 	m_BettingDeadline = 0;
 	m_SpinDeadline = 0;
 	m_Result = -1;
+	m_ForcedResult = -1;
 	m_RoundId++;
 	SaveJournal();
 }
@@ -989,5 +1056,29 @@ bool CBrainTeeRoulette::Cancel(std::string &MessageOut)
 	}
 	RefundRound();
 	MessageOut = "roulette round cancelled; all escrow wagers queued for return";
+	return true;
+}
+
+bool CBrainTeeRoulette::ForceNextResult(int Result, std::string &MessageOut)
+{
+	if(!Enabled())
+	{
+		MessageOut = "roulette disabled";
+		return false;
+	}
+	if(Result < 0 || Result > 36)
+	{
+		MessageOut = "number must be between 0 and 36";
+		return false;
+	}
+	if(m_Phase == EPhase::SPINNING)
+	{
+		MessageOut = "the wheel is already spinning";
+		return false;
+	}
+	m_ForcedResult = Result;
+	char aBuf[128];
+	str_format(aBuf, sizeof(aBuf), "next roulette round will land on %d", Result);
+	MessageOut = aBuf;
 	return true;
 }

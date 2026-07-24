@@ -59,6 +59,7 @@ private:
 	EAbandonReason m_AbandonReason;
 	int m_SpawnTick;
 	int m_HammerHits;
+	int m_HammerClientId;
 	int m_LastHammerTick;
 	int m_UnpinHammerHits;
 	int m_LastUnpinHammerTick;
@@ -112,6 +113,7 @@ public:
 	EAbandonReason AbandonReason() const { return m_AbandonReason; }
 	int SpawnTick() const { return m_SpawnTick; }
 	int HammerHits() const { return m_HammerHits; }
+	int HammerClientId() const { return m_HammerClientId; }
 	int UnpinHammerHits() const { return m_UnpinHammerHits; }
 	int LastHammerTick() const { return m_LastHammerTick; }
 	int UnpinReadyTick() const { return m_UnpinReadyTick; }
@@ -131,7 +133,7 @@ public:
 	void AddVelocity(vec2 Force);
 	void SetRawVelocity(vec2 Vel);
 	void ApplyShotgunImpulse(vec2 FromPos, float Strength);
-	void RegisterHammerHit(int CurrentTick);
+	void RegisterHammerHit(int ClientId, int CurrentTick);
 	void RegisterUnpinHit(int CurrentTick);
 	void ResetHammerHits();
 	void ResetUnpinHits();

@@ -464,7 +464,7 @@ MACRO_CONFIG_STR(SvBrainTeeFile, sv_braintee_file, 128, "braintee/braintees.json
 MACRO_CONFIG_INT(SvBrainTeeLobby, sv_braintee_lobby, 0, 0, 1, CFGFLAG_SERVER, "Enable BrainTee lobby mode")
 MACRO_CONFIG_STR(SvBrainTeeLobbyServers, sv_braintee_lobby_servers, 512, "RUS 1:127.0.0.1:8303,RUS 2:127.0.0.1:8304", CFGFLAG_SERVER, "Comma-separated lobby targets name:host:port")
 MACRO_CONFIG_INT(SvBrainTeeLobbyAutoPort, sv_braintee_lobby_auto_port, 0, 0, 65535, CFGFLAG_SERVER, "Redirect port for the auto lobby tee (0 for random non-full target)")
-MACRO_CONFIG_INT(SvBrainTeeServerId, sv_braintee_server_id, 0, 0, 3, CFGFLAG_SERVER, "BrainTee game server number (1-3), 0 for default")
+MACRO_CONFIG_INT(SvBrainTeeServerId, sv_braintee_server_id, 0, 0, 6, CFGFLAG_SERVER, "BrainTee game server number (1-6), 0 for default")
 MACRO_CONFIG_INT(SvBrainTeeTuneSpawn, sv_braintee_tune_spawn, 0, 0, 1, CFGFLAG_SERVER, "Spawn braintees from tune zone numbers 201-203")
 MACRO_CONFIG_INT(SvMaxClients, sv_max_clients, SERVER_MAX_CLIENTS, 1, SERVER_MAX_CLIENTS, CFGFLAG_SERVER, "Maximum number of clients that are allowed on a server")
 MACRO_CONFIG_INT(SvMaxClientsPerIp, sv_max_clients_per_ip, 4, 1, SERVER_MAX_CLIENTS, CFGFLAG_SERVER, "Maximum number of clients with the same IP that can connect to the server")

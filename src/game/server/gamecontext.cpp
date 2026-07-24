@@ -4366,27 +4366,36 @@ void CGameContext::ConBrainTeeGiveModerator(IConsole::IResult *pResult, void *pU
 void CGameContext::ConBrainTeeStatus(IConsole::IResult *pResult, void *pUserData)
 {
 	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
-	if(pResult->NumArguments() < 1)
-	{
-		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "status", "usage: status <player id>");
-		return;
-	}
-
-	const int TargetId = pResult->GetInteger(0);
-	if(TargetId < 0 || TargetId >= MAX_CLIENTS || !pSelf->m_apPlayers[TargetId] || pSelf->Server()->ClientSlotEmpty(TargetId))
+	const bool SinglePlayer = pResult->NumArguments() > 0;
+	const int RequestedId = SinglePlayer ? pResult->GetInteger(0) : -1;
+	if(SinglePlayer && (RequestedId < 0 || RequestedId >= MAX_CLIENTS))
 	{
 		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "status", "player not found");
 		return;
 	}
 
-	const SBrainTeeAccount *pAcc = pSelf->BrainTeeManager()->Accounts()->GetByClient(TargetId);
-	IServer::CClientInfo Info;
-	const bool HasInfo = pSelf->Server()->GetClientInfo(TargetId, &Info);
-	char aBuf[256];
-	str_format(aBuf, sizeof(aBuf), "id=%d name='%s' login='%s' version=%d client='%s'",
-		TargetId, pSelf->Server()->ClientName(TargetId), pAcc ? pAcc->m_aLogin : "not logged in",
-		pSelf->Server()->GetClientVersion(TargetId), HasInfo && Info.m_pDDNetVersionStr && Info.m_pDDNetVersionStr[0] ? Info.m_pDDNetVersionStr : "unknown");
-	pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "status", aBuf);
+	int PlayersShown = 0;
+	for(int TargetId = 0; TargetId < MAX_CLIENTS; TargetId++)
+	{
+		if(SinglePlayer && TargetId != RequestedId)
+			continue;
+		if(!pSelf->m_apPlayers[TargetId] || pSelf->Server()->ClientSlotEmpty(TargetId))
+			continue;
+
+		const SBrainTeeAccount *pAcc = pSelf->BrainTeeManager()->Accounts()->GetByClient(TargetId);
+		IServer::CClientInfo Info;
+		const bool HasInfo = pSelf->Server()->GetClientInfo(TargetId, &Info);
+		char aBuf[320];
+		str_format(aBuf, sizeof(aBuf), "id=%d ip=%s name='%s' login='%s' version=%d client='%s'",
+			TargetId, pSelf->Server()->ClientAddrString(TargetId, false), pSelf->Server()->ClientName(TargetId),
+			pAcc ? pAcc->m_aLogin : "not logged in", pSelf->Server()->GetClientVersion(TargetId),
+			HasInfo && Info.m_pDDNetVersionStr && Info.m_pDDNetVersionStr[0] ? Info.m_pDDNetVersionStr : "unknown");
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "status", aBuf);
+		PlayersShown++;
+	}
+
+	if(PlayersShown == 0)
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "status", SinglePlayer ? "player not found" : "no players online");
 }
 
 void CGameContext::ConBrainTeeSetBase(IConsole::IResult *pResult, void *pUserData)
@@ -4432,6 +4441,14 @@ void CGameContext::ConBrainTeeRouletteCancel(IConsole::IResult *pResult, void *p
 	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
 	std::string Message;
 	pSelf->BrainTeeManager()->CancelRoulette(Message);
+	pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee-roulette", Message.c_str());
+}
+
+void CGameContext::ConBrainTeeRouletteForceResult(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	std::string Message;
+	pSelf->BrainTeeManager()->ForceRouletteResult(pResult->GetInteger(0), Message);
 	pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee-roulette", Message.c_str());
 }
 
@@ -4571,6 +4588,12 @@ void CGameContext::ConBrainTeeGiveOnBase(IConsole::IResult *pResult, void *pUser
 	char aBuf[192];
 	str_format(aBuf, sizeof(aBuf), "braintee '%s' added to base of '%s'", pDefinitionId, pLogin);
 	pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", aBuf);
+	const int TargetId = pSelf->BrainTeeManager()->Accounts()->FindClientByLogin(pLogin);
+	if(TargetId >= 0)
+	{
+		str_format(aBuf, sizeof(aBuf), "Администратор выдал вам BrainTee: %s", pDefinitionId);
+		pSelf->SendChatTarget(TargetId, aBuf);
+	}
 }
 
 void CGameContext::ConBrainTeeRole(IConsole::IResult *pResult, void *pUserData)
@@ -5077,6 +5100,7 @@ void CGameContext::OnConsoleInit()
 	Console()->Register("braintee_clear_map", "", CFGFLAG_SERVER, ConBrainTeeClearMap, this, "Remove loose BrainTees from the map");
 	Console()->Register("braintee_roulette_status", "", CFGFLAG_SERVER, ConBrainTeeRouletteStatus, this, "Show RUS-3 roulette state");
 	Console()->Register("braintee_roulette_cancel", "", CFGFLAG_SERVER, ConBrainTeeRouletteCancel, this, "Cancel the active roulette round and refund wagers");
+	Console()->Register("roulette_podkrutka_round", "i[number]", CFGFLAG_SERVER, ConBrainTeeRouletteForceResult, this, "Force the next roulette result once (0-36)");
 	Console()->Register("braintee_money_give", "s[login] i[amount]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeGiveMoney, this, "Give money to BrainTee account");
 	Console()->Register("braintee_give_money", "s[login] i[amount]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeGiveMoney, this, "Give money to BrainTee account");
 	Console()->Register("braintee_set_money", "s[login] i[amount]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeSetMoney, this, "Set BrainTee account money");
@@ -5084,7 +5108,7 @@ void CGameContext::OnConsoleInit()
 	Console()->Register("braintee_set_rubles", "s[login] i[amount]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeSetRubles, this, "Set BrainTee account DDubles");
 	Console()->Register("braintee_give_door_tokens", "s[login] i[amount]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeGiveDoorTokens, this, "Give enemy-door tokens to BrainTee account");
 	Console()->Register("braintee_give_moderator", "s[login]", CFGFLAG_SERVER, ConBrainTeeGiveModerator, this, "Grant moderator role to BrainTee account");
-	Console()->Register("status", "i[player id]", CFGFLAG_SERVER, ConBrainTeeStatus, this, "Show account login and client version");
+	Console()->Register("status", "?i[player id]", CFGFLAG_SERVER, ConBrainTeeStatus, this, "List all players with IP, account and client version, or show one player");
 	Console()->Register("braintee_set_base", "v[id] i[base_id]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeSetBase, this, "Assign base to player");
 	Console()->Register("braintee_role", "s[login] s[none|moderator|headadmin]", CFGFLAG_SERVER, ConBrainTeeRole, this, "Set persistent RCON role for a BrainTee account");
 	Console()->Register("braintee_account_delete", "s[login]", CFGFLAG_SERVER, ConBrainTeeAccountDelete, this, "Delete BrainTee account");

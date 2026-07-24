@@ -175,7 +175,7 @@ public:
 	bool SetDoorTokenEnabled(const char *pLogin, bool Enabled);
 	bool Transfer(const char *pFromLogin, const char *pToLogin, int Amount, std::string &ErrorOut);
 	bool SetBase(const char *pLogin, int BaseId);
-	bool ClearBaseOwnership(const char *pLogin);
+	bool ClearBaseOwnership(const char *pLogin, bool Force = false);
 	bool DeleteAccount(const char *pLogin);
 	bool ResetToFactorySettings(const char *pLogin);
 	bool SetSavedBaseBrainTees(const char *pLogin, const std::vector<SBrainTeeSavedSlot> &Slots);

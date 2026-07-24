@@ -266,7 +266,7 @@ public:
 	void Snap(int SnappingClient) override
 	{
 		SBrainTeeBase *pBase = m_pBaseManager ? m_pBaseManager->GetBase(m_BaseId) : nullptr;
-		if(pBase && pBase->m_HasButton && pBase->m_aOwnerLogin[0] && g_Config.m_SvBrainTeeServerId >= 1 && g_Config.m_SvBrainTeeServerId <= 3)
+		if(pBase && pBase->m_HasButton && pBase->m_aOwnerLogin[0] && g_Config.m_SvBrainTeeServerId >= 1 && g_Config.m_SvBrainTeeServerId <= 6)
 		{
 			const SBrainTeeAccount *pAccount = GameServer()->BrainTeeManager()->Accounts()->GetByClient(SnappingClient);
 			if(pAccount && str_comp(pAccount->m_aLogin, pBase->m_aOwnerLogin) == 0)

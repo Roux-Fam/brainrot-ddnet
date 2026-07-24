@@ -110,6 +110,7 @@ CBrainTeeEntity::CBrainTeeEntity(CGameWorld *pGameWorld, vec2 Pos, const SBrainT
 	m_AbandonReason = EAbandonReason::FROM_BASE;
 	m_SpawnTick = GameServer() ? GameServer()->Server()->Tick() : 0;
 	m_HammerHits = 0;
+	m_HammerClientId = -1;
 	m_LastHammerTick = -1;
 	m_UnpinHammerHits = 0;
 	m_LastUnpinHammerTick = -1;
@@ -592,11 +593,12 @@ void CBrainTeeEntity::ApplyShotgunImpulse(vec2 FromPos, float Strength)
 		AddVelocity(normalize(FromPos - m_Pos) * Strength);
 }
 
-void CBrainTeeEntity::RegisterHammerHit(int CurrentTick)
+void CBrainTeeEntity::RegisterHammerHit(int ClientId, int CurrentTick)
 {
 	const int WindowTicks = HAMMER_HIT_WINDOW_SECONDS * (GameServer() ? GameServer()->Server()->TickSpeed() : 50);
-	if(m_LastHammerTick >= 0 && CurrentTick - m_LastHammerTick > WindowTicks)
-		m_HammerHits = 0;
+	if(m_HammerClientId != ClientId || (m_LastHammerTick >= 0 && CurrentTick - m_LastHammerTick > WindowTicks))
+		ResetHammerHits();
+	m_HammerClientId = ClientId;
 	m_HammerHits++;
 	m_LastHammerTick = CurrentTick;
 }
@@ -604,6 +606,7 @@ void CBrainTeeEntity::RegisterHammerHit(int CurrentTick)
 void CBrainTeeEntity::ResetHammerHits()
 {
 	m_HammerHits = 0;
+	m_HammerClientId = -1;
 	m_LastHammerTick = -1;
 }
 

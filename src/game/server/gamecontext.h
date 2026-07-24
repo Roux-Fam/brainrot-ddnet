@@ -630,6 +630,7 @@ private:
 	static void ConBrainTeeClearMap(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeRouletteStatus(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeRouletteCancel(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeRouletteForceResult(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeGiveMoney(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeSetMoney(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeGiveRubles(IConsole::IResult *pResult, void *pUserData);

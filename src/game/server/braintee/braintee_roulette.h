@@ -56,6 +56,7 @@ class CBrainTeeRoulette
 	int64_t m_BettingDeadline = 0;
 	int64_t m_SpinDeadline = 0;
 	int m_SpinStartTick = 0;
+	int m_ForcedResult = -1;
 	float m_SpinStartAngle = -1.57079632679f;
 	float m_IdleAngle = -1.57079632679f;
 	std::vector<SWager> m_vWagers;
@@ -98,6 +99,7 @@ public:
 	bool OnHammerFire(CCharacter *pPlayer, vec2 TargetPos);
 	bool StashMountedReward(int ClientId);
 	bool IsRewardMounted(int ClientId) const;
+	bool DiscardAccountWagers(const char *pLogin, int ClientId);
 	bool PreparePlacement(int ClientId, int BaseId, int SlotIndex);
 	void PlacementFailed(int ClientId);
 	bool PlacementFinished(int ClientId);
@@ -106,6 +108,7 @@ public:
 
 	std::string Status() const;
 	bool Cancel(std::string &MessageOut);
+	bool ForceNextResult(int Result, std::string &MessageOut);
 };
 
 #endif

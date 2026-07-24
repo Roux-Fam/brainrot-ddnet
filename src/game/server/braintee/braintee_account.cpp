@@ -1493,6 +1493,9 @@ static bool ApplySynchronizedAccountValue(SBrainTeeAccount &Acc, const char *pNa
 	else if(str_comp(pName, "weapon_gorgone_enabled") == 0) Acc.m_WeaponGorgoneEnabled = Value != 0;
 	else if(str_comp(pName, "weapon_telekinesis_enabled") == 0) Acc.m_WeaponTelekinesisEnabled = Value != 0;
 	else if(str_comp(pName, "weapon_burbulator_enabled") == 0) Acc.m_WeaponBurbulatorEnabled = Value != 0;
+	else if(str_comp(pName, "base_id") == 0) Acc.m_BaseId = (int)Value;
+	else if(str_comp(pName, "owns_base") == 0) Acc.m_OwnsBase = Value != 0;
+	else if(str_comp(pName, "respawn_mode") == 0) Acc.m_RespawnMode = (int)Value;
 	else return false;
 	return true;
 }
@@ -2294,14 +2297,14 @@ bool CBrainTeeAccountManager::SetBase(const char *pLogin, int BaseId)
 	return true;
 }
 
-bool CBrainTeeAccountManager::ClearBaseOwnership(const char *pLogin)
+bool CBrainTeeAccountManager::ClearBaseOwnership(const char *pLogin, bool Force)
 {
 	SBrainTeeAccount *pAcc = GetByLogin(pLogin);
 	if(!pAcc || !m_pDatabase)
 		return false;
 	if(!BrainTeeSqlExec(m_pDatabase, "BEGIN IMMEDIATE", "begin atomic base release"))
 		return false;
-	if(!ValidateDatabaseSessionForWrite(pAcc->m_aLogin))
+	if(!Force && !ValidateDatabaseSessionForWrite(pAcc->m_aLogin))
 	{
 		BrainTeeSqlExec(m_pDatabase, "ROLLBACK", "rollback base release without session");
 		return false;
