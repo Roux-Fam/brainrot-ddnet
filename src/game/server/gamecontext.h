@@ -9,6 +9,7 @@
 
 #include <base/types.h>
 
+#include "braintee/braintee_antibot.h"
 #include "braintee/braintee_lobby.h"
 #include "braintee/braintee_manager.h"
 #include "braintee/braintee_votemenu.h"
@@ -245,6 +246,7 @@ public:
 	IGameController *m_pController;
 	CBrainTeeManager m_BrainTeeManager;
 	CBrainTeeLobby m_BrainTeeLobby;
+	CBrainTeeAntiBot m_BrainTeeAntiBot;
 	bool m_BrainTeeShutdownPending = false;
 	CGameWorld m_World;
 	CBrainTeeVoteMenu m_BrainTeeVoteMenu;
@@ -638,6 +640,7 @@ private:
 	static void ConBrainTeeGiveDoorTokens(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeGiveModerator(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeStatus(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeAntiBotStatus(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeSetBase(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeRole(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeAccountDelete(IConsole::IResult *pResult, void *pUserData);
@@ -647,6 +650,7 @@ private:
 	static void ConBrainTeeAccountInfo(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeAccountEdit(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeGiveOnBase(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeServerLuck(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeAdminAbuseLuckyServer(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeJail(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeUnjail(IConsole::IResult *pResult, void *pUserData);
@@ -660,6 +664,7 @@ private:
 
 	static void ConBrainTeeRegister(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeLogin(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeChangePassword(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeLogout(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeBet(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeePay(IConsole::IResult *pResult, void *pUserData);

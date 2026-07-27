@@ -19,6 +19,9 @@
 #include <game/server/score.h>
 #include <game/version.h>
 
+#include <algorithm>
+#include <limits>
+
 #define GAME_TYPE_NAME "NCTee"
 #define TEST_TYPE_NAME "NCTee"
 
@@ -196,7 +199,7 @@ int CGameControllerDDNet::SnapPlayerScore(int SnappingClient, CPlayer *pPlayer)
 	if(GameServer()->BrainTeeManager()->Registry().IsLoaded())
 	{
 		const SBrainTeeAccount *pAcc = GameServer()->BrainTeeManager()->Accounts()->GetByClient(pPlayer->GetCid());
-		return pAcc ? pAcc->m_Balance : -1;
+		return pAcc ? (int)std::min<int64_t>(pAcc->m_Balance, std::numeric_limits<int>::max()) : -1;
 	}
 
 	if(!GameServer()->Score())

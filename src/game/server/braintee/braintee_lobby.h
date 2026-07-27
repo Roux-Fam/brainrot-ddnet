@@ -32,6 +32,7 @@ class CBrainTeeLobby
                 std::string m_Name;
                 std::string m_Host;
                 int m_Port = 0;
+                bool m_RedirectTarget = true;
                 vec2 m_Pos = vec2(0, 0);
                 bool m_HasTile = false;
                 int m_SnapId = -1;

@@ -1069,7 +1069,7 @@ void CBrainTeeManager::ProcessHookDenials()
 		if(IsOnRichHookTile(pPlayer->m_Pos))
 		{
 			const SBrainTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
-			const int Balance = pAcc ? pAcc->m_Balance : 0;
+			const int64_t Balance = pAcc ? pAcc->m_Balance : 0;
 			if(Balance < pBrainTee->EffectiveCost())
 				pPlayer->ReleaseHook();
 		}
@@ -1421,7 +1421,7 @@ void CBrainTeeManager::OnTimeoutCode(int ClientId, const char *pTimeoutCode)
 	OnPlayerLoggedIn(ClientId, pAcc->m_aLogin);
 
 	char aBuf[128];
-	str_format(aBuf, sizeof(aBuf), "Автовход выполнен. Баланс: %d", pAcc->m_Balance);
+	str_format(aBuf, sizeof(aBuf), "Автовход выполнен. Баланс: %lld", (long long)pAcc->m_Balance);
 	m_pGameContext->SendChatTarget(ClientId, aBuf);
 }
 
@@ -1919,7 +1919,7 @@ void CBrainTeeManager::TryBuyAndClaim(CCharacter *pPlayer, CBrainTeeEntity *pEnt
 
 		const SBrainTeeAccount *pUpdated = m_Accounts.GetByClient(ClientId);
 		char aBuf[64];
-		str_format(aBuf, sizeof(aBuf), "-%d [%d]", Cost, pUpdated ? pUpdated->m_Balance : 0);
+		str_format(aBuf, sizeof(aBuf), "-%d [%lld]", Cost, (long long)(pUpdated ? pUpdated->m_Balance : 0));
 		m_pGameContext->SendChatTarget(ClientId, aBuf);
 	}
 

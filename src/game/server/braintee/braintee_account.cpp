@@ -19,6 +19,7 @@
 #include <base/time.h>
 
 #include <algorithm>
+#include <limits>
 
 static const char *ACCOUNT_FILE = "braintee_accounts.json";
 static const char *ACCOUNT_DATABASE_FILE = "braintee_accounts.sqlite3";
@@ -29,6 +30,20 @@ static constexpr int64_t BRAINTEE_DATABASE_BACKUP_INTERVAL_SECONDS = 30 * 60;
 static constexpr int BRAINTEE_START_BALANCE = 250;
 static constexpr int BRAINTEE_BASE_WEAPON_USES_PER_PURCHASE = 50;
 static constexpr int64_t BRAINTEE_VIP_DURATION_SECONDS = 30 * 24 * 60 * 60;
+
+static int64_t AddBalanceClamped(int64_t Balance, int64_t Amount)
+{
+	Balance = std::max<int64_t>(0, Balance);
+	if(Amount >= 0)
+	{
+		if(Balance > std::numeric_limits<int64_t>::max() - Amount)
+			return std::numeric_limits<int64_t>::max();
+		return Balance + Amount;
+	}
+	if(Amount == std::numeric_limits<int64_t>::min())
+		return 0;
+	return Balance > -Amount ? Balance + Amount : 0;
+}
 
 bool SBrainTeeAccount::IsVipActive() const
 {
@@ -270,7 +285,7 @@ bool CBrainTeeAccountManager::LoadAccountFromDatabase(const char *pLogin, bool U
 	sqlite3_finalize(pStmt);
 
 	auto SetValue = [&](const char *pName, int64_t Value) {
-		if(str_comp(pName, "balance") == 0) Acc.m_Balance = (int)Value;
+		if(str_comp(pName, "balance") == 0) Acc.m_Balance = std::max<int64_t>(0, Value);
 		else if(str_comp(pName, "rubles") == 0) Acc.m_Rubles = (int)Value;
 		else if(str_comp(pName, "vip_until") == 0) Acc.m_VipUntil = Value;
 		else if(str_comp(pName, "offline_income_since") == 0) Acc.m_OfflineIncomeSince = Value;
@@ -489,7 +504,7 @@ bool CBrainTeeAccountManager::LoadLegacyJson()
 
 			const json_value *pBalance = json_object_get(pObj, "balance");
 			if(pBalance && pBalance->type == json_integer)
-				Acc.m_Balance = (int)json_int_get(pBalance);
+				Acc.m_Balance = std::max<int64_t>(0, json_int_get(pBalance));
 
 			const json_value *pRubles = json_object_get(pObj, "rubles");
 			if(pRubles && pRubles->type == json_integer)
@@ -789,8 +804,8 @@ bool CBrainTeeAccountManager::LoadLegacyJson()
 
 			Acc.m_SessionClientId = -1;
 			m_Accounts[Acc.m_aLogin] = Acc;
-			BrainTeeDbg("LoadFromDisk: account '%s' base_id=%d owns_base=%d braintees=%d balance=%d",
-				Acc.m_aLogin, Acc.m_BaseId, Acc.m_OwnsBase ? 1 : 0, (int)Acc.m_SavedBaseBrainTees.size(), Acc.m_Balance);
+			BrainTeeDbg("LoadFromDisk: account '%s' base_id=%d owns_base=%d braintees=%d balance=%lld",
+				Acc.m_aLogin, Acc.m_BaseId, Acc.m_OwnsBase ? 1 : 0, (int)Acc.m_SavedBaseBrainTees.size(), (long long)Acc.m_Balance);
 		}
 	}
 
@@ -866,8 +881,8 @@ bool CBrainTeeAccountManager::SaveToDisk() const
 		EscapeAccountJson(aTeamLeader, sizeof(aTeamLeader), Acc.m_aTeamLeaderLogin);
 		char aBuf[4096];
 		str_format(aBuf, sizeof(aBuf),
-			"%s    {\"login\":\"%s\",\"password_hash\":\"%s\",\"balance\":%d,\"rubles\":%d,\"vip\":%s,\"vip_until\":%lld,\"vip_prefix_enabled\":%s,\"base_id\":%d,\"owns_base\":%s,\"base_timer_upgrade\":%d,\"hammer_strength_upgrade\":%d,\"hammer_crit_chance_upgrade\":%d,\"hammer_crit_power_upgrade\":%d,\"hammer_strength_until\":%lld,\"hammer_crit_chance_until\":%lld,\"hammer_crit_power_until\":%lld,\"hammer_levels_v2\":true,\"hammer_mode\":%d,\"base_shotgun_purchased\":%s,\"base_grenade_purchased\":%s,\"base_laser_purchased\":%s,\"base_shotgun_uses\":%d,\"base_grenade_uses\":%d,\"base_laser_uses\":%d,\"base_shotgun_enabled\":%s,\"base_grenade_enabled\":%s,\"base_laser_enabled\":%s,\"weapon_vacuum_until\":%lld,\"weapon_swapper_until\":%lld,\"weapon_heli_until\":%lld,\"weapon_gorgone_until\":%lld,\"weapon_telekinesis_until\":%lld,\"weapon_vacuum_enabled\":%s,\"weapon_swapper_enabled\":%s,\"weapon_heli_enabled\":%s,\"weapon_gorgone_enabled\":%s,\"weapon_telekinesis_enabled\":%s,\"respawn_mode\":%d,\"tutorial_stage\":%d,\"auto_login\":%s,\"door_tokens\":%d,\"door_token_enabled\":%s,\"rcon_role\":\"%s\",\"vanish\":%s,\"auth_ip\":\"%s\",\"timeout_code\":\"%s\",\"team_leader\":\"%s\",\"members\":[",
-			First ? "" : ",\n", aLogin, aPasswordHash, Acc.m_Balance, Acc.m_Rubles, Acc.IsVipActive() ? "true" : "false", (long long)Acc.m_VipUntil, Acc.m_VipPrefixEnabled ? "true" : "false", Acc.m_BaseId, Acc.m_OwnsBase ? "true" : "false",
+			"%s    {\"login\":\"%s\",\"password_hash\":\"%s\",\"balance\":%lld,\"rubles\":%d,\"vip\":%s,\"vip_until\":%lld,\"vip_prefix_enabled\":%s,\"base_id\":%d,\"owns_base\":%s,\"base_timer_upgrade\":%d,\"hammer_strength_upgrade\":%d,\"hammer_crit_chance_upgrade\":%d,\"hammer_crit_power_upgrade\":%d,\"hammer_strength_until\":%lld,\"hammer_crit_chance_until\":%lld,\"hammer_crit_power_until\":%lld,\"hammer_levels_v2\":true,\"hammer_mode\":%d,\"base_shotgun_purchased\":%s,\"base_grenade_purchased\":%s,\"base_laser_purchased\":%s,\"base_shotgun_uses\":%d,\"base_grenade_uses\":%d,\"base_laser_uses\":%d,\"base_shotgun_enabled\":%s,\"base_grenade_enabled\":%s,\"base_laser_enabled\":%s,\"weapon_vacuum_until\":%lld,\"weapon_swapper_until\":%lld,\"weapon_heli_until\":%lld,\"weapon_gorgone_until\":%lld,\"weapon_telekinesis_until\":%lld,\"weapon_vacuum_enabled\":%s,\"weapon_swapper_enabled\":%s,\"weapon_heli_enabled\":%s,\"weapon_gorgone_enabled\":%s,\"weapon_telekinesis_enabled\":%s,\"respawn_mode\":%d,\"tutorial_stage\":%d,\"auto_login\":%s,\"door_tokens\":%d,\"door_token_enabled\":%s,\"rcon_role\":\"%s\",\"vanish\":%s,\"auth_ip\":\"%s\",\"timeout_code\":\"%s\",\"team_leader\":\"%s\",\"members\":[",
+			First ? "" : ",\n", aLogin, aPasswordHash, (long long)Acc.m_Balance, Acc.m_Rubles, Acc.IsVipActive() ? "true" : "false", (long long)Acc.m_VipUntil, Acc.m_VipPrefixEnabled ? "true" : "false", Acc.m_BaseId, Acc.m_OwnsBase ? "true" : "false",
 			Acc.m_BaseTimerUpgradeLevel, Acc.m_HammerStrengthUpgradeLevel, Acc.m_HammerCritChanceUpgradeLevel, Acc.m_HammerCritPowerUpgradeLevel,
 			(long long)Acc.m_HammerStrengthUntil, (long long)Acc.m_HammerCritChanceUntil, (long long)Acc.m_HammerCritPowerUntil, Acc.m_HammerMode,
 			Acc.m_BaseShotgunPurchased ? "true" : "false", Acc.m_BaseGrenadePurchased ? "true" : "false", Acc.m_BaseLaserPurchased ? "true" : "false",
@@ -978,7 +993,7 @@ static void MergeConcurrentAccountChanges(const SBrainTeeAccount &Base, const SB
 	// dedicated methods. Only merge them when an older composite operation changed
 	// the local snapshot (for example rebirth or transfer).
 	if(Local.m_Balance != Base.m_Balance)
-		Remote.m_Balance = std::max(0, Remote.m_Balance + (Local.m_Balance - Base.m_Balance));
+		Remote.m_Balance = AddBalanceClamped(Remote.m_Balance, Local.m_Balance - Base.m_Balance);
 	if(Local.m_Rubles != Base.m_Rubles)
 		Remote.m_Rubles = std::max(0, Remote.m_Rubles + (Local.m_Rubles - Base.m_Rubles));
 	if(Local.m_DoorTokens != Base.m_DoorTokens)
@@ -1288,6 +1303,79 @@ bool CBrainTeeAccountManager::ChangeAccountValue(const char *pLogin, const char 
 	return Success;
 }
 
+bool CBrainTeeAccountManager::ReadBalanceValue(const char *pLogin, int64_t &Value) const
+{
+	if(!m_pDatabase || !pLogin)
+		return false;
+	sqlite3_stmt *pStmt = nullptr;
+	bool Success = sqlite3_prepare_v2(m_pDatabase, "SELECT value FROM account_values WHERE login=?1 AND name='balance'", -1, &pStmt, nullptr) == SQLITE_OK;
+	if(Success)
+	{
+		sqlite3_bind_text(pStmt, 1, pLogin, -1, SQLITE_TRANSIENT);
+		Success = sqlite3_step(pStmt) == SQLITE_ROW;
+		if(Success)
+			Value = std::max<int64_t>(0, sqlite3_column_int64(pStmt, 0));
+	}
+	if(pStmt)
+		sqlite3_finalize(pStmt);
+	return Success;
+}
+
+bool CBrainTeeAccountManager::ChangeBalanceValue(const char *pLogin, int64_t Amount, bool SetValue, bool RequireFunds, int64_t &NewValue)
+{
+	if(!m_pDatabase || !pLogin || !BrainTeeSqlExec(m_pDatabase, "BEGIN IMMEDIATE", "begin atomic balance update"))
+		return false;
+	if(!ValidateDatabaseSessionForWrite(pLogin))
+	{
+		BrainTeeSqlExec(m_pDatabase, "ROLLBACK", "rollback balance update without session");
+		log_warn("braintee_sql", "blocked stale balance write for '%s'", pLogin);
+		return false;
+	}
+
+	sqlite3_stmt *pStmt = nullptr;
+	bool Success = sqlite3_prepare_v2(m_pDatabase, "INSERT OR IGNORE INTO account_values(login,name,value) VALUES(?1,'balance',0)", -1, &pStmt, nullptr) == SQLITE_OK;
+	if(Success)
+	{
+		sqlite3_bind_text(pStmt, 1, pLogin, -1, SQLITE_TRANSIENT);
+		Success = sqlite3_step(pStmt) == SQLITE_DONE;
+	}
+	if(pStmt)
+		sqlite3_finalize(pStmt);
+	pStmt = nullptr;
+
+	int64_t CurrentValue = 0;
+	if(Success)
+		Success = ReadBalanceValue(pLogin, CurrentValue);
+	if(Success)
+	{
+		if(SetValue)
+			NewValue = std::max<int64_t>(0, Amount);
+		else if(RequireFunds)
+		{
+			if(Amount < 0 || CurrentValue < Amount)
+				Success = false;
+			else
+				NewValue = CurrentValue - Amount;
+		}
+		else
+			NewValue = AddBalanceClamped(CurrentValue, Amount);
+	}
+
+	if(Success)
+		Success = sqlite3_prepare_v2(m_pDatabase, "UPDATE account_values SET value=?1 WHERE login=?2 AND name='balance'", -1, &pStmt, nullptr) == SQLITE_OK;
+	if(Success)
+	{
+		sqlite3_bind_int64(pStmt, 1, NewValue);
+		sqlite3_bind_text(pStmt, 2, pLogin, -1, SQLITE_TRANSIENT);
+		Success = sqlite3_step(pStmt) == SQLITE_DONE && sqlite3_changes(m_pDatabase) == 1;
+	}
+	if(pStmt)
+		sqlite3_finalize(pStmt);
+	if(!BrainTeeSqlExec(m_pDatabase, Success ? "COMMIT" : "ROLLBACK", Success ? "commit atomic balance update" : "rollback atomic balance update"))
+		Success = false;
+	return Success;
+}
+
 bool CBrainTeeAccountManager::SaveToDisk()
 {
 	if(!m_pDatabase)
@@ -1460,7 +1548,7 @@ void CBrainTeeAccountManager::HeartbeatDatabaseSessions(IServer *pServer)
 
 static bool ApplySynchronizedAccountValue(SBrainTeeAccount &Acc, const char *pName, int64_t Value)
 {
-	if(str_comp(pName, "balance") == 0) Acc.m_Balance = (int)Value;
+	if(str_comp(pName, "balance") == 0) Acc.m_Balance = std::max<int64_t>(0, Value);
 	else if(str_comp(pName, "rubles") == 0) Acc.m_Rubles = (int)Value;
 	else if(str_comp(pName, "hammer_strength_upgrade") == 0) Acc.m_HammerStrengthUpgradeLevel = (int)Value;
 	else if(str_comp(pName, "hammer_crit_chance_upgrade") == 0) Acc.m_HammerCritChanceUpgradeLevel = (int)Value;
@@ -1705,7 +1793,7 @@ bool CBrainTeeAccountManager::Register(const char *pLogin, const char *pPassword
 	if(Inserted)
 	{
 		sqlite3_bind_text(pStmt, 1, Acc.m_aLogin, -1, SQLITE_TRANSIENT);
-		sqlite3_bind_int(pStmt, 2, Acc.m_Balance);
+		sqlite3_bind_int64(pStmt, 2, Acc.m_Balance);
 		Inserted = sqlite3_step(pStmt) == SQLITE_DONE;
 	}
 	if(pStmt)
@@ -1765,6 +1853,115 @@ bool CBrainTeeAccountManager::Login(int ClientId, const char *pLogin, const char
 
 	It->second.m_SessionClientId = ClientId;
 	m_ClientLogins[ClientId] = It->second.m_aLogin;
+	return true;
+}
+
+bool CBrainTeeAccountManager::ChangePassword(int ClientId, const char *pOldPassword, const char *pNewPassword, std::string &ErrorOut)
+{
+	SBrainTeeAccount *pAcc = GetByClient(ClientId);
+	if(!pAcc)
+	{
+		ErrorOut = "Сначала войдите в аккаунт";
+		return false;
+	}
+	if(!pOldPassword || !pOldPassword[0])
+	{
+		ErrorOut = "Введите текущий пароль";
+		return false;
+	}
+	if(!pNewPassword || str_length(pNewPassword) < 4)
+	{
+		ErrorOut = "Новый пароль должен содержать минимум 4 символа";
+		return false;
+	}
+	if(str_length(pNewPassword) > 100)
+	{
+		ErrorOut = "Новый пароль слишком длинный";
+		return false;
+	}
+	if(!m_pDatabase)
+	{
+		ErrorOut = "База аккаунтов временно недоступна";
+		return false;
+	}
+
+	char aLogin[sizeof(pAcc->m_aLogin)];
+	char aOldHash[sizeof(pAcc->m_aPasswordHash)];
+	char aNewHash[sizeof(pAcc->m_aPasswordHash)];
+	str_copy(aLogin, pAcc->m_aLogin);
+	HashPassword(pOldPassword, aOldHash, sizeof(aOldHash));
+	HashPassword(pNewPassword, aNewHash, sizeof(aNewHash));
+	if(str_comp(aOldHash, aNewHash) == 0)
+	{
+		ErrorOut = "Новый пароль должен отличаться от текущего";
+		return false;
+	}
+
+	if(!BrainTeeSqlExec(m_pDatabase, "BEGIN IMMEDIATE", "begin password change"))
+	{
+		ErrorOut = "Не удалось изменить пароль";
+		return false;
+	}
+	if(!ValidateDatabaseSessionForWrite(aLogin))
+	{
+		BrainTeeSqlExec(m_pDatabase, "ROLLBACK", "rollback password change without session");
+		ErrorOut = "Сессия аккаунта устарела. Войдите заново";
+		return false;
+	}
+
+	sqlite3_stmt *pStmt = nullptr;
+	bool Success = sqlite3_prepare_v2(m_pDatabase,
+		"SELECT password_hash FROM accounts WHERE login=?1", -1, &pStmt, nullptr) == SQLITE_OK;
+	bool WrongPassword = false;
+	if(Success)
+	{
+		sqlite3_bind_text(pStmt, 1, aLogin, -1, SQLITE_TRANSIENT);
+		Success = sqlite3_step(pStmt) == SQLITE_ROW;
+		if(Success)
+		{
+			const char *pStoredHash = (const char *)sqlite3_column_text(pStmt, 0);
+			WrongPassword = !pStoredHash || str_comp(pStoredHash, aOldHash) != 0;
+		}
+	}
+	if(pStmt)
+		sqlite3_finalize(pStmt);
+	pStmt = nullptr;
+
+	if(Success && !WrongPassword)
+		Success = sqlite3_prepare_v2(m_pDatabase,
+			"UPDATE accounts SET password_hash=?1 WHERE login=?2 AND password_hash=?3", -1, &pStmt, nullptr) == SQLITE_OK;
+	if(Success && !WrongPassword)
+	{
+		sqlite3_bind_text(pStmt, 1, aNewHash, -1, SQLITE_TRANSIENT);
+		sqlite3_bind_text(pStmt, 2, aLogin, -1, SQLITE_TRANSIENT);
+		sqlite3_bind_text(pStmt, 3, aOldHash, -1, SQLITE_TRANSIENT);
+		Success = sqlite3_step(pStmt) == SQLITE_DONE && sqlite3_changes(m_pDatabase) == 1;
+	}
+	if(pStmt)
+		sqlite3_finalize(pStmt);
+
+	if(WrongPassword)
+	{
+		BrainTeeSqlExec(m_pDatabase, "ROLLBACK", "rollback password change with wrong password");
+		ErrorOut = "Текущий пароль указан неверно";
+		return false;
+	}
+	if(Success)
+		Success = BrainTeeSqlExec(m_pDatabase, "COMMIT", "commit password change");
+	else
+		BrainTeeSqlExec(m_pDatabase, "ROLLBACK", "rollback failed password change");
+	if(!Success)
+	{
+		ErrorOut = "Не удалось изменить пароль";
+		return false;
+	}
+
+	pAcc = GetByLogin(aLogin);
+	if(pAcc)
+		str_copy(pAcc->m_aPasswordHash, aNewHash);
+	auto BaselineIt = m_LastSavedAccounts.find(aLogin);
+	if(BaselineIt != m_LastSavedAccounts.end())
+		str_copy(BaselineIt->second.m_aPasswordHash, aNewHash);
 	return true;
 }
 
@@ -1986,31 +2183,31 @@ bool CBrainTeeAccountManager::IsLoggedIn(int ClientId) const
 	return GetByClient(ClientId) != nullptr;
 }
 
-int CBrainTeeAccountManager::Balance(int ClientId) const
+int64_t CBrainTeeAccountManager::Balance(int ClientId) const
 {
 	const SBrainTeeAccount *pAcc = GetByClient(ClientId);
 	return pAcc ? pAcc->m_Balance : 0;
 }
 
-bool CBrainTeeAccountManager::AddBalance(const char *pLogin, int Amount)
+bool CBrainTeeAccountManager::AddBalance(const char *pLogin, int64_t Amount)
 {
-	SBrainTeeAccount *pAcc = GetByLogin(pLogin); int NewValue = 0;
-	if(!pAcc || !ChangeAccountValue(pLogin, "balance", Amount, false, false, false, NewValue)) return false;
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin); int64_t NewValue = 0;
+	if(!pAcc || !ChangeBalanceValue(pLogin, Amount, false, false, NewValue)) return false;
 	pAcc->m_Balance = NewValue; m_LastSavedAccounts[pLogin].m_Balance = NewValue; return true;
 }
 
-bool CBrainTeeAccountManager::SetBalance(const char *pLogin, int Amount)
+bool CBrainTeeAccountManager::SetBalance(const char *pLogin, int64_t Amount)
 {
-	SBrainTeeAccount *pAcc = GetByLogin(pLogin); int NewValue = 0;
-	if(!pAcc || !ChangeAccountValue(pLogin, "balance", std::max(0, Amount), true, false, false, NewValue)) return false;
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin); int64_t NewValue = 0;
+	if(!pAcc || !ChangeBalanceValue(pLogin, std::max<int64_t>(0, Amount), true, false, NewValue)) return false;
 	pAcc->m_Balance = NewValue; m_LastSavedAccounts[pLogin].m_Balance = NewValue; return true;
 }
 
-bool CBrainTeeAccountManager::SpendBalance(const char *pLogin, int Amount)
+bool CBrainTeeAccountManager::SpendBalance(const char *pLogin, int64_t Amount)
 {
 	if(Amount < 0) return false;
-	SBrainTeeAccount *pAcc = GetByLogin(pLogin); int NewValue = 0;
-	if(!pAcc || !ChangeAccountValue(pLogin, "balance", Amount, false, true, false, NewValue)) return false;
+	SBrainTeeAccount *pAcc = GetByLogin(pLogin); int64_t NewValue = 0;
+	if(!pAcc || !ChangeBalanceValue(pLogin, Amount, false, true, NewValue)) return false;
 	pAcc->m_Balance = NewValue; m_LastSavedAccounts[pLogin].m_Balance = NewValue; return true;
 }
 
@@ -2096,7 +2293,7 @@ bool CBrainTeeAccountManager::SetDoorTokenEnabled(const char *pLogin, bool Enabl
 	return SaveToDisk();
 }
 
-bool CBrainTeeAccountManager::Transfer(const char *pFromLogin, const char *pToLogin, int Amount, std::string &ErrorOut)
+bool CBrainTeeAccountManager::Transfer(const char *pFromLogin, const char *pToLogin, int64_t Amount, std::string &ErrorOut)
 {
 	if(Amount <= 0)
 	{
@@ -2113,6 +2310,11 @@ bool CBrainTeeAccountManager::Transfer(const char *pFromLogin, const char *pToLo
 	if(pFrom->m_Balance < Amount)
 	{
 		ErrorOut = "РќРµРґРѕСЃС‚Р°С‚РѕС‡РЅРѕ РјРѕРЅРµС‚";
+		return false;
+	}
+	if(pTo->m_Balance > std::numeric_limits<int64_t>::max() - Amount)
+	{
+		ErrorOut = "Balance limit reached";
 		return false;
 	}
 	pFrom->m_Balance -= Amount;
@@ -2711,7 +2913,7 @@ bool CBrainTeeAccountManager::PerformRebirth(const char *pLogin, int Cost, int M
 	if(Cost < 0 || pAcc->m_Balance < Cost)
 	{
 		char aError[160];
-		str_format(aError, sizeof(aError), "Недостаточно монет для перерождения. Нужно: %d, у вас: %d", std::max(0, Cost), pAcc->m_Balance);
+		str_format(aError, sizeof(aError), "Недостаточно монет для перерождения. Нужно: %d, у вас: %lld", std::max(0, Cost), (long long)pAcc->m_Balance);
 		ErrorOut = aError;
 		return false;
 	}

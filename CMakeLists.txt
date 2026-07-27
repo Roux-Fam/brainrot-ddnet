@@ -2955,6 +2955,8 @@ if(SERVER)
     # tidy-alphabetical-start
     braintee/braintee_account.cpp
     braintee/braintee_account.h
+    braintee/braintee_antibot.cpp
+    braintee/braintee_antibot.h
     braintee/braintee_base.cpp
     braintee/braintee_base.h
     braintee/braintee_definition.h

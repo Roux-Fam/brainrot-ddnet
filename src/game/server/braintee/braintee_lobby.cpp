@@ -105,32 +105,46 @@ void CBrainTeeLobby::ParseServersConfig()
 {
         if(!Enabled())
                 return;
-        log_info("braintee_lobby", "ParseServersConfig: raw='%s'", g_Config.m_SvBrainTeeLobbyServers);
-        char aConfig[512];
-        str_copy(aConfig, g_Config.m_SvBrainTeeLobbyServers);
-        char *pSave = nullptr;
-        for(char *pEntry = strtok_r(aConfig, ",", &pSave); pEntry; pEntry = strtok_r(nullptr, ",", &pSave))
-        {
-                while(*pEntry == ' ')
-                        pEntry++;
-                char *pLastColon = strrchr(pEntry, ':');
-                if(!pLastColon)
-                        continue;
-                *pLastColon = '\0';
-                int Port = str_toint(pLastColon + 1);
-                char *pMidColon = strrchr(pEntry, ':');
-                if(!pMidColon || Port <= 0)
-                        continue;
-                *pMidColon = '\0';
-                SServer Server;
-                Server.m_Name = pEntry;
-                Server.m_Host = pMidColon + 1;
-                Server.m_Port = Port;
-                Server.m_MaxPlayers = 0;
-                Server.m_MaxClients = 0;
-                m_vServers.push_back(Server);
-                log_info("braintee_lobby", "ParseServersConfig: server='%s' host='%s' port=%d", Server.m_Name.c_str(), Server.m_Host.c_str(), Server.m_Port);
-        }
+        auto ParseList = [&](const char *pConfig, bool RedirectTarget) {
+                char aConfig[512];
+                str_copy(aConfig, pConfig);
+                char *pSave = nullptr;
+                for(char *pEntry = strtok_r(aConfig, ",", &pSave); pEntry; pEntry = strtok_r(nullptr, ",", &pSave))
+                {
+                        while(*pEntry == ' ')
+                                pEntry++;
+                        char *pLastColon = strrchr(pEntry, ':');
+                        if(!pLastColon)
+                                continue;
+                        *pLastColon = '\0';
+                        const int Port = str_toint(pLastColon + 1);
+                        char *pMidColon = strrchr(pEntry, ':');
+                        if(!pMidColon || Port <= 0)
+                                continue;
+                        *pMidColon = '\0';
+
+                        auto Existing = std::find_if(m_vServers.begin(), m_vServers.end(), [Port](const SServer &Server) {
+                                return Server.m_Port == Port;
+                        });
+                        if(Existing != m_vServers.end())
+                        {
+                                Existing->m_RedirectTarget = Existing->m_RedirectTarget || RedirectTarget;
+                                continue;
+                        }
+
+                        SServer Server;
+                        Server.m_Name = pEntry;
+                        Server.m_Host = pMidColon + 1;
+                        Server.m_Port = Port;
+                        Server.m_RedirectTarget = RedirectTarget;
+                        m_vServers.push_back(Server);
+                        log_info("braintee_lobby", "ParseServersConfig: server='%s' host='%s' port=%d redirect=%d",
+                                Server.m_Name.c_str(), Server.m_Host.c_str(), Server.m_Port, (int)Server.m_RedirectTarget);
+                }
+        };
+
+        ParseList(g_Config.m_SvBrainTeeLobbyServers, true);
+        ParseList(g_Config.m_SvBrainTeeLobbyOnlineServers, false);
 }
 
 void CBrainTeeLobby::OnGameTile(int TileIndex, vec2 Pos)
@@ -174,6 +188,8 @@ void CBrainTeeLobby::AssignTiles()
         int Used = 0;
         for(auto &Server : m_vServers)
         {
+                if(!Server.m_RedirectTarget)
+                        continue;
                 if(Used >= (int)m_vServerTiles.size() || Used >= MaxVirtual)
                         break;
                 Server.m_Pos = m_vServerTiles[Used];
@@ -357,6 +373,8 @@ int CBrainTeeLobby::AutoServer() const
         for(size_t i = 0; i < m_vServers.size(); i++)
         {
                 const auto &Server = m_vServers[i];
+                if(!Server.m_RedirectTarget)
+                        continue;
                 if(Server.m_MaxPlayers <= 0 || Server.m_PlayerCount < Server.m_MaxPlayers)
                         vCandidates.push_back((int)i);
         }

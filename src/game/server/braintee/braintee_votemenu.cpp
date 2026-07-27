@@ -42,6 +42,7 @@ static const char *SHOP_WEAPON_HELI_PAGE = "Вертолётик";
 static const char *SHOP_WEAPON_GORGONE_PAGE = "Горгона";
 static const char *SHOP_WEAPON_BURBULATOR_PAGE = "Бурбулятор";
 static const char *SHOP_DONATE_PAGE = "Донат";
+static const char *SHOP_DONATE_VIP_SERVER_PAGE = "ВИП СЕРВЕР";
 static const char *SHOP_DONATE_VIP_PAGE = "VIP";
 static const char *SHOP_DONATE_LUCK_PAGE = "Удача";
 static const char *SHOP_DONATE_MODERATOR_PAGE = "Модерка";
@@ -120,33 +121,33 @@ static bool VoteOptionMatches(const char *pVote, const char *pOption)
 	return str_endswith(pVote, pOption) != nullptr;
 }
 
-static void FormatCompactBalance(int Balance, char *pBuf, int BufSize)
+static void FormatCompactBalance(int64_t Balance, char *pBuf, int BufSize)
 {
 	const bool Negative = Balance < 0;
-	long long AbsBalance = Balance;
-	if(AbsBalance < 0)
-		AbsBalance = -AbsBalance;
+	const uint64_t AbsBalance = Negative ?
+		(uint64_t)(-(Balance + 1)) + 1 :
+		(uint64_t)Balance;
+	if(AbsBalance < 1000000)
+	{
+		str_format(pBuf, BufSize, "%lld", (long long)Balance);
+		return;
+	}
 
-	static const char *const s_apSuffixes[] = {"", "k", "M", "B"};
-	long long Divisor = 1;
+	static const char *const s_apSuffixes[] = {"M", "B", "T"};
+	uint64_t Divisor = 1000000;
 	int Suffix = 0;
-	while(Suffix < 3 && AbsBalance >= Divisor * 1000)
+	while(Suffix < 2 && AbsBalance >= Divisor * 1000)
 	{
 		Divisor *= 1000;
 		Suffix++;
 	}
 
-	if(Suffix == 0)
-	{
-		str_format(pBuf, BufSize, "%d", Balance);
-		return;
-	}
-
-	const long long Tenths = (AbsBalance * 10 + Divisor / 2) / Divisor;
-	if(Tenths >= 100 || Tenths % 10 == 0)
-		str_format(pBuf, BufSize, "%s%lld%s", Negative ? "-" : "", (Tenths + 5) / 10, s_apSuffixes[Suffix]);
+	const uint64_t Whole = AbsBalance / Divisor;
+	const uint64_t Tenths = (AbsBalance % Divisor) * 10 / Divisor;
+	if(Whole >= 100 || Tenths == 0)
+		str_format(pBuf, BufSize, "%s%llu%s", Negative ? "-" : "", (unsigned long long)Whole, s_apSuffixes[Suffix]);
 	else
-		str_format(pBuf, BufSize, "%s%lld.%lld%s", Negative ? "-" : "", Tenths / 10, Tenths % 10, s_apSuffixes[Suffix]);
+		str_format(pBuf, BufSize, "%s%llu.%llu%s", Negative ? "-" : "", (unsigned long long)Whole, (unsigned long long)Tenths, s_apSuffixes[Suffix]);
 }
 
 static void FormatRemainingTime(int64_t Until, char *pBuf, int BufSize)
@@ -772,11 +773,24 @@ void CBrainTeeVoteMenu::PrepareShop(int ClientId)
 		AddVoteText("Для покупки DDubles пишите");
 		AddVoteText("в Telegram @goder041202 или @larryones");
 		AddVoteSeparator();
+		AddVoteText(SHOP_DONATE_VIP_SERVER_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
 		AddVoteText(SHOP_DONATE_VIP_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
 		AddVoteText(SHOP_DONATE_LUCK_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
 		AddVoteText(SHOP_DONATE_MODERATOR_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
 		AddVoteText(SHOP_DONATE_DOOR_KEY_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
 		AddVoteText(SHOP_DONATE_UNJAIL_PAGE, EBrainTeeVotePrefix::ARROWHEAD);
+		return;
+	}
+	if(SubPage == SUB_SHOP_DONATE_VIP_SERVER)
+	{
+		AddVoteSubheader("ВИП СЕРВЕР");
+		AddVoteText("Личный сервер Steal a BrainTee");
+		AddVoteText("До 6 игроков и отдельный пароль");
+		AddVoteText("Вход только по IP");
+		AddVoteSeparator();
+		AddVoteText("Оплата рублями, не DDubles");
+		AddVoteText("Для покупки напишите в Telegram:");
+		AddVoteText("@goder041202 или @larryones");
 		return;
 	}
 	if(SubPage == SUB_SHOP_DONATE_VIP)
@@ -1299,7 +1313,7 @@ bool CBrainTeeVoteMenu::IsCustomVoteOption(const CNetMsg_Cl_CallVote *pMsg, int 
 			SetShopSubPage(ClientId, SUB_SHOP_WEAPONS);
 			return true;
 		}
-		if(SubPage == SUB_SHOP_DONATE_VIP || SubPage == SUB_SHOP_DONATE_LUCK || SubPage == SUB_SHOP_DONATE_MODERATOR || SubPage == SUB_SHOP_DONATE_DOOR_KEY || SubPage == SUB_SHOP_DONATE_UNJAIL)
+		if(SubPage == SUB_SHOP_DONATE_VIP_SERVER || SubPage == SUB_SHOP_DONATE_VIP || SubPage == SUB_SHOP_DONATE_LUCK || SubPage == SUB_SHOP_DONATE_MODERATOR || SubPage == SUB_SHOP_DONATE_DOOR_KEY || SubPage == SUB_SHOP_DONATE_UNJAIL)
 		{
 			SetShopSubPage(ClientId, SUB_SHOP_DONATE);
 			return true;
@@ -1446,6 +1460,11 @@ bool CBrainTeeVoteMenu::IsCustomVoteOption(const CNetMsg_Cl_CallVote *pMsg, int 
 		if(IsOption(pVote, SHOP_DONATE_PAGE))
 		{
 			SetShopSubPage(ClientId, SUB_SHOP_DONATE);
+			return true;
+		}
+		if(IsOption(pVote, SHOP_DONATE_VIP_SERVER_PAGE))
+		{
+			SetShopSubPage(ClientId, SUB_SHOP_DONATE_VIP_SERVER);
 			return true;
 		}
 		if(IsOption(pVote, SHOP_DONATE_VIP_PAGE))
@@ -1767,7 +1786,7 @@ void CBrainTeeVoteMenu::UpdatePages(int ClientId)
 	CClientData &Data = m_aClientData[ClientId];
 
 	const bool LoggedIn = pAcc != nullptr;
-	const int Balance = pAcc ? pAcc->m_Balance : 0;
+	const int64_t Balance = pAcc ? pAcc->m_Balance : 0;
 	const int Rebirths = pAcc ? pAcc->m_Rebirths : 0;
 	const int BaseTimerUpgradeLevel = pAcc ? pAcc->m_BaseTimerUpgradeLevel : 0;
 	const int HammerStrengthUpgradeLevel = pAcc ? pAcc->m_HammerStrengthUpgradeLevel : 0;
