@@ -2190,6 +2190,67 @@ SBrainTeeAccount *CBrainTeeAccountManager::GetByLogin(const char *pLogin)
 	return It == m_Accounts.end() ? nullptr : &It->second;
 }
 
+
+bool CBrainTeeAccountManager::GetLeaderboardSnapshot(std::vector<SBrainTeeAccount> &AccountsOut) const
+{
+	AccountsOut.clear();
+	if(!m_pDatabase)
+		return false;
+
+	static const char *pSql =
+		"SELECT a.login,COALESCE(v.value,0),s.definition_id,s.slot_index,"
+		"s.purchased,s.mutation,s.stored_balance "
+		"FROM accounts a "
+		"LEFT JOIN account_values v ON v.login=a.login AND v.name='balance' "
+		"LEFT JOIN saved_braintees s ON s.login=a.login "
+		"ORDER BY a.login COLLATE NOCASE,s.slot_index";
+	sqlite3_stmt *pStmt = nullptr;
+	if(sqlite3_prepare_v2(m_pDatabase, pSql, -1, &pStmt, nullptr) != SQLITE_OK)
+		return false;
+
+	std::unordered_map<std::string, size_t> AccountIndexes;
+	int StepResult = SQLITE_ROW;
+	while((StepResult = sqlite3_step(pStmt)) == SQLITE_ROW)
+	{
+		const char *pLogin = (const char *)sqlite3_column_text(pStmt, 0);
+		if(!pLogin || !pLogin[0])
+			continue;
+
+		size_t AccountIndex;
+		const auto It = AccountIndexes.find(pLogin);
+		if(It == AccountIndexes.end())
+		{
+			SBrainTeeAccount Account;
+			str_copy(Account.m_aLogin, pLogin);
+			Account.m_Balance = std::max<int64_t>(0, sqlite3_column_int64(pStmt, 1));
+			AccountIndex = AccountsOut.size();
+			AccountIndexes.emplace(Account.m_aLogin, AccountIndex);
+			AccountsOut.push_back(Account);
+		}
+		else
+			AccountIndex = It->second;
+
+		if(sqlite3_column_type(pStmt, 2) == SQLITE_NULL)
+			continue;
+		SBrainTeeSavedSlot Slot;
+		str_copy(Slot.m_aDefinitionId, (const char *)sqlite3_column_text(pStmt, 2));
+		Slot.m_SlotIndex = sqlite3_column_int(pStmt, 3);
+		Slot.m_Purchased = sqlite3_column_int(pStmt, 4) != 0;
+		const int Mutation = sqlite3_column_int(pStmt, 5);
+		Slot.m_Mutation = Mutation >= (int)EBrainTeeMutation::NONE && Mutation <= (int)EBrainTeeMutation::FIRE ?
+			(EBrainTeeMutation)Mutation : EBrainTeeMutation::NONE;
+		Slot.m_StoredBalance = NormalizeStoredBalance(sqlite3_column_int64(pStmt, 6));
+		AccountsOut[AccountIndex].m_SavedBaseBrainTees.push_back(Slot);
+	}
+	sqlite3_finalize(pStmt);
+	if(StepResult != SQLITE_DONE)
+	{
+		AccountsOut.clear();
+		return false;
+	}
+	return true;
+}
+
 bool CBrainTeeAccountManager::IsLoggedIn(int ClientId) const
 {
 	return GetByClient(ClientId) != nullptr;

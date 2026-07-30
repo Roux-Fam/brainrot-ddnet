@@ -5066,7 +5066,7 @@ bool CBrainTeeManager::ClearBaseForAccount(const char *pLogin)
 	return m_Accounts.ClearBaseOwnership(pLogin, true);
 }
 
-bool CBrainTeeManager::GiveBrainTeeOnBase(const char *pLogin, const char *pDefinitionId, std::string &ErrorOut)
+bool CBrainTeeManager::GiveBrainTeeOnBase(const char *pLogin, const char *pDefinitionId, EBrainTeeMutation Mutation, std::string &ErrorOut)
 {
 	const SBrainTeeAccount *pAcc = m_Accounts.GetByLogin(pLogin);
 	if(!pAcc)
@@ -5108,6 +5108,7 @@ bool CBrainTeeManager::GiveBrainTeeOnBase(const char *pLogin, const char *pDefin
 	str_copy(Slot.m_aDefinitionId, pDefinitionId);
 	Slot.m_SlotIndex = FreeSlot;
 	Slot.m_Purchased = true;
+	Slot.m_Mutation = Mutation;
 	if(!SpawnSavedBrainTee(Slot, BaseId, pLogin))
 	{
 		ErrorOut = "failed to spawn braintee";

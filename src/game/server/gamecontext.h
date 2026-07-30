@@ -679,6 +679,8 @@ private:
 	static void ConBrainTeeBet(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeePay(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeMoney(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeTopCash(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeTopIncome(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeTeamAdd(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeTeamAccept(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeTeamDecline(IConsole::IResult *pResult, void *pUserData);

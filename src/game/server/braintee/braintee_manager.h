@@ -296,7 +296,7 @@ public:
 	bool ToggleAdminCustomWeaponCooldown(int ClientId, std::string &ErrorOut);
 	bool SetBaseForClient(int ClientId, int BaseId);
 	bool ClearBaseForAccount(const char *pLogin);
-	bool GiveBrainTeeOnBase(const char *pLogin, const char *pDefinitionId, std::string &ErrorOut);
+	bool GiveBrainTeeOnBase(const char *pLogin, const char *pDefinitionId, EBrainTeeMutation Mutation, std::string &ErrorOut);
 	bool PlaceCarriedAt(int ClientId, int BaseId, int SlotIndex);
 	void ReleaseVirtualClientId(int ClientId);
 

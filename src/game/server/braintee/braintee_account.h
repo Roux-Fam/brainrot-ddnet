@@ -159,6 +159,7 @@ public:
 	SBrainTeeAccount *GetByClient(int ClientId);
 	const SBrainTeeAccount *GetByLogin(const char *pLogin) const;
 	SBrainTeeAccount *GetByLogin(const char *pLogin);
+	bool GetLeaderboardSnapshot(std::vector<SBrainTeeAccount> &AccountsOut) const;
 
 	bool IsLoggedIn(int ClientId) const;
 	int64_t Balance(int ClientId) const;
