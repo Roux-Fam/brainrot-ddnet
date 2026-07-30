@@ -10,6 +10,7 @@
 #include <base/types.h>
 
 #include "braintee/braintee_antibot.h"
+#include "braintee/braintee_discord_logger.h"
 #include "braintee/braintee_lobby.h"
 #include "braintee/braintee_manager.h"
 #include "braintee/braintee_votemenu.h"
@@ -63,6 +64,7 @@ class IGameController;
 class IMap;
 class IEngine;
 class IStorage;
+class CSharedMuteDatabase;
 struct CAntibotRoundData;
 struct CScoreRandomMapResult;
 struct CScorePlayerResult;
@@ -102,6 +104,7 @@ class CMutes
 public:
 	CMutes(const char *pSystemName);
 
+	void InitShared(IStorage *pStorage);
 	bool Mute(const NETADDR *pAddr, int Seconds, const char *pReason, const char *pClientName, bool InitialDelay);
 	void UnmuteIndex(int Index);
 	void UnmuteAddr(const NETADDR *pAddr);
@@ -112,6 +115,12 @@ public:
 private:
 	const char *m_pSystemName;
 	std::map<NETADDR, CMute> m_Mutes;
+	std::shared_ptr<CSharedMuteDatabase> m_pSharedDatabase;
+	int64_t m_LastSharedSync = 0;
+
+	void PersistMute(const NETADDR &Addr, const CMute &Mute);
+	void DeleteSharedMute(const NETADDR &Addr);
+	void SyncShared(bool Force = false);
 };
 
 class CGameContext : public IGameServer
@@ -246,6 +255,7 @@ public:
 	IGameController *m_pController;
 	CBrainTeeManager m_BrainTeeManager;
 	CBrainTeeLobby m_BrainTeeLobby;
+	CBrainTeeDiscordLogger m_BrainTeeDiscordLogger;
 	CBrainTeeAntiBot m_BrainTeeAntiBot;
 	bool m_BrainTeeShutdownPending = false;
 	CGameWorld m_World;
@@ -730,6 +740,7 @@ public:
 	CScore *Score() { return m_pScore; }
 	CBrainTeeManager *BrainTeeManager() { return &m_BrainTeeManager; }
 	CBrainTeeLobby *BrainTeeLobby() { return &m_BrainTeeLobby; }
+	CBrainTeeDiscordLogger *BrainTeeDiscordLogger() { return &m_BrainTeeDiscordLogger; }
 	void ClearVotes(int ClientId);
 
 	enum

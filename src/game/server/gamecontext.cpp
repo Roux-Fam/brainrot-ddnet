@@ -28,6 +28,7 @@
 
 #include <engine/console.h>
 #include <engine/engine.h>
+#include <engine/http.h>
 #include <engine/map.h>
 #include <engine/server/server.h>
 #include <engine/shared/config.h>
@@ -1188,6 +1189,7 @@ void CGameContext::OnPreTickTeehistorian()
 
 void CGameContext::OnTick()
 {
+	m_BrainTeeDiscordLogger.OnTick();
 	m_BrainTeeAntiBot.OnTick();
 
 	if(g_Config.m_SvBrainTeeLobby)
@@ -2565,6 +2567,7 @@ void CGameContext::OnSayNetMessage(const CNetMsg_Cl_Say *pMsg, int ClientId, con
 		char aCensoredMessage[256];
 		CensorMessage(aCensoredMessage, pMsg->m_pMessage, sizeof(aCensoredMessage));
 		SendChat(ClientId, Team, aCensoredMessage, ClientId);
+		m_BrainTeeDiscordLogger.LogChat(ClientId, aCensoredMessage, Team != TEAM_ALL);
 	}
 }
 
@@ -5523,6 +5526,9 @@ void CGameContext::OnInit(const void *pPersistentData)
 	m_pEngine = Kernel()->RequestInterface<IEngine>();
 	m_pStorage = Kernel()->RequestInterface<IStorage>();
 	m_pAntibot = Kernel()->RequestInterface<IAntibot>();
+	m_Mutes.InitShared(m_pStorage);
+	m_VoteMutes.InitShared(m_pStorage);
+	m_BrainTeeDiscordLogger.Init(this, Kernel()->RequestInterface<IHttp>());
 	m_BrainTeeAntiBot.Init(this);
 	m_World.SetGameServer(this);
 	m_Events.SetGameServer(this);

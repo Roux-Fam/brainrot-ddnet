@@ -27,6 +27,7 @@
 #include <cstdlib>
 #include <iomanip>
 #include <iterator>
+#include <limits>
 #include <sstream>
 
 namespace
@@ -34,6 +35,24 @@ namespace
 const int s_aEuropeanWheel[] = {
 	0, 32, 15, 19, 4, 21, 2, 25, 17, 34, 6, 27, 13, 36, 11, 30, 8, 23, 10,
 	5, 24, 16, 33, 1, 20, 14, 31, 9, 22, 18, 29, 7, 28, 12, 35, 3, 26};
+
+int64_t NormalizeStoredBalance(int64_t Value)
+{
+	if(Value >= 0)
+		return Value;
+	if(Value >= std::numeric_limits<int32_t>::min())
+		return Value + (int64_t{1} << 32);
+	return 0;
+}
+
+int64_t MultiplyClamped(int64_t Value, int Multiplier)
+{
+	if(Value <= 0 || Multiplier <= 0)
+		return 0;
+	if(Value > std::numeric_limits<int64_t>::max() / Multiplier)
+		return std::numeric_limits<int64_t>::max();
+	return Value * Multiplier;
+}
 
 bool IsRedNumber(int Number)
 {
@@ -254,6 +273,7 @@ void CBrainTeeRoulette::LoadJournal()
 			Login.empty() || DefinitionId.empty())
 			continue;
 		Wager.m_State = (EWagerState)State;
+		Wager.m_StoredBalance = NormalizeStoredBalance(Wager.m_StoredBalance);
 		Wager.m_Purchased = Purchased != 0;
 		Wager.m_Mutation = (EBrainTeeMutation)Mutation;
 		str_copy(Wager.m_aLogin, Login.c_str());
@@ -456,6 +476,14 @@ bool CBrainTeeRoulette::OnHammerFire(CCharacter *pPlayer, vec2 TargetPos)
 		char aBuf[128];
 		str_format(aBuf, sizeof(aBuf), "Теперь вы ставите на %s", BetName(Tile));
 		m_pManager->GameServer()->SendChatTarget(ClientId, aBuf);
+		const SBrainTeeDefinition *pDefinition = m_pManager->m_Registry.FindById(pExistingWager->m_aDefinitionId);
+		m_pManager->GameServer()->BrainTeeDiscordLogger()->LogCasinoBet(
+			ClientId,
+			pAcc->m_aLogin,
+			pExistingWager->m_aDefinitionId,
+			pDefinition ? pDefinition->m_aName : "<unknown>",
+			m_RoundId,
+			BetName(Tile));
 		CreateCursorBetEffect();
 		return true;
 	}
@@ -538,6 +566,13 @@ bool CBrainTeeRoulette::OnHammerFire(CCharacter *pPlayer, vec2 TargetPos)
 	const int SecondsLeft = std::max<int64_t>(0, m_BettingDeadline - time_timestamp());
 	str_format(aBuf, sizeof(aBuf), "%s поставлен на %s. До запуска %d сек.", aWagerName, BetName(Tile), SecondsLeft);
 	m_pManager->GameServer()->SendChatTarget(ClientId, aBuf);
+	m_pManager->GameServer()->BrainTeeDiscordLogger()->LogCasinoBet(
+		ClientId,
+		pAcc->m_aLogin,
+		Wager.m_aDefinitionId,
+		aWagerName,
+		m_RoundId,
+		BetName(Tile));
 	return true;
 }
 
@@ -562,7 +597,7 @@ const SBrainTeeDefinition *CBrainTeeRoulette::RewardDefinition(const SWager &Wag
 	const SBrainTeeDefinition *pOriginal = m_pManager->m_Registry.FindById(Wager.m_aDefinitionId);
 	if(!pOriginal)
 		return nullptr;
-	const int64_t TargetCost = (int64_t)pOriginal->m_Cost * Payout;
+	const int64_t TargetCost = MultiplyClamped(pOriginal->m_Cost, Payout);
 	const SBrainTeeDefinition *pBest = nullptr;
 	const SBrainTeeDefinition *pNext = nullptr;
 	for(const SBrainTeeDefinition &Def : m_pManager->m_Registry.Definitions())
@@ -631,6 +666,8 @@ void CBrainTeeRoulette::SettleRound()
 		str_format(aResult, sizeof(aResult), "Крупье: выпало %d. %s, %s", m_Result, ResultColor(m_Result), m_Result % 2 ? "нечётное" : "чётное");
 	SendCasinoMessage(aResult, SOUND_CTF_CAPTURE);
 
+	int WagerCount = 0;
+	int WinnerCount = 0;
 	for(auto It = m_vWagers.begin(); It != m_vWagers.end();)
 	{
 		if(It->m_RoundId != m_RoundId || It->m_State != EWagerState::ESCROW)
@@ -638,6 +675,7 @@ void CBrainTeeRoulette::SettleRound()
 			++It;
 			continue;
 		}
+		WagerCount++;
 		const int Payout = WinningPayout(It->m_BetTile, m_Result);
 		if(Payout <= 0)
 		{
@@ -647,6 +685,7 @@ void CBrainTeeRoulette::SettleRound()
 			It = m_vWagers.erase(It);
 			continue;
 		}
+		WinnerCount++;
 		const SBrainTeeDefinition *pOriginal = m_pManager->m_Registry.FindById(It->m_aDefinitionId);
 		if(const SBrainTeeDefinition *pReward = RewardDefinition(*It, Payout))
 		{
@@ -666,6 +705,13 @@ void CBrainTeeRoulette::SettleRound()
 		}
 		++It;
 	}
+	m_pManager->GameServer()->BrainTeeDiscordLogger()->LogCasinoResult(
+		m_RoundId,
+		m_Result,
+		ResultColor(m_Result),
+		m_Result == 0 ? "zero" : (m_Result % 2 ? "odd" : "even"),
+		WagerCount,
+		WinnerCount);
 
 	m_Phase = EPhase::IDLE;
 	m_BettingDeadline = 0;

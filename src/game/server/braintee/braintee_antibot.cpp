@@ -779,6 +779,7 @@ void CBrainTeeAntiBot::AddSharedBans(const std::vector<std::string> &vAddresses,
 
 void CBrainTeeAntiBot::ActivateAttackMode(int64_t Now, const char *pReason)
 {
+	const bool WasAlreadyActive = Now < m_AttackUntil;
 	const int64_t Until = Now + (int64_t)g_Config.m_SvBrainTeeAntibotAttackSeconds * 1000;
 	m_AttackUntil = std::max(m_AttackUntil, Until);
 	if(m_pDatabase)
@@ -795,6 +796,8 @@ void CBrainTeeAntiBot::ActivateAttackMode(int64_t Now, const char *pReason)
 	}
 	log_warn("braintee_antibot", "attack mode for %d seconds: %s",
 		g_Config.m_SvBrainTeeAntibotAttackSeconds, pReason);
+	if(!WasAlreadyActive)
+		m_pGameContext->BrainTeeDiscordLogger()->LogBotAttack(pReason);
 }
 
 void CBrainTeeAntiBot::BanAddresses(const std::vector<std::string> &vAddresses, const char *pReason)
@@ -805,8 +808,11 @@ void CBrainTeeAntiBot::BanAddresses(const std::vector<std::string> &vAddresses, 
 	std::vector<std::string> vUniqueAddresses;
 	for(const std::string &Address : vAddresses)
 		AddUnique(vUniqueAddresses, Address);
+	if(vUniqueAddresses.empty())
+		return;
 	const int64_t Now = NowMilliseconds();
 	AddSharedBans(vUniqueAddresses, Now, pReason);
+	m_pGameContext->BrainTeeDiscordLogger()->LogBotBans(pReason, vUniqueAddresses);
 
 	std::unordered_set<std::string> Addresses(vUniqueAddresses.begin(), vUniqueAddresses.end());
 	for(int ClientId = 0; ClientId < MAX_CLIENTS; ClientId++)

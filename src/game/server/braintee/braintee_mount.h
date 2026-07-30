@@ -22,7 +22,7 @@ struct SBrainTeeMountState
 	char m_aBrainTeeOwnerLogin[64] = "";
 	int m_OriginalBaseId = -1;
 	int m_OriginalSlotIndex = -1;
-	int m_StoredBalance = 0;
+	int64_t m_StoredBalance = 0;
 	int m_DropHammerHits = 0;
 	int m_LastDropHammerTick = -1;
 };

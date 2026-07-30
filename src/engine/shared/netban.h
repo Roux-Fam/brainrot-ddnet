@@ -179,14 +179,14 @@ public:
 
 	virtual ~CNetBan() = default;
 	void Init(class IConsole *pConsole, class IStorage *pStorage);
-	void Update();
+	virtual void Update();
 
 	virtual int BanAddr(const NETADDR *pAddr, int Seconds, const char *pReason, bool VerbatimReason);
 	virtual int BanRange(const CNetRange *pRange, int Seconds, const char *pReason);
-	int UnbanByAddr(const NETADDR *pAddr);
-	int UnbanByRange(const CNetRange *pRange);
-	int UnbanByIndex(int Index);
-	void UnbanAll();
+	virtual int UnbanByAddr(const NETADDR *pAddr);
+	virtual int UnbanByRange(const CNetRange *pRange);
+	virtual int UnbanByIndex(int Index);
+	virtual void UnbanAll();
 	bool IsBanned(const NETADDR *pOrigAddr, char *pBuf, unsigned BufferSize) const;
 
 	static void ConBanRange(class IConsole::IResult *pResult, void *pUser);

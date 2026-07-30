@@ -2096,8 +2096,16 @@ void CCharacter::TickDeferred()
 	if(m_VacuumHolderId >= 0)
 	{
 		CCharacter *pHolder = GameServer()->GetPlayerChar(m_VacuumHolderId);
-		if(pHolder && pHolder->m_VacuumVictimId == m_pPlayer->GetCid())
+		if(pHolder && pHolder->IsAlive() && pHolder->m_VacuumVictimId == m_pPlayer->GetCid())
 			pHolder->HoldVacuumVictim(pHolder->GetVacuumDirection(false));
+		else
+			ResetVacuumHeldState(nullptr, false);
+	}
+	if(m_VacuumPulledById >= 0 && !m_VacuumLaunched)
+	{
+		CCharacter *pPuller = GameServer()->GetPlayerChar(m_VacuumPulledById);
+		if(!pPuller || !pPuller->IsAlive() || !pPuller->IsVacuumActive())
+			StopVacuumPull();
 	}
 	const bool VacuumControlled = m_VacuumHolderId >= 0 || (m_VacuumPulledById >= 0 && !m_VacuumLaunched);
 	if(VacuumControlled)
@@ -2246,6 +2254,9 @@ void CCharacter::StopRecording()
 
 void CCharacter::Die(int Killer, int Weapon, bool SendKillMsg)
 {
+	ReleaseVacuumVictim(false);
+	ReleaseVacuumPullEffects();
+
 	m_pPlayer->m_VacuumCooldownUntilTick = m_VacuumCooldownUntilTick;
 	m_pPlayer->m_GorgoneCooldownUntilTick = m_GorgoneCooldownUntilTick;
 	m_pPlayer->m_TelekinesisCooldownUntilTick = m_TelekinesisCooldownUntilTick;

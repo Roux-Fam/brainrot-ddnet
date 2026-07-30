@@ -44,14 +44,74 @@
 
 #include <game/version.h>
 
+#include <sqlite3.h>
 #include <zlib.h>
 
 #include <algorithm>
 #include <chrono>
+#include <limits>
 #include <vector>
 
 static int s_aAccountAuthLevel[MAX_CLIENTS] = {};
 static char s_aaAccountAuthName[MAX_CLIENTS][64] = {};
+
+namespace
+{
+static constexpr const char *SHARED_PUNISHMENTS_DATABASE = "braintee_punishments.sqlite3";
+
+class CSharedBanStatement
+{
+	sqlite3_stmt *m_pStatement = nullptr;
+
+public:
+	~CSharedBanStatement()
+	{
+		if(m_pStatement)
+			sqlite3_finalize(m_pStatement);
+	}
+
+	sqlite3_stmt **Out() { return &m_pStatement; }
+	sqlite3_stmt *Get() const { return m_pStatement; }
+};
+
+bool SharedBanExec(sqlite3 *pDatabase, const char *pSql, const char *pAction)
+{
+	char *pError = nullptr;
+	const int Result = sqlite3_exec(pDatabase, pSql, nullptr, nullptr, &pError);
+	if(Result == SQLITE_OK)
+		return true;
+	log_error("shared_punishments", "failed to %s: %s", pAction, pError ? pError : sqlite3_errmsg(pDatabase));
+	sqlite3_free(pError);
+	return false;
+}
+
+bool SharedBanPrepare(sqlite3 *pDatabase, const char *pSql, CSharedBanStatement &Statement)
+{
+	if(sqlite3_prepare_v2(pDatabase, pSql, -1, Statement.Out(), nullptr) == SQLITE_OK)
+		return true;
+	log_error("shared_punishments", "failed to prepare ban query: %s", sqlite3_errmsg(pDatabase));
+	return false;
+}
+
+std::string SharedBanAddrString(const NETADDR &Address)
+{
+	NETADDR KeyAddress = Address;
+	KeyAddress.port = 0;
+	char aAddress[NETADDR_MAXSTRSIZE];
+	net_addr_str(&KeyAddress, aAddress, sizeof(aAddress), false);
+	return aAddress;
+}
+
+std::string SharedBanAddrKey(const NETADDR &Address)
+{
+	return "A:" + SharedBanAddrString(Address);
+}
+
+std::string SharedBanRangeKey(const CNetRange &Range)
+{
+	return "R:" + SharedBanAddrString(Range.m_LB) + "|" + SharedBanAddrString(Range.m_UB);
+}
+}
 
 using namespace std::chrono_literals;
 
@@ -59,15 +119,67 @@ using namespace std::chrono_literals;
 extern std::vector<std::string> FetchAndroidServerCommandQueue();
 #endif
 
+CServerBan::~CServerBan()
+{
+	CloseSharedDatabase();
+}
+
+bool CServerBan::OpenSharedDatabase(IStorage *pStorage)
+{
+	CloseSharedDatabase();
+	if(!pStorage)
+		return false;
+
+	char aPath[IO_MAX_PATH_LENGTH];
+	pStorage->GetCompletePath(IStorage::TYPE_SAVE, SHARED_PUNISHMENTS_DATABASE, aPath, sizeof(aPath));
+	if(sqlite3_open_v2(aPath, &m_pSharedDatabase, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nullptr) != SQLITE_OK)
+	{
+		log_error("shared_punishments", "failed to open '%s': %s", aPath, m_pSharedDatabase ? sqlite3_errmsg(m_pSharedDatabase) : "unknown error");
+		CloseSharedDatabase();
+		return false;
+	}
+	sqlite3_busy_timeout(m_pSharedDatabase, 1000);
+	SharedBanExec(m_pSharedDatabase, "PRAGMA journal_mode=WAL;", "enable WAL");
+	SharedBanExec(m_pSharedDatabase, "PRAGMA synchronous=NORMAL;", "set synchronous mode");
+	if(!SharedBanExec(m_pSharedDatabase,
+		   "CREATE TABLE IF NOT EXISTS shared_bans ("
+		   " kind INTEGER NOT NULL, key1 TEXT NOT NULL, key2 TEXT NOT NULL,"
+		   " expires INTEGER NOT NULL, reason TEXT NOT NULL, verbatim INTEGER NOT NULL,"
+		   " PRIMARY KEY(kind,key1,key2)"
+		   ");"
+		   "CREATE INDEX IF NOT EXISTS idx_shared_bans_expiry ON shared_bans(expires);",
+		   "create ban schema"))
+	{
+		CloseSharedDatabase();
+		return false;
+	}
+	sqlite3_busy_timeout(m_pSharedDatabase, 250);
+	log_info("shared_punishments", "shared ban storage ready at '%s'", aPath);
+	return true;
+}
+
+void CServerBan::CloseSharedDatabase()
+{
+	if(m_pSharedDatabase)
+	{
+		sqlite3_close(m_pSharedDatabase);
+		m_pSharedDatabase = nullptr;
+	}
+	m_SharedBanKeys.clear();
+	m_LastSharedSync = 0;
+}
+
 void CServerBan::InitServerBan(IConsole *pConsole, IStorage *pStorage, CServer *pServer)
 {
 	CNetBan::Init(pConsole, pStorage);
 
 	m_pServer = pServer;
+	OpenSharedDatabase(pStorage);
 
 	Console()->Register("ban", "s[ip|id] ?i[minutes] r[reason]", CFGFLAG_SERVER | CFGFLAG_STORE, ConBanExt, this, "Ban player with ip/client id for x minutes for any reason");
 	Console()->Register("ban_region", "s[region] s[ip|id] ?i[minutes] r[reason]", CFGFLAG_SERVER | CFGFLAG_STORE, ConBanRegion, this, "Ban player in a region");
 	Console()->Register("ban_region_range", "s[region] s[first ip] s[last ip] ?i[minutes] r[reason]", CFGFLAG_SERVER | CFGFLAG_STORE, ConBanRegionRange, this, "Ban range in a region");
+	SyncSharedBans(true);
 }
 
 template<class T>
@@ -133,18 +245,323 @@ int CServerBan::BanExt(T *pBanPool, const typename T::CDataType *pData, int Seco
 	return Result;
 }
 
+void CServerBan::PersistSharedAddr(const NETADDR &Addr, const CBanInfo &Info)
+{
+	if(m_ApplyingSharedState || !m_pSharedDatabase)
+		return;
+	CSharedBanStatement Statement;
+	if(!SharedBanPrepare(m_pSharedDatabase,
+		   "INSERT INTO shared_bans(kind,key1,key2,expires,reason,verbatim)"
+		   " VALUES(0,?1,'',?2,?3,?4)"
+		   " ON CONFLICT(kind,key1,key2) DO UPDATE SET"
+		   " expires=excluded.expires,reason=excluded.reason,verbatim=excluded.verbatim",
+		   Statement))
+		return;
+	const std::string Address = SharedBanAddrString(Addr);
+	sqlite3_bind_text(Statement.Get(), 1, Address.c_str(), -1, SQLITE_TRANSIENT);
+	sqlite3_bind_int64(Statement.Get(), 2, Info.m_Expires);
+	sqlite3_bind_text(Statement.Get(), 3, Info.m_aReason, -1, SQLITE_TRANSIENT);
+	sqlite3_bind_int(Statement.Get(), 4, Info.m_VerbatimReason ? 1 : 0);
+	if(sqlite3_step(Statement.Get()) == SQLITE_DONE)
+		m_SharedBanKeys.insert(SharedBanAddrKey(Addr));
+	else
+		log_warn("shared_punishments", "failed to persist address ban: %s", sqlite3_errmsg(m_pSharedDatabase));
+}
+
+void CServerBan::PersistSharedRange(const CNetRange &Range, const CBanInfo &Info)
+{
+	if(m_ApplyingSharedState || !m_pSharedDatabase)
+		return;
+	CSharedBanStatement Statement;
+	if(!SharedBanPrepare(m_pSharedDatabase,
+		   "INSERT INTO shared_bans(kind,key1,key2,expires,reason,verbatim)"
+		   " VALUES(1,?1,?2,?3,?4,?5)"
+		   " ON CONFLICT(kind,key1,key2) DO UPDATE SET"
+		   " expires=excluded.expires,reason=excluded.reason,verbatim=excluded.verbatim",
+		   Statement))
+		return;
+	const std::string Lower = SharedBanAddrString(Range.m_LB);
+	const std::string Upper = SharedBanAddrString(Range.m_UB);
+	sqlite3_bind_text(Statement.Get(), 1, Lower.c_str(), -1, SQLITE_TRANSIENT);
+	sqlite3_bind_text(Statement.Get(), 2, Upper.c_str(), -1, SQLITE_TRANSIENT);
+	sqlite3_bind_int64(Statement.Get(), 3, Info.m_Expires);
+	sqlite3_bind_text(Statement.Get(), 4, Info.m_aReason, -1, SQLITE_TRANSIENT);
+	sqlite3_bind_int(Statement.Get(), 5, Info.m_VerbatimReason ? 1 : 0);
+	if(sqlite3_step(Statement.Get()) == SQLITE_DONE)
+		m_SharedBanKeys.insert(SharedBanRangeKey(Range));
+	else
+		log_warn("shared_punishments", "failed to persist range ban: %s", sqlite3_errmsg(m_pSharedDatabase));
+}
+
+void CServerBan::DeleteSharedAddr(const NETADDR &Addr)
+{
+	if(m_ApplyingSharedState || !m_pSharedDatabase)
+		return;
+	CSharedBanStatement Statement;
+	if(!SharedBanPrepare(m_pSharedDatabase, "DELETE FROM shared_bans WHERE kind=0 AND key1=?1 AND key2=''", Statement))
+		return;
+	const std::string Address = SharedBanAddrString(Addr);
+	sqlite3_bind_text(Statement.Get(), 1, Address.c_str(), -1, SQLITE_TRANSIENT);
+	if(sqlite3_step(Statement.Get()) == SQLITE_DONE)
+		m_SharedBanKeys.erase(SharedBanAddrKey(Addr));
+	else
+		log_warn("shared_punishments", "failed to delete address ban: %s", sqlite3_errmsg(m_pSharedDatabase));
+}
+
+void CServerBan::DeleteSharedRange(const CNetRange &Range)
+{
+	if(m_ApplyingSharedState || !m_pSharedDatabase)
+		return;
+	CSharedBanStatement Statement;
+	if(!SharedBanPrepare(m_pSharedDatabase, "DELETE FROM shared_bans WHERE kind=1 AND key1=?1 AND key2=?2", Statement))
+		return;
+	const std::string Lower = SharedBanAddrString(Range.m_LB);
+	const std::string Upper = SharedBanAddrString(Range.m_UB);
+	sqlite3_bind_text(Statement.Get(), 1, Lower.c_str(), -1, SQLITE_TRANSIENT);
+	sqlite3_bind_text(Statement.Get(), 2, Upper.c_str(), -1, SQLITE_TRANSIENT);
+	if(sqlite3_step(Statement.Get()) == SQLITE_DONE)
+		m_SharedBanKeys.erase(SharedBanRangeKey(Range));
+	else
+		log_warn("shared_punishments", "failed to delete range ban: %s", sqlite3_errmsg(m_pSharedDatabase));
+}
+
+void CServerBan::SyncSharedBans(bool Force)
+{
+	if(!m_pSharedDatabase)
+		return;
+	const int64_t Now = time_timestamp();
+	if(!Force && m_LastSharedSync == Now)
+		return;
+	m_LastSharedSync = Now;
+
+	struct SSharedBan
+	{
+		int m_Kind;
+		std::string m_Key1;
+		std::string m_Key2;
+		int64_t m_Expires;
+		std::string m_Reason;
+		bool m_Verbatim;
+	};
+	std::vector<SSharedBan> vBans;
+	CSharedBanStatement Statement;
+	if(!SharedBanPrepare(m_pSharedDatabase,
+		   "SELECT kind,key1,key2,expires,reason,verbatim"
+		   " FROM shared_bans WHERE expires=-1 OR expires>?1",
+		   Statement))
+		return;
+	sqlite3_bind_int64(Statement.Get(), 1, Now);
+	int StepResult;
+	while((StepResult = sqlite3_step(Statement.Get())) == SQLITE_ROW)
+	{
+		const unsigned char *pKey1 = sqlite3_column_text(Statement.Get(), 1);
+		const unsigned char *pKey2 = sqlite3_column_text(Statement.Get(), 2);
+		const unsigned char *pReason = sqlite3_column_text(Statement.Get(), 4);
+		if(!pKey1 || !pKey2)
+			continue;
+		vBans.push_back({
+			sqlite3_column_int(Statement.Get(), 0),
+			(const char *)pKey1,
+			(const char *)pKey2,
+			sqlite3_column_int64(Statement.Get(), 3),
+			pReason ? (const char *)pReason : "",
+			sqlite3_column_int(Statement.Get(), 5) != 0});
+	}
+	if(StepResult != SQLITE_DONE)
+	{
+		log_warn("shared_punishments", "failed to load shared bans: %s", sqlite3_errmsg(m_pSharedDatabase));
+		return;
+	}
+
+	std::set<std::string> NewKeys;
+	m_ApplyingSharedState = true;
+	for(const SSharedBan &Shared : vBans)
+	{
+		const int Seconds = Shared.m_Expires == CBanInfo::EXPIRES_NEVER ?
+			0 :
+			(int)std::clamp<int64_t>(Shared.m_Expires - Now, 1, std::numeric_limits<int>::max());
+		if(Shared.m_Kind == 0)
+		{
+			NETADDR Addr;
+			if(net_addr_from_str(&Addr, Shared.m_Key1.c_str()) != 0)
+				continue;
+			Addr.port = 0;
+			const CNetHash Hash(&Addr);
+			const CBanAddr *pExisting = m_BanAddrPool.Find(&Addr, &Hash);
+			if(!pExisting ||
+				pExisting->m_Info.m_Expires != Shared.m_Expires ||
+				pExisting->m_Info.m_VerbatimReason != Shared.m_Verbatim ||
+				str_comp(pExisting->m_Info.m_aReason, Shared.m_Reason.c_str()) != 0)
+				BanExt(&m_BanAddrPool, &Addr, Seconds, Shared.m_Reason.c_str(), Shared.m_Verbatim);
+			NewKeys.insert(SharedBanAddrKey(Addr));
+		}
+		else if(Shared.m_Kind == 1)
+		{
+			CNetRange Range;
+			if(net_addr_from_str(&Range.m_LB, Shared.m_Key1.c_str()) != 0 ||
+				net_addr_from_str(&Range.m_UB, Shared.m_Key2.c_str()) != 0 ||
+				!Range.IsValid())
+				continue;
+			Range.m_LB.port = 0;
+			Range.m_UB.port = 0;
+			const CNetHash Hash(&Range);
+			const CBanRange *pExisting = m_BanRangePool.Find(&Range, &Hash);
+			if(!pExisting ||
+				pExisting->m_Info.m_Expires != Shared.m_Expires ||
+				pExisting->m_Info.m_VerbatimReason != Shared.m_Verbatim ||
+				str_comp(pExisting->m_Info.m_aReason, Shared.m_Reason.c_str()) != 0)
+				BanExt(&m_BanRangePool, &Range, Seconds, Shared.m_Reason.c_str(), Shared.m_Verbatim);
+			NewKeys.insert(SharedBanRangeKey(Range));
+		}
+	}
+
+	for(const std::string &OldKey : m_SharedBanKeys)
+	{
+		if(NewKeys.count(OldKey))
+			continue;
+		if(OldKey.rfind("A:", 0) == 0)
+		{
+			NETADDR Addr;
+			if(net_addr_from_str(&Addr, OldKey.c_str() + 2) == 0)
+			{
+				Addr.port = 0;
+				const CNetHash Hash(&Addr);
+				if(m_BanAddrPool.Find(&Addr, &Hash))
+					CNetBan::UnbanByAddr(&Addr);
+			}
+		}
+		else if(OldKey.rfind("R:", 0) == 0)
+		{
+			const size_t Separator = OldKey.find('|', 2);
+			if(Separator == std::string::npos)
+				continue;
+			CNetRange Range;
+			const std::string Lower = OldKey.substr(2, Separator - 2);
+			const std::string Upper = OldKey.substr(Separator + 1);
+			if(net_addr_from_str(&Range.m_LB, Lower.c_str()) == 0 &&
+				net_addr_from_str(&Range.m_UB, Upper.c_str()) == 0)
+			{
+				Range.m_LB.port = 0;
+				Range.m_UB.port = 0;
+				const CNetHash Hash(&Range);
+				if(m_BanRangePool.Find(&Range, &Hash))
+					CNetBan::UnbanByRange(&Range);
+			}
+		}
+	}
+	m_SharedBanKeys = std::move(NewKeys);
+	m_ApplyingSharedState = false;
+
+	CSharedBanStatement Cleanup;
+	if(SharedBanPrepare(m_pSharedDatabase, "DELETE FROM shared_bans WHERE expires!=-1 AND expires<=?1", Cleanup))
+	{
+		sqlite3_bind_int64(Cleanup.Get(), 1, Now);
+		sqlite3_step(Cleanup.Get());
+	}
+}
+
+void CServerBan::Update()
+{
+	CNetBan::Update();
+	SyncSharedBans();
+}
+
 int CServerBan::BanAddr(const NETADDR *pAddr, int Seconds, const char *pReason, bool VerbatimReason)
 {
-	return BanExt(&m_BanAddrPool, pAddr, Seconds, pReason, VerbatimReason);
+	const int Result = BanExt(&m_BanAddrPool, pAddr, Seconds, pReason, VerbatimReason);
+	if(Result >= 0)
+	{
+		const CNetHash Hash(pAddr);
+		const CBanAddr *pBan = m_BanAddrPool.Find(pAddr, &Hash);
+		if(pBan)
+			PersistSharedAddr(*pAddr, pBan->m_Info);
+	}
+	return Result;
 }
 
 int CServerBan::BanRange(const CNetRange *pRange, int Seconds, const char *pReason)
 {
 	if(pRange->IsValid())
-		return BanExt(&m_BanRangePool, pRange, Seconds, pReason, true);
+	{
+		const int Result = BanExt(&m_BanRangePool, pRange, Seconds, pReason, true);
+		if(Result >= 0)
+		{
+			const CNetHash Hash(pRange);
+			const CBanRange *pBan = m_BanRangePool.Find(pRange, &Hash);
+			if(pBan)
+				PersistSharedRange(*pRange, pBan->m_Info);
+		}
+		return Result;
+	}
 
 	Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "net_ban", "ban failed (invalid range)");
 	return -1;
+}
+
+int CServerBan::UnbanByAddr(const NETADDR *pAddr)
+{
+	const int Result = CNetBan::UnbanByAddr(pAddr);
+	if(Result == 0)
+		DeleteSharedAddr(*pAddr);
+	return Result;
+}
+
+int CServerBan::UnbanByRange(const CNetRange *pRange)
+{
+	const int Result = CNetBan::UnbanByRange(pRange);
+	if(Result == 0)
+		DeleteSharedRange(*pRange);
+	return Result;
+}
+
+int CServerBan::UnbanByIndex(int Index)
+{
+	NETADDR Addr{};
+	CNetRange Range{};
+	bool IsAddr = false;
+	bool IsRange = false;
+	int PoolIndex = Index;
+	for(const CBanAddr *pBan = m_BanAddrPool.First(); pBan; pBan = pBan->m_pNext)
+	{
+		if(PoolIndex-- == 0)
+		{
+			Addr = pBan->m_Data;
+			IsAddr = true;
+			break;
+		}
+	}
+	PoolIndex = Index - m_BanAddrPool.Num();
+	if(!IsAddr)
+	{
+		for(const CBanRange *pBan = m_BanRangePool.First(); pBan; pBan = pBan->m_pNext)
+		{
+			if(PoolIndex-- == 0)
+			{
+				Range = pBan->m_Data;
+				IsRange = true;
+				break;
+			}
+		}
+	}
+	const int Result = CNetBan::UnbanByIndex(Index);
+	if(Result == 0)
+	{
+		if(IsAddr)
+			DeleteSharedAddr(Addr);
+		else if(IsRange)
+			DeleteSharedRange(Range);
+	}
+	return Result;
+}
+
+void CServerBan::UnbanAll()
+{
+	CNetBan::UnbanAll();
+	if(!m_ApplyingSharedState && m_pSharedDatabase)
+	{
+		SharedBanExec(m_pSharedDatabase, "DELETE FROM shared_bans;", "delete all shared bans");
+		m_SharedBanKeys.clear();
+	}
 }
 
 void CServerBan::ConBanExt(IConsole::IResult *pResult, void *pUser)

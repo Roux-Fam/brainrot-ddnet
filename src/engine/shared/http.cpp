@@ -387,7 +387,7 @@ void CHttpRequest::OnCompletionInternal(void *pHandle, unsigned int Result)
 	{
 		if(g_Config.m_DbgCurl || m_LogProgress >= HTTPLOG::FAILURE)
 		{
-			log_error("http", "%s failed. libcurl error (%u): %s", m_aUrl, Code, m_aErr[0] != '\0' ? m_aErr : curl_easy_strerror(Code));
+			log_error("http", "%s failed. libcurl error (%u): %s", UrlForLog(), Code, m_aErr[0] != '\0' ? m_aErr : curl_easy_strerror(Code));
 		}
 		State = (Code == CURLE_ABORTED_BY_CALLBACK) ? EHttpState::ABORTED : EHttpState::ERROR;
 	}
@@ -395,7 +395,7 @@ void CHttpRequest::OnCompletionInternal(void *pHandle, unsigned int Result)
 	{
 		if(g_Config.m_DbgCurl || m_LogProgress >= HTTPLOG::ALL)
 		{
-			log_info("http", "task done: %s", m_aUrl);
+			log_info("http", "task done: %s", UrlForLog());
 		}
 		State = EHttpState::DONE;
 	}
@@ -411,7 +411,7 @@ void CHttpRequest::OnCompletionInternal(void *pHandle, unsigned int Result)
 				sha256_str(m_ActualSha256.value(), aActualSha256, sizeof(aActualSha256));
 				char aExpectedSha256[SHA256_MAXSTRSIZE];
 				sha256_str(m_ExpectedSha256.value(), aExpectedSha256, sizeof(aExpectedSha256));
-				log_error("http", "SHA256 mismatch: got=%s, expected=%s, url=%s", aActualSha256, aExpectedSha256, m_aUrl);
+				log_error("http", "SHA256 mismatch: got=%s, expected=%s, url=%s", aActualSha256, aExpectedSha256, UrlForLog());
 			}
 			State = EHttpState::ERROR;
 		}
@@ -710,7 +710,7 @@ void CHttp::RunLoop()
 		{
 			auto &pRequest = NewRequests.front();
 			if(g_Config.m_DbgCurl)
-				log_debug("http", "task: %s %s", CHttpRequest::GetRequestType(pRequest->m_Type), pRequest->m_aUrl);
+				log_debug("http", "task: %s %s", CHttpRequest::GetRequestType(pRequest->m_Type), pRequest->UrlForLog());
 
 			if(pRequest->ShouldSkipRequest())
 			{

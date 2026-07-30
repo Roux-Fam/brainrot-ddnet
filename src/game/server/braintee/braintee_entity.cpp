@@ -18,6 +18,7 @@
 #include <algorithm>
 
 #include <cmath>
+#include <limits>
 #include <vector>
 
 #include <generated/protocol.h>
@@ -750,33 +751,43 @@ void CBrainTeeEntity::Abandon(int CurrentTick, EAbandonReason Reason)
 	UpdateInteractionFlags();
 }
 
-void CBrainTeeEntity::AddStoredIncome(int Amount)
+void CBrainTeeEntity::AddStoredIncome(int64_t Amount)
 {
-	if(Amount > 0)
+	if(Amount <= 0)
+		return;
+	if(m_StoredBalance > std::numeric_limits<int64_t>::max() - Amount)
+		m_StoredBalance = std::numeric_limits<int64_t>::max();
+	else
 		m_StoredBalance += Amount;
 }
 
-void CBrainTeeEntity::AddStoredIncomeTenths(int AmountTenths)
+void CBrainTeeEntity::AddStoredIncomeTenths(int64_t AmountTenths)
 {
 	if(AmountTenths <= 0)
 		return;
-	const int TotalTenths = m_IncomeTenthsRemainder + AmountTenths;
-	m_StoredBalance += TotalTenths / 10;
-	m_IncomeTenthsRemainder = TotalTenths % 10;
+	AddStoredIncome(AmountTenths / 10);
+	const int TotalRemainder = m_IncomeTenthsRemainder + (int)(AmountTenths % 10);
+	if(TotalRemainder >= 10)
+	{
+		AddStoredIncome(1);
+		m_IncomeTenthsRemainder = TotalRemainder - 10;
+	}
+	else
+		m_IncomeTenthsRemainder = TotalRemainder;
 }
 
-int CBrainTeeEntity::TakeStoredBalance()
+int64_t CBrainTeeEntity::TakeStoredBalance()
 {
-	const int Amount = m_StoredBalance;
+	const int64_t Amount = m_StoredBalance;
 	m_StoredBalance = 0;
 	return Amount;
 }
 
-int CBrainTeeEntity::TakeStoredBalanceAmount(int MaxAmount)
+int64_t CBrainTeeEntity::TakeStoredBalanceAmount(int64_t MaxAmount)
 {
 	if(MaxAmount <= 0 || m_StoredBalance <= 0)
 		return 0;
-	const int Amount = std::min(m_StoredBalance, MaxAmount);
+	const int64_t Amount = std::min(m_StoredBalance, MaxAmount);
 	m_StoredBalance -= Amount;
 	return Amount;
 }

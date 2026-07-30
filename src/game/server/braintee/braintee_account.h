@@ -27,7 +27,7 @@ struct SBrainTeeSavedSlot
 	int m_SlotIndex = -1;
 	bool m_Purchased = false;
 	EBrainTeeMutation m_Mutation = EBrainTeeMutation::NONE;
-	int m_StoredBalance = 0;
+	int64_t m_StoredBalance = 0;
 };
 
 struct SBrainTeeAccount

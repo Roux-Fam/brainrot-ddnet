@@ -37,7 +37,7 @@ class CBrainTeeRoulette
 		EWagerState m_State = EWagerState::ESCROW;
 		int m_TargetBaseId = -1;
 		int m_TargetSlotIndex = -1;
-		int m_StoredBalance = 0;
+		int64_t m_StoredBalance = 0;
 		bool m_Purchased = true;
 		EBrainTeeMutation m_Mutation = EBrainTeeMutation::NONE;
 		char m_aLogin[64] = "";

@@ -2961,6 +2961,8 @@ if(SERVER)
     braintee/braintee_base.h
     braintee/braintee_definition.h
     braintee/braintee_debug.h
+    braintee/braintee_discord_logger.cpp
+    braintee/braintee_discord_logger.h
     braintee/braintee_entity.cpp
     braintee/braintee_entity.h
     braintee/braintee_lobby.cpp

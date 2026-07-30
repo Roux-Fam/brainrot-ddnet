@@ -45,6 +45,18 @@ static int64_t AddBalanceClamped(int64_t Balance, int64_t Amount)
 	return Balance > -Amount ? Balance + Amount : 0;
 }
 
+static int64_t NormalizeStoredBalance(int64_t Value)
+{
+	if(Value >= 0)
+		return Value;
+
+	// Old builds stored this value as a signed 32-bit integer. Recover its
+	// unsigned representation once, then persist it as a proper 64-bit value.
+	if(Value >= std::numeric_limits<int32_t>::min())
+		return Value + (int64_t{1} << 32);
+	return 0;
+}
+
 bool SBrainTeeAccount::IsVipActive() const
 {
 	return m_VipUntil > time_timestamp() || m_RconRole != EBrainTeeAccountRole::NONE;
@@ -363,7 +375,7 @@ bool CBrainTeeAccountManager::LoadAccountFromDatabase(const char *pLogin, bool U
 		Slot.m_SlotIndex = sqlite3_column_int(pStmt, 1);
 		Slot.m_Purchased = sqlite3_column_int(pStmt, 2) != 0;
 		Slot.m_Mutation = (EBrainTeeMutation)sqlite3_column_int(pStmt, 3);
-		Slot.m_StoredBalance = sqlite3_column_int(pStmt, 4);
+		Slot.m_StoredBalance = NormalizeStoredBalance(sqlite3_column_int64(pStmt, 4));
 		Acc.m_SavedBaseBrainTees.push_back(Slot);
 	}
 	sqlite3_finalize(pStmt);
@@ -795,7 +807,7 @@ bool CBrainTeeAccountManager::LoadLegacyJson()
 
 					const json_value *pStored = json_object_get(pSlot, "stored");
 					if(pStored && pStored->type == json_integer)
-						Saved.m_StoredBalance = (int)json_int_get(pStored);
+						Saved.m_StoredBalance = NormalizeStoredBalance(json_int_get(pStored));
 
 					if(Saved.m_aDefinitionId[0] && Saved.m_SlotIndex >= 0 && Acc.m_SavedBaseBrainTees.size() < 256)
 						Acc.m_SavedBaseBrainTees.push_back(Saved);
@@ -924,9 +936,9 @@ bool CBrainTeeAccountManager::SaveToDisk() const
 			else if(Slot.m_Mutation == EBrainTeeMutation::FIRE)
 				pMutation = "fire";
 			str_format(aSlot, sizeof(aSlot),
-				"%s{\"id\":\"%s\",\"slot\":%d,\"purchased\":%s,\"rainbow\":%s,\"mutation\":\"%s\",\"stored\":%d}",
+				"%s{\"id\":\"%s\",\"slot\":%d,\"purchased\":%s,\"rainbow\":%s,\"mutation\":\"%s\",\"stored\":%lld}",
 				b == 0 ? "" : ",", aEscapedId, Slot.m_SlotIndex, Slot.m_Purchased ? "true" : "false",
-				Slot.m_Mutation == EBrainTeeMutation::RAINBOW ? "true" : "false", pMutation, Slot.m_StoredBalance);
+				Slot.m_Mutation == EBrainTeeMutation::RAINBOW ? "true" : "false", pMutation, (long long)Slot.m_StoredBalance);
 			io_write(File, aSlot, str_length(aSlot));
 		}
 
@@ -1239,7 +1251,7 @@ bool CBrainTeeAccountManager::SaveAccountToDatabase(const SBrainTeeAccount &Loca
 			sqlite3_bind_text(pStmt, 1, Acc.m_aLogin, -1, SQLITE_TRANSIENT);
 			sqlite3_bind_int(pStmt, 2, Slot.m_SlotIndex);
 			sqlite3_bind_text(pStmt, 3, Slot.m_aDefinitionId, -1, SQLITE_TRANSIENT);
-			sqlite3_bind_int(pStmt, 4, Slot.m_Purchased); sqlite3_bind_int(pStmt, 5, (int)Slot.m_Mutation); sqlite3_bind_int(pStmt, 6, Slot.m_StoredBalance);
+			sqlite3_bind_int(pStmt, 4, Slot.m_Purchased); sqlite3_bind_int(pStmt, 5, (int)Slot.m_Mutation); sqlite3_bind_int64(pStmt, 6, Slot.m_StoredBalance);
 			if(sqlite3_step(pStmt) != SQLITE_DONE) { Success = false; break; }
 		}
 		sqlite3_finalize(pStmt); pStmt = nullptr;
@@ -2576,7 +2588,7 @@ bool CBrainTeeAccountManager::SaveSavedBaseBrainTeesToDatabase(const char *pLogi
 			sqlite3_bind_text(pStmt, 3, Slot.m_aDefinitionId, -1, SQLITE_TRANSIENT);
 			sqlite3_bind_int(pStmt, 4, Slot.m_Purchased);
 			sqlite3_bind_int(pStmt, 5, (int)Slot.m_Mutation);
-			sqlite3_bind_int(pStmt, 6, Slot.m_StoredBalance);
+			sqlite3_bind_int64(pStmt, 6, Slot.m_StoredBalance);
 			if(sqlite3_step(pStmt) != SQLITE_DONE)
 			{
 				Success = false;

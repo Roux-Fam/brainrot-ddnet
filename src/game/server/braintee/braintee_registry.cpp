@@ -52,11 +52,11 @@ bool CBrainTeeRegistry::ParseDefinition(const json_value *pObject, SBrainTeeDefi
 
 	const json_value *pCost = json_object_get(pObject, "cost");
 	if(pCost && pCost->type == json_integer)
-		DefOut.m_Cost = std::max(0, (int)json_int_get(pCost));
+		DefOut.m_Cost = std::max<int64_t>(0, json_int_get(pCost));
 
 	const json_value *pIncome = json_object_get(pObject, "income_per_second");
 	if(pIncome && pIncome->type == json_integer)
-		DefOut.m_IncomePerSecond = std::max(0, (int)json_int_get(pIncome));
+		DefOut.m_IncomePerSecond = std::max<int64_t>(0, json_int_get(pIncome));
 
 	const json_value *pSpawnChance = json_object_get(pObject, "spawn_chance_percent");
 	if(pSpawnChance && pSpawnChance->type == json_integer)

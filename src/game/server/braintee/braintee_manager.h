@@ -82,6 +82,8 @@ class CBrainTeeManager
 	int m_LastGlobalHardRollTick = 0;
 	int m_LastGuaranteedGodSpawnTick = 0;
 	int m_LastPersistTick = 0;
+	int m_LastDupeDetectionTick = 0;
+	std::unordered_map<std::string, int> m_DupeLogUntilTick;
 	std::unordered_set<std::string> m_CompleteBaseInventories;
 	int m_LuckMultiplier = 1;
 	int64_t m_LuckUntil = 0;
@@ -118,6 +120,7 @@ class CBrainTeeManager
 	bool LoadBaseBrainTees(const char *pOwnerLogin, int BaseId);
 	bool SpawnSavedBrainTee(const SBrainTeeSavedSlot &Slot, int BaseId, const char *pOwnerLogin);
 	void ProcessPeriodicPersist();
+	void ProcessDupeDetection();
 	void ProcessLogouts();
 	void ProcessServerLuck();
 	void ProcessVanish();
