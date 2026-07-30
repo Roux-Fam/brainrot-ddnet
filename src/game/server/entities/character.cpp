@@ -326,7 +326,18 @@ public:
 	{
 		if(NetworkClipped(SnappingClient, m_Pos)) return;
 		const CSnapContext Context(GameServer()->GetClientVersion(SnappingClient), Server()->IsSixup(SnappingClient), SnappingClient);
-		for(int i = 0; i < BurbulatorWeapon::VISUAL_SEGMENTS; i++) { const float A = 2.0f * pi * i / BurbulatorWeapon::VISUAL_SEGMENTS, B = 2.0f * pi * (i + 1) / BurbulatorWeapon::VISUAL_SEGMENTS; const vec2 From = m_Pos + vec2(std::cos(A), std::sin(A)) * BurbulatorWeapon::RADIUS, To = m_Pos + vec2(std::cos(B), std::sin(B)) * BurbulatorWeapon::RADIUS; GameServer()->SnapLaserObject(Context, *m_aSnapIds[i], To, From, Server()->Tick(), m_Owner, LASERTYPE_GUN, 0, -1); }
+		for(int i = 0; i < BurbulatorWeapon::VISUAL_SEGMENTS; i++)
+		{
+			if(!m_aSnapIds[i].has_value())
+				continue;
+			const float A = 2.0f * pi * i / BurbulatorWeapon::VISUAL_SEGMENTS;
+			const float B = 2.0f * pi * (i + 1) / BurbulatorWeapon::VISUAL_SEGMENTS;
+			const vec2 From = m_Pos + vec2(std::cos(A), std::sin(A)) * BurbulatorWeapon::RADIUS;
+			const vec2 To = m_Pos + vec2(std::cos(B), std::sin(B)) * BurbulatorWeapon::RADIUS;
+			GameServer()->SnapLaserObject(
+				Context, m_aSnapIds[i].value(), To, From,
+				Server()->Tick(), m_Owner, LASERTYPE_GUN, 0, -1);
+		}
 	}
 };
 
@@ -356,6 +367,11 @@ CCharacter::CCharacter(CGameWorld *pWorld, CNetObj_PlayerInput LastInput) :
 		SnapId = Server()->SnapNewId();
 	for(auto &SnapId : m_aSwapHammerMarkerSnapIds)
 		SnapId = Server()->SnapNewId();
+}
+
+CCharacter::~CCharacter()
+{
+	ReleaseCustomSnapIds();
 }
 
 void CCharacter::Reset()
@@ -492,7 +508,7 @@ bool CCharacter::Spawn(CPlayer *pPlayer, vec2 Pos)
 	return true;
 }
 
-void CCharacter::Destroy()
+void CCharacter::ReleaseCustomSnapIds()
 {
 	for(auto &SnapId : m_aVacuumParticleSnapIds)
 	{
@@ -510,6 +526,11 @@ void CCharacter::Destroy()
 			SnapId.reset();
 		}
 	}
+}
+
+void CCharacter::Destroy()
+{
+	ReleaseCustomSnapIds();
 	if(m_pSpiderCompanion)
 	{
 		m_pSpiderCompanion->Reset();

@@ -41,6 +41,7 @@ class CCharacter : public CEntity
 
 public:
 	CCharacter(CGameWorld *pWorld, CNetObj_PlayerInput LastInput);
+	~CCharacter() override;
 
 	void Reset() override;
 	void Destroy() override;
@@ -329,6 +330,7 @@ public:
 	std::array<std::optional<int>, VacuumWeapon::MAX_PARTICLES> m_aVacuumParticleSnapIds{};
 	std::array<std::optional<int>, SWAP_HAMMER_MARKER_POINTS> m_aSwapHammerMarkerSnapIds{};
 
+	void ReleaseCustomSnapIds();
 	void ProcessVacuumSuction(vec2 Direction);
 	CCharacter *FindTelekinesisTarget(vec2 CursorPos);
 	void ReleaseTelekinesisVictim();
