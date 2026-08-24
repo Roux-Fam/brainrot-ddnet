@@ -4180,8 +4180,7 @@ bool CServer::CanClientUseCommand(int ClientId, const IConsole::ICommandInfo *pC
 	{
 		static const char *const s_apModeratorCommands[] = {
 			"ban", "unban", "kick", "status",
-			"mute", "muteid", "muteip", "unmute", "unmuteid", "unmuteip", "mutes",
-			"jail", "unjail", "vanish"};
+			"mute", "muteid", "muteip", "unmute", "unmuteid", "unmuteip", "mutes"};
 		auto IsAllowed = [pCommand](const char *const *ppCommands, size_t NumCommands) {
 			for(size_t i = 0; i < NumCommands; i++)
 			{
@@ -4201,16 +4200,12 @@ bool CServer::CanClientUseCommand(int ClientId, const IConsole::ICommandInfo *pC
 		static const char *const s_apHeadAdminCommands[] = {
 			"server_alert", "mod_alert", "broadcast", "adminabuse_broadcast", "say", "set_team", "set_team_all", "kill_pl",
 			"effect1", "effect2", "effect3",
-			"braintee_spawn", "braintee_spawn_id", "braintee_hard_spawn", "braintee_admin_spawn", "braintee_clear_map",
-			"braintee_roulette_status", "braintee_roulette_cancel", "roulette_podkrutka_round",
-			"braintee_money_give", "braintee_give_money", "braintee_set_money", "braintee_give_rubles", "braintee_set_rubles",
-			"braintee_set_rub", "braintee_give_door_tokens", "braintee_give_moderator", "braintee_role",
-			"braintee_antibot_status", "braintee_antibot_unbanip", "braintee_set_base",
-			"braintee_account_delete", "braintee_account_zavodskiy_settings", "braintee_account_clearbase",
-			"braintee_account_givevip", "braintee_account_info", "braintee_account_edit",
-			"braintee_account_forcechangepassword", "braintee_account_forcechangepin",
-			"braintee_givebraintee_onbase", "braintee_give_onbase", "braintee_server_luck", "braintee_adminabuse_lucky_server",
-			"braintee_reload", "heli_companion", "unheli_companion", "force_vote", "vote", "votes",
+			"tee_spawn", "tee_spawn_id", "tee_spawn_t3", "tee_spawn_tier", "tee_clear", "tee_reload",
+			"roul_stat", "roul_cancel", "roul_force",
+			"acc_money_add", "acc_money_set", "acc_rub_add", "acc_rub_set", "acc_xp_add", "acc_token_add", "acc_mod",
+			"acc_base", "acc_role", "acc_del", "acc_reset", "acc_unbase", "acc_vip", "acc_info", "acc_set",
+			"acc_pass", "acc_pin", "acc_tee_add", "srv_luck", "pstat", "jail", "unjail", "vanish",
+			"heli_companion", "unheli_companion", "force_vote", "vote", "votes",
 			"tele", "totele", "totelecp", "move", "move_raw", "left", "right", "up", "down",
 			"addweapon", "removeweapon", "shotgun", "grenade", "laser", "rifle",
 			"vacuum", "unvacuum", "telekinesis", "untelekinesis", "gorgone", "ungorgone", "swaphammer", "unswaphammer",

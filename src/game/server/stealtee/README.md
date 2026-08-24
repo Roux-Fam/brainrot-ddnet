@@ -8,7 +8,7 @@ stealtee/
 ├── accounts/   account state, authentication, persistence and sessions
 ├── core/       definitions, registry, rarity, weights and the mode coordinator
 ├── gameplay/   world entities, bases, mounts, roulette, spawning and map tiles
-├── services/   anti-bot coordination and Discord delivery
+├── services/   Discord event delivery
 └── ui/         lobby projection and vote-menu presentation
 ```
 
@@ -17,7 +17,7 @@ stealtee/
 - `core` defines the domain model and coordinates the mode.
 - `accounts` depends only on core domain types and engine interfaces.
 - `gameplay` may use core and accounts, but must not depend on UI.
-- `services` integrate the mode with external systems and are owned by
+- `services` integrates Discord delivery and is owned by
   `CGameContext`.
 - `ui` may query core/accounts, but gameplay must not include UI headers.
 
@@ -68,7 +68,6 @@ Follow-up work that should be behavioral, not mixed into file moves:
 
 - split the large coordinator, account store, anti-bot and vote-menu sources
   behind smaller interfaces;
-- tune anti-bot thresholds using captured metrics before changing ban behavior;
 - migrate legacy console/config/database names with aliases and a documented
   rollback path;
 - remove production passwords from tracked server configuration and rotate

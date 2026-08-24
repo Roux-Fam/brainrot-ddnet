@@ -9,7 +9,6 @@
 
 #include <base/types.h>
 
-#include <game/server/stealtee/services/antibot.h>
 #include <game/server/stealtee/services/discord_logger.h>
 #include <game/server/stealtee/ui/lobby.h>
 #include <game/server/stealtee/core/stealtee.h>
@@ -256,7 +255,6 @@ public:
 	CStealTeeManager m_StealTeeManager;
 	CStealTeeLobby m_StealTeeLobby;
 	CStealTeeDiscordLogger m_StealTeeDiscordLogger;
-	CStealTeeAntiBot m_StealTeeAntiBot;
 	bool m_StealTeeShutdownPending = false;
 	CGameWorld m_World;
 	CStealTeeVoteMenu m_StealTeeVoteMenu;
@@ -638,7 +636,7 @@ private:
 	static void ConStealTeeReload(IConsole::IResult *pResult, void *pUserData);
 	static void ConStealTeeSpawnId(IConsole::IResult *pResult, void *pUserData);
 	static void ConStealTeeTier3Spawn(IConsole::IResult *pResult, void *pUserData);
-	static void ConStealTeeAdminSpawn(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeTierSpawn(IConsole::IResult *pResult, void *pUserData);
 	static void ConStealTeeClearMap(IConsole::IResult *pResult, void *pUserData);
 	static void ConStealTeeRouletteStatus(IConsole::IResult *pResult, void *pUserData);
 	static void ConStealTeeRouletteCancel(IConsole::IResult *pResult, void *pUserData);
@@ -647,11 +645,10 @@ private:
 	static void ConStealTeeSetMoney(IConsole::IResult *pResult, void *pUserData);
 	static void ConStealTeeGiveRubles(IConsole::IResult *pResult, void *pUserData);
 	static void ConStealTeeSetRubles(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeAddExperience(IConsole::IResult *pResult, void *pUserData);
 	static void ConStealTeeGiveDoorTokens(IConsole::IResult *pResult, void *pUserData);
 	static void ConStealTeeGiveModerator(IConsole::IResult *pResult, void *pUserData);
 	static void ConStealTeeStatus(IConsole::IResult *pResult, void *pUserData);
-	static void ConStealTeeAntiBotStatus(IConsole::IResult *pResult, void *pUserData);
-	static void ConStealTeeAntiBotUnbanIp(IConsole::IResult *pResult, void *pUserData);
 	static void ConStealTeeSetBase(IConsole::IResult *pResult, void *pUserData);
 	static void ConStealTeeRole(IConsole::IResult *pResult, void *pUserData);
 	static void ConStealTeeAccountDelete(IConsole::IResult *pResult, void *pUserData);
@@ -664,7 +661,6 @@ private:
 	static void ConStealTeeAccountForceChangePin(IConsole::IResult *pResult, void *pUserData);
 	static void ConStealTeeGiveOnBase(IConsole::IResult *pResult, void *pUserData);
 	static void ConStealTeeServerLuck(IConsole::IResult *pResult, void *pUserData);
-	static void ConStealTeeAdminAbuseLuckyServer(IConsole::IResult *pResult, void *pUserData);
 	static void ConStealTeeJail(IConsole::IResult *pResult, void *pUserData);
 	static void ConStealTeeUnjail(IConsole::IResult *pResult, void *pUserData);
 	static void ConStealTeeVanish(IConsole::IResult *pResult, void *pUserData);

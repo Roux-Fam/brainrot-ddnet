@@ -2837,6 +2837,17 @@ bool CStealTeeAccountManager::AddExperience(const char *pLogin, int Amount)
 	return true;
 }
 
+bool CStealTeeAccountManager::SetExperience(const char *pLogin, int Amount)
+{
+	SStealTeeAccount *pAcc = GetByLogin(pLogin);
+	int NewValue = 0;
+	if(!pAcc || !ChangeAccountValue(pLogin, "experience", std::max(0, Amount), true, false, false, NewValue))
+		return false;
+	pAcc->m_Experience = NewValue;
+	m_LastSavedAccounts[pLogin].m_Experience = NewValue;
+	return true;
+}
+
 bool CStealTeeAccountManager::SetBalance(const char *pLogin, int64_t Amount)
 {
 	SStealTeeAccount *pAcc = GetByLogin(pLogin); int64_t NewValue = 0;

@@ -175,6 +175,7 @@ public:
 	int64_t Balance(int ClientId) const;
 	bool AddBalance(const char *pLogin, int64_t Amount);
 	bool AddExperience(const char *pLogin, int Amount);
+	bool SetExperience(const char *pLogin, int Amount);
 	bool SetBalance(const char *pLogin, int64_t Amount);
 	bool SpendBalance(const char *pLogin, int64_t Amount);
 	bool PerformRebirth(const char *pLogin, int Cost, int MaxRebirths, std::string &ErrorOut);

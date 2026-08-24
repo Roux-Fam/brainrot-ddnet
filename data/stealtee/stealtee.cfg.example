@@ -58,10 +58,8 @@ sv_braintee_file "stealtee/stealtees.json"
 # ---------------------------------------------------------------------------
 # RCON commands
 # ---------------------------------------------------------------------------
-# braintee_reload
-# braintee_spawn [x] [y]
-# braintee_spawn_id <id> [x] [y]
-# stealtee_spawn_tier3 [x] [y]
-# braintee_admin_spawn <id> [x] [y]
-# braintee_give_money <client> <amount>
-# braintee_set_base <client> <base_id>
+# See HEADADMIN_COMMANDS.md for the complete headadmin-only RCON command list.
+# tee_reload
+# tee_spawn_tier <1-3> [x] [y]
+# tee_spawn_id <tee_id> [x] [y]
+# acc_info <login>

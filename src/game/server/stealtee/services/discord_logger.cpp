@@ -45,7 +45,6 @@ const char *CStealTeeDiscordLogger::Webhook(EChannel Channel) const
 	case EChannel::PURCHASE: return g_Config.m_SvStealTeeDiscordPurchaseWebhook;
 	case EChannel::DUPE: return g_Config.m_SvStealTeeDiscordDupeWebhook;
 	case EChannel::CASINO: return g_Config.m_SvStealTeeDiscordCasinoWebhook;
-	case EChannel::BOT: return g_Config.m_SvStealTeeDiscordBotWebhook;
 	case EChannel::NUM: break;
 	}
 	return "";
@@ -59,7 +58,6 @@ const char *CStealTeeDiscordLogger::Username(EChannel Channel) const
 	case EChannel::PURCHASE: return "StealTee Purchases";
 	case EChannel::DUPE: return "StealTee Dupe Watch";
 	case EChannel::CASINO: return "StealTee Casino";
-	case EChannel::BOT: return "StealTee AntiBot";
 	case EChannel::NUM: break;
 	}
 	return "StealTee";
@@ -311,35 +309,4 @@ void CStealTeeDiscordLogger::LogCasinoResult(int RoundId, int Result, const char
 	str_format(aMessage, sizeof(aMessage), "RESULT round=%d number=%d color=%s parity=%s bets=%d winners=%d",
 		RoundId, Result, pColor, pParity, Wagers, Winners);
 	Enqueue(EChannel::CASINO, aMessage);
-}
-
-void CStealTeeDiscordLogger::LogBotAttack(const char *pReason)
-{
-	char aMessage[1024];
-	str_format(aMessage, sizeof(aMessage), "ATTACK MODE reason='%s' duration=%d sec",
-		pReason ? pReason : "", g_Config.m_SvStealTeeAntibotAttackSeconds);
-	Enqueue(EChannel::BOT, aMessage);
-}
-
-void CStealTeeDiscordLogger::LogBotBans(const char *pReason, const std::vector<std::string> &vAddresses)
-{
-	std::string Addresses;
-	const size_t Limit = std::min<size_t>(vAddresses.size(), 12);
-	for(size_t Index = 0; Index < Limit; Index++)
-	{
-		if(!Addresses.empty())
-			Addresses.append(", ");
-		Addresses.append(vAddresses[Index]);
-	}
-	if(vAddresses.size() > Limit)
-	{
-		char aMore[64];
-		str_format(aMore, sizeof(aMore), ", +%d more", (int)(vAddresses.size() - Limit));
-		Addresses.append(aMore);
-	}
-
-	char aMessage[1800];
-	str_format(aMessage, sizeof(aMessage), "BOT BAN reason='%s' duration=%d min addresses=%d [%s]",
-		pReason ? pReason : "", g_Config.m_SvStealTeeAntibotBanMinutes, (int)vAddresses.size(), Addresses.c_str());
-	Enqueue(EChannel::BOT, aMessage);
 }

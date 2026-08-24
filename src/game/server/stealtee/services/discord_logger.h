@@ -20,7 +20,6 @@ class CStealTeeDiscordLogger
 		PURCHASE,
 		DUPE,
 		CASINO,
-		BOT,
 		NUM,
 	};
 
@@ -61,8 +60,6 @@ public:
 	void LogPossibleDupe(int ClientId, const char *pLogin, const char *pReason, const char *pDetails);
 	void LogCasinoBet(int ClientId, const char *pLogin, const char *pDefinitionId, const char *pName, int RoundId, const char *pBet);
 	void LogCasinoResult(int RoundId, int Result, const char *pColor, const char *pParity, int Wagers, int Winners);
-	void LogBotAttack(const char *pReason);
-	void LogBotBans(const char *pReason, const std::vector<std::string> &vAddresses);
 };
 
 #endif

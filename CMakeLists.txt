@@ -2955,8 +2955,6 @@ if(SERVER)
     # tidy-alphabetical-start
     stealtee/accounts/account.cpp
     stealtee/accounts/account.h
-    stealtee/services/antibot.cpp
-    stealtee/services/antibot.h
     stealtee/gameplay/base.cpp
     stealtee/gameplay/base.h
     stealtee/core/definition.h

@@ -1191,7 +1191,6 @@ void CGameContext::OnPreTickTeehistorian()
 void CGameContext::OnTick()
 {
 	m_StealTeeDiscordLogger.OnTick();
-	m_StealTeeAntiBot.OnTick();
 
 	if(g_Config.m_SvStealTeeLobby)
 	{
@@ -1583,14 +1582,6 @@ void CGameContext::OnClientPrepareInput(int ClientId, void *pInput)
 void CGameContext::OnClientDirectInput(int ClientId, const void *pInput)
 {
 	const CNetObj_PlayerInput *pPlayerInput = static_cast<const CNetObj_PlayerInput *>(pInput);
-	m_StealTeeAntiBot.OnClientInput(
-		ClientId,
-		pPlayerInput->m_Direction,
-		pPlayerInput->m_TargetX,
-		pPlayerInput->m_TargetY,
-		pPlayerInput->m_Jump,
-		pPlayerInput->m_Fire,
-		pPlayerInput->m_Hook);
 
 	if(!m_pController->IsGamePaused())
 		m_apPlayers[ClientId]->OnDirectInput(pPlayerInput);
@@ -1817,8 +1808,6 @@ void CGameContext::OnClientEnter(int ClientId)
 		StealTeeDbg("OnClientEnter: client %d has no CPlayer, aborting", ClientId);
 		return;
 	}
-	if(m_StealTeeAntiBot.OnClientEnter(ClientId))
-		return;
 	if(m_TeeHistorianActive)
 	{
 		m_TeeHistorian.RecordPlayerReady(ClientId);
@@ -2061,7 +2050,6 @@ void CGameContext::OnClientConnected(int ClientId, void *pData)
 
 void CGameContext::OnClientDrop(int ClientId, const char *pReason)
 {
-	m_StealTeeAntiBot.OnClientDrop(ClientId);
 	LogEvent("Disconnect", ClientId);
 
 	m_StealTeeVoteMenu.OnClientDrop(ClientId);
@@ -2513,9 +2501,6 @@ void CGameContext::OnSayNetMessage(const CNetMsg_Cl_Say *pMsg, int ClientId, con
 	}
 	if(pEnd != nullptr)
 		*(const_cast<char *>(pEnd)) = 0;
-
-	if(m_StealTeeAntiBot.OnChat(ClientId, pMsg->m_pMessage))
-		return;
 
 	// drop empty and autocreated spam messages (more than 32 characters per second)
 	if(Length == 0 || (pMsg->m_pMessage[0] != '/' && (g_Config.m_SvSpamprotection && pPlayer->m_LastChat && pPlayer->m_LastChat + Server()->TickSpeed() * ((31 + Length) / 32) > Server()->Tick())))
@@ -4266,7 +4251,7 @@ void CGameContext::ConStealTeeSpawnId(IConsole::IResult *pResult, void *pUserDat
 	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
 	if(pResult->NumArguments() < 1)
 	{
-		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "usage: braintee_spawn_id <id> [x] [y]");
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "stealtee", "usage: tee_spawn_id <id> [x] [y]");
 		return;
 	}
 	const char *pId = pResult->GetString(0);
@@ -4283,18 +4268,17 @@ void CGameContext::ConStealTeeTier3Spawn(IConsole::IResult *pResult, void *pUser
 	pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "stealtee", "tier 3 spawn triggered");
 }
 
-void CGameContext::ConStealTeeAdminSpawn(IConsole::IResult *pResult, void *pUserData)
+void CGameContext::ConStealTeeTierSpawn(IConsole::IResult *pResult, void *pUserData)
 {
 	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
-	if(pResult->NumArguments() < 1)
+	const int Tier = pResult->GetInteger(0);
+	if(Tier < 1 || Tier > 3)
 	{
-		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "usage: braintee_admin_spawn <id> [x] [y]");
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "stealtee", "tier must be 1, 2 or 3");
 		return;
 	}
-	const char *pId = pResult->GetString(0);
-	vec2 Pos = GetStealTeeSpawnPos(pSelf, pResult, 1);
-	if(pSelf->StealTeeManager()->SpawnById(pId, Pos, true))
-		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "admin spawn complete");
+	const StealTeeTiles::ESpawnerType Type = Tier == 3 ? StealTeeTiles::SPAWNER_TIER_3 : Tier == 2 ? StealTeeTiles::SPAWNER_TIER_2 : StealTeeTiles::SPAWNER_TIER_1;
+	pSelf->StealTeeManager()->SpawnAt(Type, GetStealTeeSpawnPos(pSelf, pResult, 1));
 }
 
 void CGameContext::ConStealTeeClearMap(IConsole::IResult *pResult, void *pUserData)
@@ -4372,7 +4356,7 @@ void CGameContext::ConStealTeeGiveMoney(IConsole::IResult *pResult, void *pUserD
 	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
 	if(pResult->NumArguments() < 2)
 	{
-		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "usage: braintee_money_give <login> <amount>");
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "stealtee", "usage: acc_money_add <login> <amount>");
 		return;
 	}
 	const std::string Login = ResolveStealTeeAccountTarget(pSelf, pResult->GetString(0));
@@ -4394,7 +4378,7 @@ void CGameContext::ConStealTeeSetMoney(IConsole::IResult *pResult, void *pUserDa
 	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
 	if(pResult->NumArguments() < 2)
 	{
-		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "usage: braintee_set_money <login> <amount>");
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "stealtee", "usage: acc_money_set <login> <amount>");
 		return;
 	}
 	const std::string Login = ResolveStealTeeAccountTarget(pSelf, pResult->GetString(0));
@@ -4416,7 +4400,7 @@ void CGameContext::ConStealTeeGiveRubles(IConsole::IResult *pResult, void *pUser
 	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
 	if(pResult->NumArguments() < 2)
 	{
-		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "usage: braintee_give_rubles <login> <amount>");
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "stealtee", "usage: acc_rub_add <login> <amount>");
 		return;
 	}
 	const std::string Login = ResolveStealTeeAccountTarget(pSelf, pResult->GetString(0));
@@ -4433,7 +4417,7 @@ void CGameContext::ConStealTeeSetRubles(IConsole::IResult *pResult, void *pUserD
 	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
 	if(pResult->NumArguments() < 2)
 	{
-		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "usage: braintee_set_rubles <login> <amount>");
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "stealtee", "usage: acc_rub_set <login> <amount>");
 		return;
 	}
 	const std::string Login = ResolveStealTeeAccountTarget(pSelf, pResult->GetString(0));
@@ -4450,7 +4434,7 @@ void CGameContext::ConStealTeeGiveDoorTokens(IConsole::IResult *pResult, void *p
 	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
 	if(pResult->NumArguments() < 2)
 	{
-		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "usage: braintee_give_door_tokens <login> <amount>");
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "stealtee", "usage: acc_token_add <login> <amount>");
 		return;
 	}
 	const std::string Login = ResolveStealTeeAccountTarget(pSelf, pResult->GetString(0));
@@ -4467,7 +4451,7 @@ void CGameContext::ConStealTeeGiveModerator(IConsole::IResult *pResult, void *pU
 	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
 	if(pResult->NumArguments() < 1)
 	{
-		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "usage: braintee_give_moderator <login>");
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "stealtee", "usage: acc_mod <login>");
 		return;
 	}
 	const std::string Login = ResolveStealTeeAccountTarget(pSelf, pResult->GetString(0));
@@ -4519,30 +4503,14 @@ void CGameContext::ConStealTeeStatus(IConsole::IResult *pResult, void *pUserData
 		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "status", SinglePlayer ? "player not found" : "no players online");
 }
 
-void CGameContext::ConStealTeeAntiBotStatus(IConsole::IResult *pResult, void *pUserData)
-{
-	(void)pResult;
-	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
-	pSelf->m_StealTeeAntiBot.PrintStatus();
-}
-
-void CGameContext::ConStealTeeAntiBotUnbanIp(IConsole::IResult *pResult, void *pUserData)
+void CGameContext::ConStealTeeAddExperience(IConsole::IResult *pResult, void *pUserData)
 {
 	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
-	char aAddress[NETADDR_MAXSTRSIZE];
-	if(!pSelf->m_StealTeeAntiBot.UnbanAddress(pResult->GetString(0), aAddress, sizeof(aAddress)))
-	{
-		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee_antibot", "unban failed: invalid IP address or shared database is busy");
-		return;
-	}
-
-	char aCommand[NETADDR_MAXSTRSIZE + 16];
-	str_format(aCommand, sizeof(aCommand), "unban %s", aAddress);
-	pSelf->Console()->ExecuteLine(aCommand, IConsole::CLIENT_ID_UNSPECIFIED, false);
-
-	char aMessage[128];
-	str_format(aMessage, sizeof(aMessage), "IP %s was removed from BotGuard bans and history", aAddress);
-	pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee_antibot", aMessage);
+	const std::string Login = ResolveStealTeeAccountTarget(pSelf, pResult->GetString(0));
+	if(pSelf->StealTeeManager()->Accounts()->AddExperience(Login.c_str(), pResult->GetInteger(1)))
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "stealtee", "account XP updated");
+	else
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "stealtee", "account not found");
 }
 
 void CGameContext::ConStealTeeSetBase(IConsole::IResult *pResult, void *pUserData)
@@ -4725,13 +4693,15 @@ void CGameContext::ConStealTeeAccountEdit(IConsole::IResult *pResult, void *pUse
 		const int IntValue = (int)Value;
 		if(str_comp_nocase(pField, "rubles") == 0)
 			Success = pAccounts->SetRubles(pLogin, IntValue);
+		else if(str_comp_nocase(pField, "xp") == 0 || str_comp_nocase(pField, "experience") == 0)
+			Success = pAccounts->SetExperience(pLogin, IntValue);
 		else if(str_comp_nocase(pField, "rebirths") == 0)
 			Success = pAccounts->SetRebirths(pLogin, IntValue);
 		else if(str_comp_nocase(pField, "tutorial_stage") == 0)
 			Success = pAccounts->SetTutorialStage(pLogin, IntValue);
 		else
 		{
-			pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "field must be balance, rubles, rebirths or tutorial_stage");
+			pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "stealtee", "field must be balance, rubles, xp, rebirths or tutorial_stage");
 			return;
 		}
 	}
@@ -4863,35 +4833,12 @@ void CGameContext::ConStealTeeRole(IConsole::IResult *pResult, void *pUserData)
 	pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", aBuf);
 }
 
-void CGameContext::ConStealTeeAdminAbuseLuckyServer(IConsole::IResult *pResult, void *pUserData)
-{
-	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
-	if(pResult->NumArguments() < 2)
-	{
-		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "usage: braintee_adminabuse_lucky_server <multiplier> <minutes>");
-		return;
-	}
-
-	const int Multiplier = pResult->GetInteger(0);
-	const int Minutes = pResult->GetInteger(1);
-	if(!pSelf->StealTeeManager()->ActivateGlobalServerLuck(Multiplier, Minutes))
-	{
-		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "failed to activate server luck");
-		return;
-	}
-
-	char aBuf[128];
-	str_format(aBuf, sizeof(aBuf), "global server luck x%d activated for %d minute(s)", Multiplier, Minutes);
-	pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", aBuf);
-	pSelf->SendChat(-1, TEAM_ALL, aBuf);
-}
-
 void CGameContext::ConStealTeeServerLuck(IConsole::IResult *pResult, void *pUserData)
 {
 	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
 	if(pResult->NumArguments() < 2)
 	{
-		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "usage: braintee_server_luck <multiplier> <minutes>");
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "stealtee", "usage: srv_luck <multiplier> <minutes>");
 		return;
 	}
 
@@ -5491,43 +5438,38 @@ void CGameContext::OnConsoleInit()
 	Console()->Register("effect1", "", CFGFLAG_SERVER, ConEffect1, this, "Toggle StealTee rainbow particles");
 	Console()->Register("effect2", "", CFGFLAG_SERVER, ConEffect2, this, "Toggle player rainbow particles");
 	Console()->Register("effect3", "", CFGFLAG_SERVER, ConEffect3, this, "Toggle disco particles for everyone");
-	Console()->Register("braintee_spawn", "?f[x] ?f[y]", CFGFLAG_SERVER | CMDFLAG_TEST, ConStealTeeSpawn, this, "Spawn a random braintee");
-	Console()->Register("braintee_spawn_id", "r[id] ?f[x] ?f[y]", CFGFLAG_SERVER | CMDFLAG_TEST, ConStealTeeSpawnId, this, "Spawn braintee by id");
-	Console()->Register("stealtee_spawn_tier3", "?f[x] ?f[y]", CFGFLAG_SERVER | CMDFLAG_TEST, ConStealTeeTier3Spawn, this, "Spawn a tier 3 Tee at position");
-	Console()->Register("braintee_admin_spawn", "r[id] ?f[x] ?f[y]", CFGFLAG_SERVER | CMDFLAG_TEST, ConStealTeeAdminSpawn, this, "Admin spawner spawn by id");
-	Console()->Register("braintee_clear_map", "", CFGFLAG_SERVER, ConStealTeeClearMap, this, "Remove loose StealTees from the map");
-	Console()->Register("braintee_roulette_status", "", CFGFLAG_SERVER, ConStealTeeRouletteStatus, this, "Show RUS-3 roulette state");
-	Console()->Register("braintee_roulette_cancel", "", CFGFLAG_SERVER, ConStealTeeRouletteCancel, this, "Cancel the active roulette round and refund wagers");
-	Console()->Register("roulette_podkrutka_round", "i[number]", CFGFLAG_SERVER, ConStealTeeRouletteForceResult, this, "Force the next roulette result once (0-36)");
-	Console()->Register("braintee_money_give", "s[login] s[amount]", CFGFLAG_SERVER | CMDFLAG_TEST, ConStealTeeGiveMoney, this, "Give 64-bit money to StealTee account");
-	Console()->Register("braintee_give_money", "s[login] s[amount]", CFGFLAG_SERVER | CMDFLAG_TEST, ConStealTeeGiveMoney, this, "Give 64-bit money to StealTee account");
-	Console()->Register("braintee_set_money", "s[login] s[amount]", CFGFLAG_SERVER | CMDFLAG_TEST, ConStealTeeSetMoney, this, "Set 64-bit StealTee account money");
-	Console()->Register("braintee_give_rubles", "s[login] i[amount]", CFGFLAG_SERVER | CMDFLAG_TEST, ConStealTeeGiveRubles, this, "Give DDubles to StealTee account");
-	Console()->Register("braintee_set_rubles", "s[login] i[amount]", CFGFLAG_SERVER | CMDFLAG_TEST, ConStealTeeSetRubles, this, "Set StealTee account DDubles");
-	Console()->Register("braintee_give_door_tokens", "s[login] i[amount]", CFGFLAG_SERVER | CMDFLAG_TEST, ConStealTeeGiveDoorTokens, this, "Give enemy-door tokens to StealTee account");
-	Console()->Register("braintee_give_moderator", "r[login or player name]", CFGFLAG_SERVER, ConStealTeeGiveModerator, this, "Grant moderator role to StealTee account");
-	Console()->Register("status", "?i[player id]", CFGFLAG_SERVER, ConStealTeeStatus, this, "List all players with IP, account and client version, or show one player");
-	Console()->Register("braintee_antibot_status", "", CFGFLAG_SERVER, ConStealTeeAntiBotStatus, this, "Show shared StealTee BotGuard state");
-	Console()->Register("braintee_antibot_unbanip", "s[ip]", CFGFLAG_SERVER, ConStealTeeAntiBotUnbanIp, this, "Remove an IP from shared BotGuard and network bans");
-	Console()->Register("braintee_set_base", "v[id] i[base_id]", CFGFLAG_SERVER | CMDFLAG_TEST, ConStealTeeSetBase, this, "Assign base to player");
-	Console()->Register("braintee_role", "s[login] s[none|moderator|headadmin]", CFGFLAG_SERVER, ConStealTeeRole, this, "Set persistent RCON role for a StealTee account");
-	Console()->Register("braintee_account_delete", "r[login or player name]", CFGFLAG_SERVER, ConStealTeeAccountDelete, this, "Delete StealTee account");
-	Console()->Register("braintee_account_zavodskiy_settings", "r[login or player name]", CFGFLAG_SERVER, ConStealTeeAccountFactoryReset, this, "Reset all StealTee account gameplay stats");
-	Console()->Register("braintee_account_clearbase", "r[login or player name]", CFGFLAG_SERVER, ConStealTeeAccountClearBase, this, "Clear StealTee account base");
-	Console()->Register("braintee_account_givevip", "s[login] i[days]", CFGFLAG_SERVER, ConStealTeeAccountGiveVip, this, "Grant VIP for a number of days");
-	Console()->Register("braintee_account_info", "r[login or player name]", CFGFLAG_SERVER, ConStealTeeAccountInfo, this, "Show StealTee account information");
-	Console()->Register("braintee_account_edit", "s[login] s[field] s[value]", CFGFLAG_SERVER, ConStealTeeAccountEdit, this, "Edit balance, rubles, rebirths or tutorial_stage");
-	Console()->Register("braintee_account_forcechangepassword", "s[login] s[new password]", CFGFLAG_SERVER | CFGFLAG_NONTEEHISTORIC, ConStealTeeAccountForceChangePassword, this, "Force an account password change and invalidate its sessions");
-	Console()->Register("braintee_account_forcechangepin", "s[login] s[4 digit pin]", CFGFLAG_SERVER | CFGFLAG_NONTEEHISTORIC, ConStealTeeAccountForceChangePin, this, "Set or replace an account PIN");
-	Console()->Register("braintee_set_rub", "s[login] i[amount]", CFGFLAG_SERVER, ConStealTeeSetRubles, this, "Set account rubles");
-	Console()->Register("braintee_givebraintee_onbase", "s[login] s[id_brainrot] ?s[mutation]", CFGFLAG_SERVER, ConStealTeeGiveOnBase, this, "Give a StealTee on an account base");
-	Console()->Register("braintee_give_onbase", "s[login] s[id_brainrot] ?s[mutation]", CFGFLAG_SERVER, ConStealTeeGiveOnBase, this, "Give a StealTee on an account base");
-	Console()->Register("braintee_server_luck", "i[multiplier] i[minutes]", CFGFLAG_SERVER, ConStealTeeServerLuck, this, "Activate luck only on this server");
-	Console()->Register("braintee_adminabuse_lucky_server", "i[multiplier] i[minutes]", CFGFLAG_SERVER, ConStealTeeAdminAbuseLuckyServer, this, "Activate server luck multiplier");
+	Console()->Register("tee_spawn", "?f[x] ?f[y]", CFGFLAG_SERVER, ConStealTeeSpawn, this, "Spawn a random tier 1 Tee");
+	Console()->Register("tee_spawn_id", "r[id] ?f[x] ?f[y]", CFGFLAG_SERVER, ConStealTeeSpawnId, this, "Spawn a Tee by definition ID");
+	Console()->Register("tee_spawn_t3", "?f[x] ?f[y]", CFGFLAG_SERVER, ConStealTeeTier3Spawn, this, "Spawn a random tier 3 Tee");
+	Console()->Register("tee_spawn_tier", "i[tier] ?f[x] ?f[y]", CFGFLAG_SERVER, ConStealTeeTierSpawn, this, "Spawn a random Tee from tier 1-3");
+	Console()->Register("tee_clear", "", CFGFLAG_SERVER, ConStealTeeClearMap, this, "Remove every loose Tee from the map");
+	Console()->Register("roul_stat", "", CFGFLAG_SERVER, ConStealTeeRouletteStatus, this, "Show the roulette round state");
+	Console()->Register("roul_cancel", "", CFGFLAG_SERVER, ConStealTeeRouletteCancel, this, "Cancel roulette and refund bets");
+	Console()->Register("roul_force", "i[number]", CFGFLAG_SERVER, ConStealTeeRouletteForceResult, this, "Set the next roulette number (0-36)");
+	Console()->Register("acc_money_add", "s[login] s[amount]", CFGFLAG_SERVER, ConStealTeeGiveMoney, this, "Add money to an account");
+	Console()->Register("acc_money_set", "s[login] s[amount]", CFGFLAG_SERVER, ConStealTeeSetMoney, this, "Set account money");
+	Console()->Register("acc_rub_add", "s[login] i[amount]", CFGFLAG_SERVER, ConStealTeeGiveRubles, this, "Add DDubles to an account");
+	Console()->Register("acc_rub_set", "s[login] i[amount]", CFGFLAG_SERVER, ConStealTeeSetRubles, this, "Set account DDubles");
+	Console()->Register("acc_xp_add", "s[login] i[amount]", CFGFLAG_SERVER, ConStealTeeAddExperience, this, "Add experience to an account");
+	Console()->Register("acc_token_add", "s[login] i[amount]", CFGFLAG_SERVER, ConStealTeeGiveDoorTokens, this, "Add door tokens to an account");
+	Console()->Register("acc_mod", "r[login or player name]", CFGFLAG_SERVER, ConStealTeeGiveModerator, this, "Grant the moderator role");
+	Console()->Register("pstat", "?i[player id]", CFGFLAG_SERVER, ConStealTeeStatus, this, "Show online player connection and account data");
+	Console()->Register("acc_base", "v[id] i[base_id]", CFGFLAG_SERVER, ConStealTeeSetBase, this, "Assign a base to an online player");
+	Console()->Register("acc_role", "s[login] s[none|moderator|headadmin]", CFGFLAG_SERVER, ConStealTeeRole, this, "Set an account RCON role");
+	Console()->Register("acc_del", "r[login or player name]", CFGFLAG_SERVER, ConStealTeeAccountDelete, this, "Permanently delete an account");
+	Console()->Register("acc_reset", "r[login or player name]", CFGFLAG_SERVER, ConStealTeeAccountFactoryReset, this, "Reset account gameplay progress");
+	Console()->Register("acc_unbase", "r[login or player name]", CFGFLAG_SERVER, ConStealTeeAccountClearBase, this, "Remove the account base");
+	Console()->Register("acc_vip", "s[login] i[days]", CFGFLAG_SERVER, ConStealTeeAccountGiveVip, this, "Grant account VIP days");
+	Console()->Register("acc_info", "r[login or player name]", CFGFLAG_SERVER, ConStealTeeAccountInfo, this, "Show account information");
+	Console()->Register("acc_set", "s[login] s[field] s[value]", CFGFLAG_SERVER, ConStealTeeAccountEdit, this, "Set an editable account field");
+	Console()->Register("acc_pass", "s[login] s[new password]", CFGFLAG_SERVER | CFGFLAG_NONTEEHISTORIC, ConStealTeeAccountForceChangePassword, this, "Replace password and close account sessions");
+	Console()->Register("acc_pin", "s[login] s[4 digit pin]", CFGFLAG_SERVER | CFGFLAG_NONTEEHISTORIC, ConStealTeeAccountForceChangePin, this, "Replace the account PIN");
+	Console()->Register("acc_tee_add", "s[login] s[tee_id] ?s[mutation]", CFGFLAG_SERVER, ConStealTeeGiveOnBase, this, "Add a Tee to an account base");
+	Console()->Register("srv_luck", "i[multiplier] i[minutes]", CFGFLAG_SERVER, ConStealTeeServerLuck, this, "Set this server luck multiplier");
 	Console()->Register("jail", "v[id] ?i[hours] ?r[reason]", CFGFLAG_SERVER, ConStealTeeJail, this, "Jail an IP for one hour by default");
 	Console()->Register("unjail", "v[id]", CFGFLAG_SERVER, ConStealTeeUnjail, this, "Release player from jail");
 	Console()->Register("vanish", "", CFGFLAG_SERVER, ConStealTeeVanish, this, "Toggle safe moderator vanish");
-	Console()->Register("braintee_reload", "", CFGFLAG_SERVER, ConStealTeeReload, this, "Reload braintee definitions from file");
+	Console()->Register("tee_reload", "", CFGFLAG_SERVER, ConStealTeeReload, this, "Reload Tee definitions from JSON");
 	Console()->Register("heli_companion", "v[id]", CFGFLAG_SERVER, ConHeliCompanion, this, "Give helicopter companion to player");
 	Console()->Register("unheli_companion", "v[id]", CFGFLAG_SERVER, ConUnHeliCompanion, this, "Remove helicopter companion from player");
 
@@ -5788,7 +5730,6 @@ void CGameContext::OnInit(const void *pPersistentData)
 	m_Mutes.InitShared(m_pStorage);
 	m_VoteMutes.InitShared(m_pStorage);
 	m_StealTeeDiscordLogger.Init(this, Kernel()->RequestInterface<IHttp>());
-	m_StealTeeAntiBot.Init(this);
 	m_World.SetGameServer(this);
 	m_Events.SetGameServer(this);
 
