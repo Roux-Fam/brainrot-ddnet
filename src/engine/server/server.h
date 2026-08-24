@@ -47,6 +47,7 @@ class CServerBan : public CNetBan
 	class CServer *m_pServer = nullptr;
 	sqlite3 *m_pSharedDatabase = nullptr;
 	int64_t m_LastSharedSync = 0;
+	int64_t m_LastIdentityCheck = 0;
 	bool m_ApplyingSharedState = false;
 	std::set<std::string> m_SharedBanKeys;
 
@@ -59,6 +60,8 @@ class CServerBan : public CNetBan
 	void PersistSharedRange(const CNetRange &Range, const CBanInfo &Info);
 	void DeleteSharedAddr(const NETADDR &Addr);
 	void DeleteSharedRange(const CNetRange &Range);
+	void PersistSharedIdentity(const NETADDR &Addr, const char *pNickname, const char *pLogin, const char *pTimeoutHash);
+	void RebindIdentityBans();
 
 public:
 	~CServerBan() override;

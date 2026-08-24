@@ -79,6 +79,7 @@ public:
 			   " kind TEXT NOT NULL, address TEXT NOT NULL, expires INTEGER NOT NULL,"
 			   " reason TEXT NOT NULL, client_name TEXT NOT NULL,"
 			   " name_known INTEGER NOT NULL, initial_delay INTEGER NOT NULL,"
+			   " login TEXT NOT NULL DEFAULT '', timeout_hash TEXT NOT NULL DEFAULT '',"
 			   " PRIMARY KEY(kind,address)"
 			   ");"
 			   "CREATE INDEX IF NOT EXISTS idx_shared_mutes_expiry ON shared_mutes(expires);",
@@ -88,6 +89,9 @@ public:
 			m_pDatabase = nullptr;
 			return;
 		}
+		// Compatible migration for databases created before identity-aware mutes.
+		sqlite3_exec(m_pDatabase, "ALTER TABLE shared_mutes ADD COLUMN login TEXT NOT NULL DEFAULT '';", nullptr, nullptr, nullptr);
+		sqlite3_exec(m_pDatabase, "ALTER TABLE shared_mutes ADD COLUMN timeout_hash TEXT NOT NULL DEFAULT '';", nullptr, nullptr, nullptr);
 		sqlite3_busy_timeout(m_pDatabase, 250);
 	}
 
@@ -143,13 +147,14 @@ void CMutes::PersistMute(const NETADDR &Addr, const CMute &Mute)
 		return;
 	CSqliteStatement Statement;
 	if(!Prepare(m_pSharedDatabase->Handle(),
-		   "INSERT INTO shared_mutes(kind,address,expires,reason,client_name,name_known,initial_delay)"
-		   " VALUES(?1,?2,?3,?4,?5,?6,?7)"
+		   "INSERT INTO shared_mutes(kind,address,expires,reason,client_name,name_known,initial_delay,login,timeout_hash)"
+		   " VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)"
 		   " ON CONFLICT(kind,address) DO UPDATE SET"
 		   " reason=CASE WHEN excluded.expires>=shared_mutes.expires THEN excluded.reason ELSE shared_mutes.reason END,"
 		   " client_name=CASE WHEN excluded.expires>=shared_mutes.expires THEN excluded.client_name ELSE shared_mutes.client_name END,"
 		   " name_known=CASE WHEN excluded.expires>=shared_mutes.expires THEN excluded.name_known ELSE shared_mutes.name_known END,"
 		   " initial_delay=CASE WHEN excluded.expires>=shared_mutes.expires THEN excluded.initial_delay ELSE shared_mutes.initial_delay END,"
+		   " login=excluded.login,timeout_hash=excluded.timeout_hash,"
 		   " expires=MAX(shared_mutes.expires,excluded.expires)",
 		   Statement))
 		return;
@@ -162,6 +167,8 @@ void CMutes::PersistMute(const NETADDR &Addr, const CMute &Mute)
 	sqlite3_bind_text(Statement.Get(), 5, Mute.m_aClientName, -1, SQLITE_TRANSIENT);
 	sqlite3_bind_int(Statement.Get(), 6, Mute.m_NameKnown ? 1 : 0);
 	sqlite3_bind_int(Statement.Get(), 7, Mute.m_InitialDelay ? 1 : 0);
+	sqlite3_bind_text(Statement.Get(), 8, Mute.m_aLogin, -1, SQLITE_TRANSIENT);
+	sqlite3_bind_text(Statement.Get(), 9, Mute.m_aTimeoutHash, -1, SQLITE_TRANSIENT);
 	if(sqlite3_step(Statement.Get()) != SQLITE_DONE)
 		log_warn("shared_punishments", "failed to persist %s mute: %s", m_pSystemName, sqlite3_errmsg(m_pSharedDatabase->Handle()));
 }
@@ -192,7 +199,7 @@ void CMutes::SyncShared(bool Force)
 
 	CSqliteStatement Statement;
 	if(!Prepare(m_pSharedDatabase->Handle(),
-		   "SELECT address,expires,reason,client_name,name_known,initial_delay"
+		   "SELECT address,expires,reason,client_name,name_known,initial_delay,login,timeout_hash"
 		   " FROM shared_mutes WHERE kind=?1 AND expires>?2",
 		   Statement))
 		return;
@@ -218,6 +225,10 @@ void CMutes::SyncShared(bool Force)
 		str_copy(Mute.m_aClientName, pClientName ? (const char *)pClientName : "");
 		Mute.m_NameKnown = sqlite3_column_int(Statement.Get(), 4) != 0;
 		Mute.m_InitialDelay = sqlite3_column_int(Statement.Get(), 5) != 0;
+		const unsigned char *pLogin = sqlite3_column_text(Statement.Get(), 6);
+		const unsigned char *pTimeoutHash = sqlite3_column_text(Statement.Get(), 7);
+		str_copy(Mute.m_aLogin, pLogin ? (const char *)pLogin : "");
+		str_copy(Mute.m_aTimeoutHash, pTimeoutHash ? (const char *)pTimeoutHash : "");
 		SharedMutes[KeyAddress(Addr)] = Mute;
 	}
 	if(StepResult != SQLITE_DONE)
@@ -236,7 +247,7 @@ void CMutes::SyncShared(bool Force)
 	}
 }
 
-bool CMutes::Mute(const NETADDR *pAddr, int Seconds, const char *pReason, const char *pClientName, bool InitialDelay)
+bool CMutes::Mute(const NETADDR *pAddr, int Seconds, const char *pReason, const char *pClientName, bool InitialDelay, const char *pLogin, const char *pTimeoutHash)
 {
 	if(!in_range(Seconds, 1, 365 * 24 * 60 * 60))
 	{
@@ -247,6 +258,10 @@ bool CMutes::Mute(const NETADDR *pAddr, int Seconds, const char *pReason, const 
 	// Find a matching mute for this IP, update expiration time if found
 	const int64_t Expire = time_timestamp() + Seconds;
 	CMute &Mute = m_Mutes[KeyAddress(*pAddr)];
+	if(pLogin)
+		str_copy(Mute.m_aLogin, pLogin);
+	if(pTimeoutHash)
+		str_copy(Mute.m_aTimeoutHash, pTimeoutHash);
 	if(!Mute.m_Initialized)
 	{
 		Mute.m_Initialized = true;
@@ -314,13 +329,54 @@ void CMutes::UnmuteAddr(const NETADDR *pAddr)
 	m_Mutes.erase(It);
 }
 
-std::optional<CMute> CMutes::IsMuted(const NETADDR *pAddr, bool RespectInitialDelay) const
+std::optional<CMute> CMutes::IsMuted(const NETADDR *pAddr, bool RespectInitialDelay, const char *pLogin, const char *pTimeoutHash, const char *pNickname)
 {
-	const auto It = m_Mutes.find(KeyAddress(*pAddr));
+	SyncShared();
+	const NETADDR CurrentAddr = KeyAddress(*pAddr);
+	auto It = m_Mutes.find(CurrentAddr);
+	if(It == m_Mutes.end())
+	{
+		auto Candidate = m_Mutes.end();
+		if(pTimeoutHash && pTimeoutHash[0])
+		{
+			Candidate = std::find_if(m_Mutes.begin(), m_Mutes.end(), [&](const auto &Entry) { return Entry.second.m_aTimeoutHash[0] && str_comp(pTimeoutHash, Entry.second.m_aTimeoutHash) == 0; });
+		}
+		if(Candidate == m_Mutes.end() && pLogin && pLogin[0])
+		{
+			Candidate = std::find_if(m_Mutes.begin(), m_Mutes.end(), [&](const auto &Entry) { return Entry.second.m_aLogin[0] && str_comp_nocase(pLogin, Entry.second.m_aLogin) == 0; });
+		}
+		if(Candidate != m_Mutes.end())
+		{
+			CMute Rebound = Candidate->second;
+			DeleteSharedMute(Candidate->first);
+			m_Mutes.erase(Candidate);
+			It = m_Mutes.emplace(CurrentAddr, Rebound).first;
+			PersistMute(It->first, It->second);
+		}
+	}
 	if(It == m_Mutes.end())
 	{
 		return std::nullopt;
 	}
+	bool Changed = false;
+	if(pLogin && pLogin[0] && str_comp_nocase(It->second.m_aLogin, pLogin) != 0)
+	{
+		str_copy(It->second.m_aLogin, pLogin);
+		Changed = true;
+	}
+	if(pTimeoutHash && pTimeoutHash[0] && str_comp(It->second.m_aTimeoutHash, pTimeoutHash) != 0)
+	{
+		str_copy(It->second.m_aTimeoutHash, pTimeoutHash);
+		Changed = true;
+	}
+	if(pNickname && pNickname[0] && str_comp(It->second.m_aClientName, pNickname) != 0)
+	{
+		str_copy(It->second.m_aClientName, pNickname);
+		It->second.m_NameKnown = true;
+		Changed = true;
+	}
+	if(Changed)
+		PersistMute(It->first, It->second);
 	if(!RespectInitialDelay && !It->second.m_InitialDelay)
 	{
 		return std::nullopt;
@@ -409,9 +465,13 @@ void CMutes::Print(int Page) const
 		(int)m_Mutes.size(), m_Mutes.size() == 1 ? "mute" : "mutes", Start, Count - 1, Page, NumPages);
 }
 
-void CGameContext::MuteWithMessage(const NETADDR *pAddr, int Seconds, const char *pReason, const char *pDisplayName)
+void CGameContext::MuteWithMessage(const NETADDR *pAddr, int Seconds, const char *pReason, const char *pDisplayName, int ClientId)
 {
-	if(!m_Mutes.Mute(pAddr, Seconds, pReason, pDisplayName, false))
+	char aLogin[64] = "";
+	char aTimeoutHash[SHA256_MAXSTRSIZE] = "";
+	if(ClientId >= 0)
+		m_StealTeeManager.FillPunishmentIdentity(ClientId, aLogin, sizeof(aLogin), aTimeoutHash, sizeof(aTimeoutHash));
+	if(!m_Mutes.Mute(pAddr, Seconds, pReason, pDisplayName, false, aLogin, aTimeoutHash))
 	{
 		return;
 	}
@@ -428,9 +488,12 @@ void CGameContext::MuteWithMessage(const NETADDR *pAddr, int Seconds, const char
 	SendChat(-1, TEAM_ALL, aChatMessage);
 }
 
-void CGameContext::VoteMuteWithMessage(const NETADDR *pAddr, int Seconds, const char *pReason, const char *pDisplayName)
+void CGameContext::VoteMuteWithMessage(const NETADDR *pAddr, int Seconds, const char *pReason, const char *pDisplayName, int ClientId)
 {
-	if(!m_VoteMutes.Mute(pAddr, Seconds, pReason, pDisplayName, false))
+	char aLogin[64] = "", aTimeoutHash[SHA256_MAXSTRSIZE] = "";
+	if(ClientId >= 0)
+		m_StealTeeManager.FillPunishmentIdentity(ClientId, aLogin, sizeof(aLogin), aTimeoutHash, sizeof(aTimeoutHash));
+	if(!m_VoteMutes.Mute(pAddr, Seconds, pReason, pDisplayName, false, aLogin, aTimeoutHash))
 	{
 		return;
 	}
@@ -464,7 +527,7 @@ void CGameContext::ConMuteId(IConsole::IResult *pResult, void *pUserData)
 	}
 
 	const char *pReason = pResult->NumArguments() > 2 ? pResult->GetString(2) : "";
-	pSelf->MuteWithMessage(pSelf->Server()->ClientAddr(Victim), pResult->GetInteger(1), pReason, pSelf->Server()->ClientName(Victim));
+	pSelf->MuteWithMessage(pSelf->Server()->ClientAddr(Victim), pResult->GetInteger(1), pReason, pSelf->Server()->ClientName(Victim), Victim);
 }
 
 void CGameContext::ConMuteIp(IConsole::IResult *pResult, void *pUserData)
@@ -542,7 +605,7 @@ void CGameContext::ConVoteMuteId(IConsole::IResult *pResult, void *pUserData)
 	}
 
 	const char *pReason = pResult->NumArguments() > 2 ? pResult->GetString(2) : "";
-	pSelf->VoteMuteWithMessage(pSelf->Server()->ClientAddr(Victim), pResult->GetInteger(1), pReason, pSelf->Server()->ClientName(Victim));
+	pSelf->VoteMuteWithMessage(pSelf->Server()->ClientAddr(Victim), pResult->GetInteger(1), pReason, pSelf->Server()->ClientName(Victim), Victim);
 }
 
 void CGameContext::ConVoteMuteIp(IConsole::IResult *pResult, void *pUserData)

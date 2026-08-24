@@ -94,6 +94,8 @@ public:
 	char m_aReason[128];
 	char m_aClientName[MAX_NAME_LENGTH];
 	bool m_NameKnown;
+	char m_aLogin[64] = "";
+	char m_aTimeoutHash[SHA256_MAXSTRSIZE] = "";
 
 	int SecondsLeft() const;
 };
@@ -104,11 +106,11 @@ public:
 	CMutes(const char *pSystemName);
 
 	void InitShared(IStorage *pStorage);
-	bool Mute(const NETADDR *pAddr, int Seconds, const char *pReason, const char *pClientName, bool InitialDelay);
+	bool Mute(const NETADDR *pAddr, int Seconds, const char *pReason, const char *pClientName, bool InitialDelay, const char *pLogin = nullptr, const char *pTimeoutHash = nullptr);
 	void UnmuteIndex(int Index);
 	void UnmuteAddr(const NETADDR *pAddr);
 	void UnmuteExpired();
-	std::optional<CMute> IsMuted(const NETADDR *pAddr, bool RespectInitialDelay) const;
+	std::optional<CMute> IsMuted(const NETADDR *pAddr, bool RespectInitialDelay, const char *pLogin = nullptr, const char *pTimeoutHash = nullptr, const char *pNickname = nullptr);
 	void Print(int Page) const;
 
 private:
@@ -438,6 +440,7 @@ public:
 	int GetClientVersion(int ClientId) const;
 	CClientMask ClientsMaskExcludeClientVersionAndHigher(int Version) const;
 	bool PlayerExists(int ClientId) const override { return m_apPlayers[ClientId]; }
+	bool GetPunishmentIdentity(int ClientId, char *pNickname, int NicknameSize, char *pLogin, int LoginSize, char *pTimeoutHash, int TimeoutHashSize) const override;
 	// Returns true if someone is actively moderating.
 	bool PlayerModerating() const;
 	void ForceVote(bool Success);
@@ -692,8 +695,8 @@ private:
 
 	CMutes m_Mutes;
 	CMutes m_VoteMutes;
-	void MuteWithMessage(const NETADDR *pAddr, int Seconds, const char *pReason, const char *pDisplayName);
-	void VoteMuteWithMessage(const NETADDR *pAddr, int Seconds, const char *pReason, const char *pDisplayName);
+	void MuteWithMessage(const NETADDR *pAddr, int Seconds, const char *pReason, const char *pDisplayName, int ClientId = -1);
+	void VoteMuteWithMessage(const NETADDR *pAddr, int Seconds, const char *pReason, const char *pDisplayName, int ClientId = -1);
 
 	static void ConMute(IConsole::IResult *pResult, void *pUserData);
 	static void ConMuteId(IConsole::IResult *pResult, void *pUserData);

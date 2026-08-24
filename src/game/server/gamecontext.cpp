@@ -2791,7 +2791,7 @@ void CGameContext::OnCallVoteNetMessage(const CNetMsg_Cl_CallVote *pMsg, int Cli
 				}
 				else
 				{
-					str_format(aCmd, sizeof(aCmd), "ban %s %d Banned by vote", Server()->ClientAddrString(KickId, false), g_Config.m_SvVoteKickBantime);
+					str_format(aCmd, sizeof(aCmd), "ban %d %d Banned by vote", KickId, g_Config.m_SvVoteKickBantime);
 					str_format(aDesc, sizeof(aDesc), "Ban '%s'", Server()->ClientName(KickId));
 				}
 			}
@@ -6518,12 +6518,21 @@ const char *CGameContext::NetVersion() const { return GAME_NETVERSION; }
 
 IGameServer *CreateGameServer() { return new CGameContext; }
 
+bool CGameContext::GetPunishmentIdentity(int ClientId, char *pNickname, int NicknameSize, char *pLogin, int LoginSize, char *pTimeoutHash, int TimeoutHashSize) const
+{
+	if(ClientId < 0 || ClientId >= SERVER_MAX_CLIENTS || !m_apPlayers[ClientId] || Server()->ClientSlotEmpty(ClientId))
+		return false;
+	str_copy(pNickname, Server()->ClientName(ClientId), NicknameSize);
+	m_StealTeeManager.FillPunishmentIdentity(ClientId, pLogin, LoginSize, pTimeoutHash, TimeoutHashSize);
+	return true;
+}
+
 void CGameContext::OnSetAuthed(int ClientId, int Level)
 {
 	if(m_apPlayers[ClientId] && m_VoteCloseTime && Level != AUTHED_NO)
 	{
 		char aBuf[512];
-		str_format(aBuf, sizeof(aBuf), "ban %s %d Banned by vote", Server()->ClientAddrString(ClientId, false), g_Config.m_SvVoteKickBantime);
+		str_format(aBuf, sizeof(aBuf), "ban %d %d Banned by vote", ClientId, g_Config.m_SvVoteKickBantime);
 		if(!str_comp_nocase(m_aVoteCommand, aBuf) && (m_VoteCreator == -1 || Level > Server()->GetAuthedState(m_VoteCreator)))
 		{
 			m_VoteEnforce = CGameContext::VOTE_ENFORCE_NO_ADMIN;
@@ -6734,7 +6743,10 @@ bool CGameContext::ProcessSpamProtection(int ClientId, bool RespectChatInitialDe
 	else
 		m_apPlayers[ClientId]->m_LastChat = Server()->Tick();
 
-	const std::optional<CMute> Muted = m_Mutes.IsMuted(Server()->ClientAddr(ClientId), RespectChatInitialDelay);
+	char aPunishmentLogin[64] = "";
+	char aPunishmentTimeoutHash[SHA256_MAXSTRSIZE] = "";
+	m_StealTeeManager.FillPunishmentIdentity(ClientId, aPunishmentLogin, sizeof(aPunishmentLogin), aPunishmentTimeoutHash, sizeof(aPunishmentTimeoutHash));
+	const std::optional<CMute> Muted = m_Mutes.IsMuted(Server()->ClientAddr(ClientId), RespectChatInitialDelay, aPunishmentLogin, aPunishmentTimeoutHash, Server()->ClientName(ClientId));
 	if(Muted.has_value())
 	{
 		char aChatMessage[128];
@@ -6752,7 +6764,7 @@ bool CGameContext::ProcessSpamProtection(int ClientId, bool RespectChatInitialDe
 
 	if(g_Config.m_SvSpamMuteDuration && (m_apPlayers[ClientId]->m_ChatScore += g_Config.m_SvChatPenalty) > g_Config.m_SvChatThreshold)
 	{
-		MuteWithMessage(Server()->ClientAddr(ClientId), g_Config.m_SvSpamMuteDuration, "Spam protection", Server()->ClientName(ClientId));
+		MuteWithMessage(Server()->ClientAddr(ClientId), g_Config.m_SvSpamMuteDuration, "Spam protection", Server()->ClientName(ClientId), ClientId);
 		m_apPlayers[ClientId]->m_ChatScore = 0;
 		return true;
 	}
@@ -7106,10 +7118,12 @@ bool CGameContext::RateLimitPlayerVote(int ClientId)
 	}
 
 	const NETADDR *pAddr = Server()->ClientAddr(ClientId);
-	std::optional<CMute> Muted = m_VoteMutes.IsMuted(pAddr, true);
+	char aPunishmentLogin[64] = "", aPunishmentTimeoutHash[SHA256_MAXSTRSIZE] = "";
+	m_StealTeeManager.FillPunishmentIdentity(ClientId, aPunishmentLogin, sizeof(aPunishmentLogin), aPunishmentTimeoutHash, sizeof(aPunishmentTimeoutHash));
+	std::optional<CMute> Muted = m_VoteMutes.IsMuted(pAddr, true, aPunishmentLogin, aPunishmentTimeoutHash, Server()->ClientName(ClientId));
 	if(!Muted.has_value())
 	{
-		Muted = m_Mutes.IsMuted(pAddr, true);
+		Muted = m_Mutes.IsMuted(pAddr, true, aPunishmentLogin, aPunishmentTimeoutHash, Server()->ClientName(ClientId));
 	}
 	if(Muted.has_value())
 	{

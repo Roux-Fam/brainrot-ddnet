@@ -145,6 +145,7 @@ bool CServerBan::OpenSharedDatabase(IStorage *pStorage)
 		   "CREATE TABLE IF NOT EXISTS shared_bans ("
 		   " kind INTEGER NOT NULL, key1 TEXT NOT NULL, key2 TEXT NOT NULL,"
 		   " expires INTEGER NOT NULL, reason TEXT NOT NULL, verbatim INTEGER NOT NULL,"
+		   " nickname TEXT NOT NULL DEFAULT '', login TEXT NOT NULL DEFAULT '', timeout_hash TEXT NOT NULL DEFAULT '',"
 		   " PRIMARY KEY(kind,key1,key2)"
 		   ");"
 		   "CREATE INDEX IF NOT EXISTS idx_shared_bans_expiry ON shared_bans(expires);",
@@ -153,6 +154,9 @@ bool CServerBan::OpenSharedDatabase(IStorage *pStorage)
 		CloseSharedDatabase();
 		return false;
 	}
+	sqlite3_exec(m_pSharedDatabase, "ALTER TABLE shared_bans ADD COLUMN nickname TEXT NOT NULL DEFAULT '';", nullptr, nullptr, nullptr);
+	sqlite3_exec(m_pSharedDatabase, "ALTER TABLE shared_bans ADD COLUMN login TEXT NOT NULL DEFAULT '';", nullptr, nullptr, nullptr);
+	sqlite3_exec(m_pSharedDatabase, "ALTER TABLE shared_bans ADD COLUMN timeout_hash TEXT NOT NULL DEFAULT '';", nullptr, nullptr, nullptr);
 	sqlite3_busy_timeout(m_pSharedDatabase, 250);
 	log_info("shared_punishments", "shared ban storage ready at '%s'", aPath);
 	return true;
@@ -167,6 +171,7 @@ void CServerBan::CloseSharedDatabase()
 	}
 	m_SharedBanKeys.clear();
 	m_LastSharedSync = 0;
+	m_LastIdentityCheck = 0;
 }
 
 void CServerBan::InitServerBan(IConsole *pConsole, IStorage *pStorage, CServer *pServer)
@@ -325,6 +330,77 @@ void CServerBan::DeleteSharedRange(const CNetRange &Range)
 		log_warn("shared_punishments", "failed to delete range ban: %s", sqlite3_errmsg(m_pSharedDatabase));
 }
 
+void CServerBan::PersistSharedIdentity(const NETADDR &Addr, const char *pNickname, const char *pLogin, const char *pTimeoutHash)
+{
+	if(!m_pSharedDatabase)
+		return;
+	CSharedBanStatement Statement;
+	if(!SharedBanPrepare(m_pSharedDatabase, "UPDATE shared_bans SET nickname=?1,login=?2,timeout_hash=?3 WHERE kind=0 AND key1=?4 AND key2=''", Statement))
+		return;
+	const std::string Address = SharedBanAddrString(Addr);
+	sqlite3_bind_text(Statement.Get(), 1, pNickname, -1, SQLITE_TRANSIENT);
+	sqlite3_bind_text(Statement.Get(), 2, pLogin, -1, SQLITE_TRANSIENT);
+	sqlite3_bind_text(Statement.Get(), 3, pTimeoutHash, -1, SQLITE_TRANSIENT);
+	sqlite3_bind_text(Statement.Get(), 4, Address.c_str(), -1, SQLITE_TRANSIENT);
+	sqlite3_step(Statement.Get());
+}
+
+void CServerBan::RebindIdentityBans()
+{
+	if(!m_pSharedDatabase || !Server()->GameServer())
+		return;
+	const int64_t Now = time_timestamp();
+	if(m_LastIdentityCheck == Now)
+		return;
+	m_LastIdentityCheck = Now;
+	CSharedBanStatement Statement;
+	if(!SharedBanPrepare(m_pSharedDatabase, "SELECT key1,nickname,login,timeout_hash FROM shared_bans WHERE kind=0 AND (expires=-1 OR expires>?1)", Statement))
+		return;
+	sqlite3_bind_int64(Statement.Get(), 1, Now);
+	struct SIdentityBan { std::string m_Ip, m_Nickname, m_Login, m_TimeoutHash; };
+	std::vector<SIdentityBan> vBans;
+	while(sqlite3_step(Statement.Get()) == SQLITE_ROW)
+		vBans.push_back({(const char *)sqlite3_column_text(Statement.Get(), 0), (const char *)sqlite3_column_text(Statement.Get(), 1), (const char *)sqlite3_column_text(Statement.Get(), 2), (const char *)sqlite3_column_text(Statement.Get(), 3)});
+	for(int ClientId = 0; ClientId < MAX_CLIENTS; ClientId++)
+	{
+		if(Server()->m_aClients[ClientId].m_State == CServer::CClient::STATE_EMPTY)
+			continue;
+		char aNickname[MAX_NAME_LENGTH] = "", aLogin[64] = "", aTimeoutHash[SHA256_MAXSTRSIZE] = "";
+		if(!Server()->GameServer()->GetPunishmentIdentity(ClientId, aNickname, sizeof(aNickname), aLogin, sizeof(aLogin), aTimeoutHash, sizeof(aTimeoutHash)))
+			continue;
+		const std::string CurrentIp = SharedBanAddrString(*Server()->ClientAddr(ClientId));
+		auto BanIt = std::find_if(vBans.begin(), vBans.end(), [&](const auto &Ban) { return CurrentIp == Ban.m_Ip; });
+		if(BanIt == vBans.end() && aTimeoutHash[0])
+			BanIt = std::find_if(vBans.begin(), vBans.end(), [&](const auto &Ban) { return !Ban.m_TimeoutHash.empty() && str_comp(aTimeoutHash, Ban.m_TimeoutHash.c_str()) == 0; });
+		if(BanIt == vBans.end() && aLogin[0])
+			BanIt = std::find_if(vBans.begin(), vBans.end(), [&](const auto &Ban) { return !Ban.m_Login.empty() && str_comp_nocase(aLogin, Ban.m_Login.c_str()) == 0; });
+		if(BanIt != vBans.end())
+		{
+			const auto &Ban = *BanIt;
+			const bool IpMatch = CurrentIp == Ban.m_Ip;
+			NETADDR Addr = *Server()->ClientAddr(ClientId);
+			Addr.port = 0;
+			if(!IpMatch)
+			{
+				CSharedBanStatement Rebind;
+				if(SharedBanPrepare(m_pSharedDatabase, "UPDATE OR REPLACE shared_bans SET key1=?1,nickname=?2,login=?3,timeout_hash=?4 WHERE kind=0 AND key1=?5 AND key2=''", Rebind))
+				{
+					sqlite3_bind_text(Rebind.Get(), 1, CurrentIp.c_str(), -1, SQLITE_TRANSIENT);
+					sqlite3_bind_text(Rebind.Get(), 2, aNickname, -1, SQLITE_TRANSIENT);
+					sqlite3_bind_text(Rebind.Get(), 3, aLogin, -1, SQLITE_TRANSIENT);
+					sqlite3_bind_text(Rebind.Get(), 4, aTimeoutHash, -1, SQLITE_TRANSIENT);
+					sqlite3_bind_text(Rebind.Get(), 5, Ban.m_Ip.c_str(), -1, SQLITE_TRANSIENT);
+					sqlite3_step(Rebind.Get());
+				}
+			}
+			else
+				PersistSharedIdentity(Addr, aNickname, aLogin, aTimeoutHash);
+			SyncSharedBans(true);
+			return;
+		}
+	}
+}
+
 void CServerBan::SyncSharedBans(bool Force)
 {
 	if(!m_pSharedDatabase)
@@ -464,6 +540,7 @@ void CServerBan::Update()
 {
 	CNetBan::Update();
 	SyncSharedBans();
+	RebindIdentityBans();
 }
 
 int CServerBan::BanAddr(const NETADDR *pAddr, int Seconds, const char *pReason, bool VerbatimReason)
@@ -578,7 +655,14 @@ void CServerBan::ConBanExt(IConsole::IResult *pResult, void *pUser)
 		if(ClientId < 0 || ClientId >= MAX_CLIENTS || pThis->Server()->m_aClients[ClientId].m_State == CServer::CClient::STATE_EMPTY)
 			pThis->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "net_ban", "ban error (invalid client id)");
 		else
-			pThis->BanAddr(pThis->Server()->ClientAddr(ClientId), Minutes * 60, pReason, false);
+		{
+			char aNickname[MAX_NAME_LENGTH] = "", aLogin[64] = "", aTimeoutHash[SHA256_MAXSTRSIZE] = "";
+			pThis->Server()->GameServer()->GetPunishmentIdentity(ClientId, aNickname, sizeof(aNickname), aLogin, sizeof(aLogin), aTimeoutHash, sizeof(aTimeoutHash));
+			NETADDR Addr = *pThis->Server()->ClientAddr(ClientId);
+			Addr.port = 0;
+			if(pThis->BanAddr(&Addr, Minutes * 60, pReason, false) >= 0)
+				pThis->PersistSharedIdentity(Addr, aNickname, aLogin, aTimeoutHash);
+		}
 	}
 	else
 	{

@@ -32,6 +32,8 @@
 #include <sstream>
 #include <vector>
 
+#include <sqlite3.h>
+
 #include <game/prng.h>
 
 static constexpr int STEALTEE_UPGRADE_MAX_LEVEL = 10;
@@ -67,6 +69,7 @@ static constexpr int STEALTEE_DONATE_VIP_RUBLES = 200;
 static constexpr int STEALTEE_DONATE_UNJAIL_RUBLES = 100;
 static constexpr int64_t STEALTEE_VIP_SECONDS = 30 * 24 * 60 * 60;
 static const char *STEALTEE_JAIL_FILE = "braintee_jails.txt";
+static const char *STEALTEE_PUNISHMENTS_DATABASE = "braintee_punishments.sqlite3";
 static const char *STEALTEE_TUTORIAL_IP_FILE = "braintee_tutorial_ips.txt";
 static const char *STEALTEE_GLOBAL_LUCK_FILE = "braintee_admin_luck_global.txt";
 
@@ -193,16 +196,6 @@ static void StealTeeTimeoutHash(const char *pCode, char *pOut, int OutSize)
 	if(!pCode || !pCode[0])
 		return;
 	sha256_str(sha256(pCode, str_length(pCode)), pOut, OutSize);
-}
-
-static void StealTeeNameHash(const char *pName, char *pOut, int OutSize)
-{
-	if(OutSize <= 0)
-		return;
-	pOut[0] = '\0';
-	if(!pName || !pName[0])
-		return;
-	sha256_str(sha256(pName, str_length(pName)), pOut, OutSize);
 }
 
 static void StealTeeSnapStrToInts(int *pInts, size_t NumInts, const char *pString)
@@ -4648,10 +4641,62 @@ void CStealTeeManager::LoadJails(bool Log)
 	m_vJails.clear();
 	if(!m_pGameContext || !m_pGameContext->Storage())
 		return;
+	char aPath[IO_MAX_PATH_LENGTH];
+	m_pGameContext->Storage()->GetCompletePath(IStorage::TYPE_SAVE, STEALTEE_PUNISHMENTS_DATABASE, aPath, sizeof(aPath));
+	sqlite3 *pDatabase = nullptr;
+	if(sqlite3_open_v2(aPath, &pDatabase, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nullptr) == SQLITE_OK)
+	{
+		sqlite3_busy_timeout(pDatabase, 500);
+		sqlite3_exec(pDatabase, "CREATE TABLE IF NOT EXISTS shared_jails(id INTEGER PRIMARY KEY,expires INTEGER NOT NULL,nickname TEXT NOT NULL DEFAULT '',login TEXT NOT NULL DEFAULT '',ip TEXT NOT NULL DEFAULT '',timeout_hash TEXT NOT NULL DEFAULT '',reason TEXT NOT NULL DEFAULT ''); CREATE INDEX IF NOT EXISTS idx_shared_jails_expires ON shared_jails(expires); CREATE TABLE IF NOT EXISTS punishment_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);", nullptr, nullptr, nullptr);
+		bool Migrated = false;
+		sqlite3_stmt *pMeta = nullptr;
+		if(sqlite3_prepare_v2(pDatabase, "SELECT 1 FROM punishment_meta WHERE key='jails_migrated'", -1, &pMeta, nullptr) == SQLITE_OK)
+			Migrated = sqlite3_step(pMeta) == SQLITE_ROW;
+		if(pMeta)
+			sqlite3_finalize(pMeta);
+		sqlite3_stmt *pStmt = nullptr;
+		if(sqlite3_prepare_v2(pDatabase, "SELECT expires,nickname,login,ip,timeout_hash,reason FROM shared_jails WHERE expires>?1 ORDER BY id", -1, &pStmt, nullptr) == SQLITE_OK)
+		{
+			sqlite3_bind_int64(pStmt, 1, time_timestamp());
+			while(sqlite3_step(pStmt) == SQLITE_ROW)
+			{
+				SJailRecord Record;
+				Record.m_Until = sqlite3_column_int64(pStmt, 0);
+				const auto Text = [&](int Column) { const unsigned char *pText = sqlite3_column_text(pStmt, Column); return pText ? (const char *)pText : ""; };
+				str_copy(Record.m_aNickname, Text(1));
+				str_copy(Record.m_aLogin, Text(2));
+				str_copy(Record.m_aIp, Text(3));
+				str_copy(Record.m_aTimeoutHash, Text(4));
+				str_copy(Record.m_aReason, Text(5));
+				m_vJails.push_back(Record);
+			}
+		}
+		if(pStmt)
+			sqlite3_finalize(pStmt);
+		sqlite3_stmt *pCleanup = nullptr;
+		if(sqlite3_prepare_v2(pDatabase, "DELETE FROM shared_jails WHERE expires<=?1", -1, &pCleanup, nullptr) == SQLITE_OK)
+		{
+			sqlite3_bind_int64(pCleanup, 1, time_timestamp());
+			sqlite3_step(pCleanup);
+		}
+		if(pCleanup)
+			sqlite3_finalize(pCleanup);
+		sqlite3_close(pDatabase);
+		if(Migrated)
+		{
+			std::fill(std::begin(m_aClientJailRecord), std::end(m_aClientJailRecord), -1);
+			return;
+		}
+	}
+	else if(pDatabase)
+		sqlite3_close(pDatabase);
 
 	IOHANDLE File = m_pGameContext->Storage()->OpenFile(STEALTEE_JAIL_FILE, IOFLAG_READ, IStorage::TYPE_SAVE);
 	if(!File)
+	{
+		SaveJails();
 		return;
+	}
 	char *pData = io_read_all_str(File);
 	io_close(File);
 	if(!pData)
@@ -4714,52 +4759,55 @@ void CStealTeeManager::LoadJails(bool Log)
 			str_copy(Record.m_aIp, Ip.c_str());
 		if(TimeoutHash != "-")
 			str_copy(Record.m_aTimeoutHash, TimeoutHash.c_str());
-		if(!NameHash.empty() && NameHash != "-")
-			str_copy(Record.m_aNameHash, NameHash.c_str());
+		// Legacy files stored only a nickname hash, which cannot be restored.
 		if(!Reason.empty())
 			str_copy(Record.m_aReason, Reason.c_str());
-		if(Record.m_aLogin[0] || Record.m_aIp[0] || Record.m_aTimeoutHash[0] || Record.m_aNameHash[0])
+		if(Record.m_aLogin[0] || Record.m_aIp[0] || Record.m_aTimeoutHash[0])
 			m_vJails.push_back(Record);
 	}
 	free(pData);
 	std::fill(std::begin(m_aClientJailRecord), std::end(m_aClientJailRecord), -1);
 	if(Log)
 		log_info("braintee", "loaded %d active jail records", (int)m_vJails.size());
+	if(!m_vJails.empty())
+		SaveJails();
 }
 
 bool CStealTeeManager::SaveJails() const
 {
 	if(!m_pGameContext || !m_pGameContext->Storage())
 		return false;
-	char aTempFile[128];
-	str_format(aTempFile, sizeof(aTempFile), "%s.%d.tmp", STEALTEE_JAIL_FILE, m_pGameContext->Server()->Port());
-	IOHANDLE File = m_pGameContext->Storage()->OpenFile(aTempFile, IOFLAG_WRITE, IStorage::TYPE_SAVE);
-	if(!File)
+	char aPath[IO_MAX_PATH_LENGTH];
+	m_pGameContext->Storage()->GetCompletePath(IStorage::TYPE_SAVE, STEALTEE_PUNISHMENTS_DATABASE, aPath, sizeof(aPath));
+	sqlite3 *pDatabase = nullptr;
+	if(sqlite3_open_v2(aPath, &pDatabase, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nullptr) != SQLITE_OK)
 		return false;
+	sqlite3_busy_timeout(pDatabase, 1000);
+	bool Success = sqlite3_exec(pDatabase, "BEGIN IMMEDIATE; CREATE TABLE IF NOT EXISTS shared_jails(id INTEGER PRIMARY KEY,expires INTEGER NOT NULL,nickname TEXT NOT NULL DEFAULT '',login TEXT NOT NULL DEFAULT '',ip TEXT NOT NULL DEFAULT '',timeout_hash TEXT NOT NULL DEFAULT '',reason TEXT NOT NULL DEFAULT ''); CREATE TABLE IF NOT EXISTS punishment_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL); DELETE FROM shared_jails;", nullptr, nullptr, nullptr) == SQLITE_OK;
 	for(const SJailRecord &Record : m_vJails)
 	{
-		if(Record.m_Until <= time_timestamp())
+		if(!Success || Record.m_Until <= time_timestamp())
 			continue;
-		char aReason[sizeof(Record.m_aReason)];
-		str_copy(aReason, Record.m_aReason[0] ? Record.m_aReason : "Причина не указана");
-		for(int i = 0; aReason[i]; i++)
+		sqlite3_stmt *pStmt = nullptr;
+		Success = sqlite3_prepare_v2(pDatabase, "INSERT INTO shared_jails(expires,nickname,login,ip,timeout_hash,reason) VALUES(?1,?2,?3,?4,?5,?6)", -1, &pStmt, nullptr) == SQLITE_OK;
+		if(Success)
 		{
-			if(aReason[i] == '\r' || aReason[i] == '\n' || aReason[i] == '\t')
-				aReason[i] = ' ';
+			sqlite3_bind_int64(pStmt, 1, Record.m_Until);
+			sqlite3_bind_text(pStmt, 2, Record.m_aNickname, -1, SQLITE_TRANSIENT);
+			sqlite3_bind_text(pStmt, 3, Record.m_aLogin, -1, SQLITE_TRANSIENT);
+			sqlite3_bind_text(pStmt, 4, Record.m_aIp, -1, SQLITE_TRANSIENT);
+			sqlite3_bind_text(pStmt, 5, Record.m_aTimeoutHash, -1, SQLITE_TRANSIENT);
+			sqlite3_bind_text(pStmt, 6, Record.m_aReason, -1, SQLITE_TRANSIENT);
+			Success = sqlite3_step(pStmt) == SQLITE_DONE;
 		}
-		char aEncodedLogin[128] = "-";
-		if(Record.m_aLogin[0])
-			str_base64(aEncodedLogin, sizeof(aEncodedLogin), Record.m_aLogin, str_length(Record.m_aLogin));
-		char aLine[640];
-		str_format(aLine, sizeof(aLine), "v3 %lld %s %s %s %s %s\n", (long long)Record.m_Until,
-			aEncodedLogin,
-			Record.m_aIp[0] ? Record.m_aIp : "-",
-			Record.m_aTimeoutHash[0] ? Record.m_aTimeoutHash : "-",
-			Record.m_aNameHash[0] ? Record.m_aNameHash : "-", aReason);
-		io_write(File, aLine, str_length(aLine));
+		if(pStmt)
+			sqlite3_finalize(pStmt);
 	}
-	io_close(File);
-	return m_pGameContext->Storage()->RenameFile(aTempFile, STEALTEE_JAIL_FILE, IStorage::TYPE_SAVE);
+	Success = Success && sqlite3_exec(pDatabase, "INSERT OR REPLACE INTO punishment_meta(key,value) VALUES('jails_migrated','1'); COMMIT", nullptr, nullptr, nullptr) == SQLITE_OK;
+	if(!Success)
+		sqlite3_exec(pDatabase, "ROLLBACK", nullptr, nullptr, nullptr);
+	sqlite3_close(pDatabase);
+	return Success;
 }
 
 int CStealTeeManager::ResolveJailForClient(int ClientId, bool UpdateIdentity)
@@ -4771,66 +4819,62 @@ int CStealTeeManager::ResolveJailForClient(int ClientId, bool UpdateIdentity)
 	char aLogin[64] = "";
 	char aIp[48] = "";
 	char aTimeoutHash[SHA256_MAXSTRSIZE] = "";
-	char aNameHash[SHA256_MAXSTRSIZE] = "";
+	char aNickname[MAX_NAME_LENGTH] = "";
 	const SStealTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
 	if(pAcc)
 		str_copy(aLogin, pAcc->m_aLogin);
 	StealTeeFormatClientIp(m_pGameContext->Server()->ClientAddr(ClientId), aIp, sizeof(aIp));
 	StealTeeTimeoutHash(m_pGameContext->m_apPlayers[ClientId]->m_aTimeoutCode, aTimeoutHash, sizeof(aTimeoutHash));
-	StealTeeNameHash(m_pGameContext->Server()->ClientName(ClientId), aNameHash, sizeof(aNameHash));
-	auto MatchesRecord = [&](const SJailRecord &Record) {
-		const bool LoginMatch = aLogin[0] && Record.m_aLogin[0] && str_comp(aLogin, Record.m_aLogin) == 0;
-		const bool IpMatch = aIp[0] && Record.m_aIp[0] && str_comp(aIp, Record.m_aIp) == 0;
-		const bool TimeoutMatch = aTimeoutHash[0] && Record.m_aTimeoutHash[0] && str_comp(aTimeoutHash, Record.m_aTimeoutHash) == 0;
-		const bool NameMatch = aNameHash[0] && Record.m_aNameHash[0] && str_comp(aNameHash, Record.m_aNameHash) == 0;
-		return LoginMatch || IpMatch || TimeoutMatch || NameMatch;
+	str_copy(aNickname, m_pGameContext->Server()->ClientName(ClientId));
+	auto MatchPriority = [&](const SJailRecord &Record) {
+		if(aIp[0] && Record.m_aIp[0] && str_comp(aIp, Record.m_aIp) == 0)
+			return 3;
+		if(aTimeoutHash[0] && Record.m_aTimeoutHash[0] && str_comp(aTimeoutHash, Record.m_aTimeoutHash) == 0)
+			return 2;
+		if(aLogin[0] && Record.m_aLogin[0] && str_comp_nocase(aLogin, Record.m_aLogin) == 0)
+			return 1;
+		return 0;
 	};
 
-	int RecordIndex = m_aClientJailRecord[ClientId];
-	if(RecordIndex < 0 || RecordIndex >= (int)m_vJails.size() || m_vJails[RecordIndex].m_Until <= time_timestamp() || !MatchesRecord(m_vJails[RecordIndex]))
+	int RecordIndex = -1;
+	int BestPriority = 0;
+	for(int i = 0; i < (int)m_vJails.size(); i++)
 	{
-		RecordIndex = -1;
-		for(int i = 0; i < (int)m_vJails.size(); i++)
+		const int Priority = m_vJails[i].m_Until > time_timestamp() ? MatchPriority(m_vJails[i]) : 0;
+		if(Priority > BestPriority)
 		{
-			const SJailRecord &Record = m_vJails[i];
-			if(Record.m_Until <= time_timestamp())
-				continue;
-			if(MatchesRecord(Record))
-			{
-				RecordIndex = i;
+			BestPriority = Priority;
+			RecordIndex = i;
+			if(Priority == 3)
 				break;
-			}
 		}
-		m_aClientJailRecord[ClientId] = RecordIndex;
 	}
+	m_aClientJailRecord[ClientId] = RecordIndex;
 	if(RecordIndex < 0)
 		return -1;
 
 	if(UpdateIdentity)
 	{
 		SJailRecord &Record = m_vJails[RecordIndex];
-		const bool LoginMatch = aLogin[0] && Record.m_aLogin[0] && str_comp(aLogin, Record.m_aLogin) == 0;
-		const bool TimeoutMatch = aTimeoutHash[0] && Record.m_aTimeoutHash[0] && str_comp(aTimeoutHash, Record.m_aTimeoutHash) == 0;
-		const bool CanRefreshIdentity = LoginMatch || TimeoutMatch;
 		bool Changed = false;
-		if(CanRefreshIdentity && !Record.m_aLogin[0] && aLogin[0])
+		if(aLogin[0] && str_comp_nocase(Record.m_aLogin, aLogin) != 0)
 		{
 			str_copy(Record.m_aLogin, aLogin);
 			Changed = true;
 		}
-		if(CanRefreshIdentity && aIp[0] && str_comp(Record.m_aIp, aIp) != 0)
+		if(aIp[0] && str_comp(Record.m_aIp, aIp) != 0)
 		{
 			str_copy(Record.m_aIp, aIp);
 			Changed = true;
 		}
-		if(CanRefreshIdentity && aTimeoutHash[0] && str_comp(Record.m_aTimeoutHash, aTimeoutHash) != 0)
+		if(aTimeoutHash[0] && str_comp(Record.m_aTimeoutHash, aTimeoutHash) != 0)
 		{
 			str_copy(Record.m_aTimeoutHash, aTimeoutHash);
 			Changed = true;
 		}
-		if(CanRefreshIdentity && aNameHash[0] && str_comp(Record.m_aNameHash, aNameHash) != 0)
+		if(aNickname[0] && str_comp(Record.m_aNickname, aNickname) != 0)
 		{
-			str_copy(Record.m_aNameHash, aNameHash);
+			str_copy(Record.m_aNickname, aNickname);
 			Changed = true;
 		}
 		if(Changed)
@@ -4867,12 +4911,12 @@ bool CStealTeeManager::JailPlayer(int ClientId, int Hours, const char *pReason, 
 	}
 	const SStealTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
 	char aTimeoutHash[SHA256_MAXSTRSIZE] = "";
-	char aNameHash[SHA256_MAXSTRSIZE] = "";
+	char aNickname[MAX_NAME_LENGTH] = "";
 	StealTeeTimeoutHash(m_pGameContext->m_apPlayers[ClientId]->m_aTimeoutCode, aTimeoutHash, sizeof(aTimeoutHash));
-	StealTeeNameHash(m_pGameContext->Server()->ClientName(ClientId), aNameHash, sizeof(aNameHash));
+	str_copy(aNickname, m_pGameContext->Server()->ClientName(ClientId));
 	Hours = std::clamp(Hours, 1, 24 * 365);
-	// Other game server processes use the same jail file. Merge their latest
-	// changes before modifying it locally.
+	// Other game server processes use the same punishment database. Merge their
+	// latest changes before modifying the shared jail state locally.
 	LoadJails(false);
 	int RecordIndex = ResolveJailForClient(ClientId, false);
 	if(RecordIndex < 0)
@@ -4887,7 +4931,7 @@ bool CStealTeeManager::JailPlayer(int ClientId, int Hours, const char *pReason, 
 		str_copy(Record.m_aLogin, pAcc->m_aLogin);
 	StealTeeFormatClientIp(m_pGameContext->Server()->ClientAddr(ClientId), Record.m_aIp, sizeof(Record.m_aIp));
 	str_copy(Record.m_aTimeoutHash, aTimeoutHash);
-	str_copy(Record.m_aNameHash, aNameHash);
+	str_copy(Record.m_aNickname, aNickname);
 	str_copy(Record.m_aReason, pReason && pReason[0] ? pReason : "Причина не указана");
 	Record.m_Until = std::max<int64_t>(Record.m_Until, time_timestamp()) + (int64_t)Hours * 60 * 60;
 	SaveJails();
@@ -5041,6 +5085,20 @@ bool CStealTeeManager::ClearBaseForAccount(const char *pLogin)
 		m_Bases.ReleaseBase(BaseId);
 	}
 	return m_Accounts.ClearBaseOwnership(pLogin, true);
+}
+
+void CStealTeeManager::FillPunishmentIdentity(int ClientId, char *pLogin, int LoginSize, char *pTimeoutHash, int TimeoutHashSize) const
+{
+	if(LoginSize > 0)
+		pLogin[0] = '\0';
+	if(TimeoutHashSize > 0)
+		pTimeoutHash[0] = '\0';
+	if(!m_pGameContext || ClientId < 0 || ClientId >= SERVER_MAX_CLIENTS || !m_pGameContext->m_apPlayers[ClientId])
+		return;
+	const SStealTeeAccount *pAcc = m_Accounts.GetByClient(ClientId);
+	if(pAcc)
+		str_copy(pLogin, pAcc->m_aLogin, LoginSize);
+	StealTeeTimeoutHash(m_pGameContext->m_apPlayers[ClientId]->m_aTimeoutCode, pTimeoutHash, TimeoutHashSize);
 }
 
 bool CStealTeeManager::GiveStealTeeOnBase(const char *pLogin, const char *pDefinitionId, EStealTeeMutation Mutation, std::string &ErrorOut)

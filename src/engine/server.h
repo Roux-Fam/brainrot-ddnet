@@ -385,6 +385,7 @@ public:
 
 	virtual void OnSetAuthed(int ClientId, int Level) = 0;
 	virtual bool PlayerExists(int ClientId) const = 0;
+	virtual bool GetPunishmentIdentity(int ClientId, char *pNickname, int NicknameSize, char *pLogin, int LoginSize, char *pTimeoutHash, int TimeoutHashSize) const = 0;
 
 	virtual void TeehistorianRecordAntibot(const void *pData, int DataSize) = 0;
 	virtual void TeehistorianRecordPlayerJoin(int ClientId, bool Sixup) = 0;

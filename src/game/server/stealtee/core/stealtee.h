@@ -52,7 +52,7 @@ class CStealTeeManager
 		char m_aLogin[64] = "";
 		char m_aIp[48] = "";
 		char m_aTimeoutHash[SHA256_MAXSTRSIZE] = "";
-		char m_aNameHash[SHA256_MAXSTRSIZE] = "";
+		char m_aNickname[MAX_NAME_LENGTH] = "";
 		char m_aReason[128] = "Причина не указана";
 	};
 
@@ -186,6 +186,7 @@ class CStealTeeManager
 	bool SpawnDefinitionAt(const SStealTeeDefinition &Def, vec2 Pos, EStealTeeMutation Mutation, bool Broadcast);
 
 public:
+	void FillPunishmentIdentity(int ClientId, char *pLogin, int LoginSize, char *pTimeoutHash, int TimeoutHashSize) const;
 	void Init(CGameContext *pGameContext);
 	bool ReloadConfig();
 	void Reset();
