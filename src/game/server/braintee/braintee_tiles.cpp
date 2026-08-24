@@ -49,11 +49,21 @@ bool IsJailTile(int TileIndex)
 	return TileIndex == TILE_BRAINTEE_JAIL;
 }
 
+bool IsRouletteTile(int TileIndex)
+{
+	return TileIndex >= TILE_BRAINTEE_ROULETTE_ZONE && TileIndex <= TILE_BRAINTEE_ROULETTE_EVEN;
+}
+
+bool IsRouletteBetTile(int TileIndex)
+{
+	return TileIndex >= TILE_BRAINTEE_ROULETTE_1_12 && TileIndex <= TILE_BRAINTEE_ROULETTE_EVEN;
+}
+
 bool IsBrainTeeTile(int TileIndex)
 {
 	return IsBaseTile(TileIndex) || IsSlotTile(TileIndex) || IsDoorTopTile(TileIndex) ||
 	       IsDoorBottomTile(TileIndex) || IsButtonTile(TileIndex) || IsSellTile(TileIndex) ||
-	       IsRichHookTile(TileIndex) || IsBlockerTile(TileIndex) || IsJailTile(TileIndex) ||
+	       IsRichHookTile(TileIndex) || IsBlockerTile(TileIndex) || IsJailTile(TileIndex) || IsRouletteTile(TileIndex) ||
 	       TileIndex == TILE_BRAINTEE_SPAWNER || TileIndex == TILE_BRAINTEE_HARD_SPAWNER ||
 	       TileIndex == TILE_BRAINTEE_ADMIN_SPAWNER;
 }

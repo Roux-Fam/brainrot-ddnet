@@ -41,6 +41,8 @@ bool IsSellTile(int TileIndex);
 bool IsRichHookTile(int TileIndex);
 bool IsBlockerTile(int TileIndex);
 bool IsJailTile(int TileIndex);
+bool IsRouletteTile(int TileIndex);
+bool IsRouletteBetTile(int TileIndex);
 bool IsBrainTeeTile(int TileIndex);
 bool IsBaseRelatedTile(int TileIndex);
 

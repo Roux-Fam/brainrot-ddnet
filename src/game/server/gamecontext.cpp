@@ -28,6 +28,7 @@
 
 #include <engine/console.h>
 #include <engine/engine.h>
+#include <engine/http.h>
 #include <engine/map.h>
 #include <engine/server/server.h>
 #include <engine/shared/config.h>
@@ -48,6 +49,8 @@
 #include <game/mapitems.h>
 #include <game/version.h>
 
+#include <algorithm>
+#include <limits>
 #include <vector>
 
 // Not thread-safe!
@@ -1187,6 +1190,9 @@ void CGameContext::OnPreTickTeehistorian()
 
 void CGameContext::OnTick()
 {
+	m_BrainTeeDiscordLogger.OnTick();
+	m_BrainTeeAntiBot.OnTick();
+
 	if(g_Config.m_SvBrainTeeLobby)
 	{
 		for(int i = 0; i < MAX_CLIENTS; i++)
@@ -1577,6 +1583,14 @@ void CGameContext::OnClientPrepareInput(int ClientId, void *pInput)
 void CGameContext::OnClientDirectInput(int ClientId, const void *pInput)
 {
 	const CNetObj_PlayerInput *pPlayerInput = static_cast<const CNetObj_PlayerInput *>(pInput);
+	m_BrainTeeAntiBot.OnClientInput(
+		ClientId,
+		pPlayerInput->m_Direction,
+		pPlayerInput->m_TargetX,
+		pPlayerInput->m_TargetY,
+		pPlayerInput->m_Jump,
+		pPlayerInput->m_Fire,
+		pPlayerInput->m_Hook);
 
 	if(!m_pController->IsGamePaused())
 		m_apPlayers[ClientId]->OnDirectInput(pPlayerInput);
@@ -1803,6 +1817,8 @@ void CGameContext::OnClientEnter(int ClientId)
 		BrainTeeDbg("OnClientEnter: client %d has no CPlayer, aborting", ClientId);
 		return;
 	}
+	if(m_BrainTeeAntiBot.OnClientEnter(ClientId))
+		return;
 	if(m_TeeHistorianActive)
 	{
 		m_TeeHistorian.RecordPlayerReady(ClientId);
@@ -2045,6 +2061,7 @@ void CGameContext::OnClientConnected(int ClientId, void *pData)
 
 void CGameContext::OnClientDrop(int ClientId, const char *pReason)
 {
+	m_BrainTeeAntiBot.OnClientDrop(ClientId);
 	LogEvent("Disconnect", ClientId);
 
 	m_BrainTeeVoteMenu.OnClientDrop(ClientId);
@@ -2380,7 +2397,15 @@ void CGameContext::OnMessage(int MsgId, CUnpacker *pUnpacker, int ClientId)
 {
 	if(m_TeeHistorianActive)
 	{
-		if(m_NetObjHandler.TeeHistorianRecordMsg(MsgId))
+		bool RecordMessage = m_NetObjHandler.TeeHistorianRecordMsg(MsgId);
+		if(Server()->IsSixup(ClientId) && MsgId < OFFSET_UUID)
+		{
+			RecordMessage = RecordMessage && MsgId != protocol7::NETMSGTYPE_CL_SAY &&
+				MsgId != protocol7::NETMSGTYPE_CL_COMMAND &&
+				MsgId != protocol7::NETMSGTYPE_CL_VOTE &&
+				MsgId != protocol7::NETMSGTYPE_CL_CALLVOTE;
+		}
+		if(RecordMessage)
 		{
 			m_TeeHistorian.RecordPlayerMessage(ClientId, pUnpacker->CompleteData(), pUnpacker->CompleteSize());
 		}
@@ -2489,6 +2514,9 @@ void CGameContext::OnSayNetMessage(const CNetMsg_Cl_Say *pMsg, int ClientId, con
 	if(pEnd != nullptr)
 		*(const_cast<char *>(pEnd)) = 0;
 
+	if(m_BrainTeeAntiBot.OnChat(ClientId, pMsg->m_pMessage))
+		return;
+
 	// drop empty and autocreated spam messages (more than 32 characters per second)
 	if(Length == 0 || (pMsg->m_pMessage[0] != '/' && (g_Config.m_SvSpamprotection && pPlayer->m_LastChat && pPlayer->m_LastChat + Server()->TickSpeed() * ((31 + Length) / 32) > Server()->Tick())))
 		return;
@@ -2535,8 +2563,23 @@ void CGameContext::OnSayNetMessage(const CNetMsg_Cl_Say *pMsg, int ClientId, con
 			}
 			// m_apPlayers[ClientId] can be nullptr, if the player used a
 			// timeout code and replaced another client.
-			char aBuf[256];
-			str_format(aBuf, sizeof(aBuf), "%d used %s", ClientId, pMsg->m_pMessage);
+			// Never put command arguments into logs. Commands such as /login,
+			// /register and /changepassword contain account secrets.
+			char aCommand[64];
+			const char *pCommand = pMsg->m_pMessage + 1;
+			int CommandLength = 0;
+			while(CommandLength < (int)sizeof(aCommand) - 1)
+			{
+				const unsigned char Character = pCommand[CommandLength];
+				if(!((Character >= 'a' && Character <= 'z') || (Character >= 'A' && Character <= 'Z') ||
+					(Character >= '0' && Character <= '9') || Character == '_' || Character == '-' || Character == '+'))
+					break;
+				aCommand[CommandLength] = Character;
+				CommandLength++;
+			}
+			aCommand[CommandLength] = '\0';
+			char aBuf[128];
+			str_format(aBuf, sizeof(aBuf), "%d used /%s", ClientId, aCommand);
 			Console()->Print(IConsole::OUTPUT_LEVEL_DEBUG, "chat-command", aBuf);
 
 			Console()->SetFlagMask(CFGFLAG_SERVER);
@@ -2548,6 +2591,7 @@ void CGameContext::OnSayNetMessage(const CNetMsg_Cl_Say *pMsg, int ClientId, con
 		char aCensoredMessage[256];
 		CensorMessage(aCensoredMessage, pMsg->m_pMessage, sizeof(aCensoredMessage));
 		SendChat(ClientId, Team, aCensoredMessage, ClientId);
+		m_BrainTeeDiscordLogger.LogChat(ClientId, aCensoredMessage, Team != TEAM_ALL);
 	}
 }
 
@@ -2637,18 +2681,11 @@ void CGameContext::OnCallVoteNetMessage(const CNetMsg_Cl_CallVote *pMsg, int Cli
 
 		if(!pOption)
 		{
-			if(!Server()->IsRconAuthedAdmin(ClientId)) // allow admins to call any vote they want
-			{
-				str_format(aChatmsg, sizeof(aChatmsg), "'%s' isn't an option on this server", pMsg->m_pValue);
-				SendChatTarget(ClientId, aChatmsg);
-				return;
-			}
-			else
-			{
-				str_format(aChatmsg, sizeof(aChatmsg), "'%s' called vote to change server option '%s'", Server()->ClientName(ClientId), pMsg->m_pValue);
-				str_copy(aDesc, pMsg->m_pValue);
-				str_copy(aCmd, pMsg->m_pValue);
-			}
+			// Vote packet values are player-controlled. Never turn an unknown value
+			// into a console command, even for an authenticated account role.
+			str_format(aChatmsg, sizeof(aChatmsg), "'%s' isn't an option on this server", pMsg->m_pValue);
+			SendChatTarget(ClientId, aChatmsg);
+			return;
 		}
 
 		m_VoteType = VOTE_TYPE_OPTION;
@@ -2882,6 +2919,12 @@ void CGameContext::OnSetTeamNetMessage(const CNetMsg_Cl_SetTeam *pMsg, int Clien
 		return;
 
 	CPlayer *pPlayer = m_apPlayers[ClientId];
+
+	if(pMsg->m_Team == TEAM_SPECTATORS)
+	{
+		SendChatTarget(ClientId, "Режим наблюдателя отключен. Используйте /spec.");
+		return;
+	}
 
 	if(pPlayer->GetTeam() == pMsg->m_Team)
 		return;
@@ -3866,7 +3909,9 @@ void CGameContext::ConForceVote(IConsole::IResult *pResult, void *pUserData)
 				str_format(aBuf, sizeof(aBuf), "authorized player forced server option '%s' (%s)", pValue, pReason);
 				pSelf->SendChatTarget(-1, aBuf, FLAG_SIX);
 				pSelf->m_VoteCreator = pResult->m_ClientId;
-				pSelf->Console()->ExecuteLine(pOption->m_aCommand, IConsole::CLIENT_ID_UNSPECIFIED);
+				// Preserve the caller identity for nested option commands. Account
+				// roles must not gain server-level authority through force_vote.
+				pSelf->Console()->ExecuteLine(pOption->m_aCommand, pResult->m_ClientId);
 				break;
 			}
 
@@ -3892,12 +3937,12 @@ void CGameContext::ConForceVote(IConsole::IResult *pResult, void *pUserData)
 		if(!g_Config.m_SvVoteKickBantime)
 		{
 			str_format(aBuf, sizeof(aBuf), "kick %d %s", KickId, pReason);
-			pSelf->Console()->ExecuteLine(aBuf, IConsole::CLIENT_ID_UNSPECIFIED, false);
+			pSelf->Console()->ExecuteLine(aBuf, pResult->m_ClientId, false);
 		}
 		else
 		{
 			str_format(aBuf, sizeof(aBuf), "ban %s %d %s", pSelf->Server()->ClientAddrString(KickId, false), g_Config.m_SvVoteKickBantime, pReason);
-			pSelf->Console()->ExecuteLine(aBuf, IConsole::CLIENT_ID_UNSPECIFIED, false);
+			pSelf->Console()->ExecuteLine(aBuf, pResult->m_ClientId, false);
 		}
 	}
 	else if(str_comp_nocase(pType, "spectate") == 0)
@@ -3912,7 +3957,7 @@ void CGameContext::ConForceVote(IConsole::IResult *pResult, void *pUserData)
 		str_format(aBuf, sizeof(aBuf), "'%s' was moved to spectator (%s)", pSelf->Server()->ClientName(SpectateId), pReason);
 		pSelf->SendChatTarget(-1, aBuf);
 		str_format(aBuf, sizeof(aBuf), "set_team %d -1 %d", SpectateId, g_Config.m_SvVoteSpectateRejoindelay);
-		pSelf->Console()->ExecuteLine(aBuf, IConsole::CLIENT_ID_UNSPECIFIED, false);
+		pSelf->Console()->ExecuteLine(aBuf, pResult->m_ClientId, false);
 	}
 }
 
@@ -4262,6 +4307,66 @@ void CGameContext::ConBrainTeeClearMap(IConsole::IResult *pResult, void *pUserDa
 	pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", aBuf);
 }
 
+static bool ParseBrainTeeInt64(const char *pText, int64_t &Value)
+{
+	if(!pText || !pText[0])
+		return false;
+	bool Negative = false;
+	int Offset = 0;
+	if(pText[0] == '-' || pText[0] == '+')
+	{
+		Negative = pText[0] == '-';
+		Offset = 1;
+	}
+	if(!pText[Offset])
+		return false;
+
+	const uint64_t Limit = Negative ?
+		(uint64_t)std::numeric_limits<int64_t>::max() + 1 :
+		(uint64_t)std::numeric_limits<int64_t>::max();
+	uint64_t Number = 0;
+	for(; pText[Offset]; Offset++)
+	{
+		if(pText[Offset] < '0' || pText[Offset] > '9')
+			return false;
+		const uint64_t Digit = pText[Offset] - '0';
+		if(Number > (Limit - Digit) / 10)
+			return false;
+		Number = Number * 10 + Digit;
+	}
+	if(Negative)
+		Value = Number == Limit ? std::numeric_limits<int64_t>::min() : -(int64_t)Number;
+	else
+		Value = (int64_t)Number;
+	return true;
+}
+
+static std::string ResolveBrainTeeAccountTarget(CGameContext *pSelf, const char *pTarget)
+{
+	if(!pTarget || !pTarget[0])
+		return {};
+
+	CBrainTeeAccountManager *pAccounts = pSelf->BrainTeeManager()->Accounts();
+	if(pAccounts->GetByLogin(pTarget))
+		return pTarget;
+
+	std::string Login;
+	for(int ClientId = 0; ClientId < SERVER_MAX_CLIENTS; ClientId++)
+	{
+		if(!pSelf->m_apPlayers[ClientId] || pSelf->Server()->ClientSlotEmpty(ClientId) ||
+			str_comp_nocase(pSelf->Server()->ClientName(ClientId), pTarget) != 0)
+			continue;
+
+		const SBrainTeeAccount *pAccount = pAccounts->GetByClient(ClientId);
+		if(!pAccount)
+			continue;
+		if(!Login.empty() && Login != pAccount->m_aLogin)
+			return pTarget;
+		Login = pAccount->m_aLogin;
+	}
+	return Login.empty() ? pTarget : Login;
+}
+
 void CGameContext::ConBrainTeeGiveMoney(IConsole::IResult *pResult, void *pUserData)
 {
 	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
@@ -4270,8 +4375,14 @@ void CGameContext::ConBrainTeeGiveMoney(IConsole::IResult *pResult, void *pUserD
 		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "usage: braintee_money_give <login> <amount>");
 		return;
 	}
-	const char *pLogin = pResult->GetString(0);
-	const int Amount = pResult->GetInteger(1);
+	const std::string Login = ResolveBrainTeeAccountTarget(pSelf, pResult->GetString(0));
+	const char *pLogin = Login.c_str();
+	int64_t Amount = 0;
+	if(!ParseBrainTeeInt64(pResult->GetString(1), Amount))
+	{
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "invalid 64-bit amount");
+		return;
+	}
 	if(pSelf->BrainTeeManager()->Accounts()->AddBalance(pLogin, Amount))
 		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "money given");
 	else
@@ -4286,8 +4397,14 @@ void CGameContext::ConBrainTeeSetMoney(IConsole::IResult *pResult, void *pUserDa
 		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "usage: braintee_set_money <login> <amount>");
 		return;
 	}
-	const char *pLogin = pResult->GetString(0);
-	const int Amount = pResult->GetInteger(1);
+	const std::string Login = ResolveBrainTeeAccountTarget(pSelf, pResult->GetString(0));
+	const char *pLogin = Login.c_str();
+	int64_t Amount = 0;
+	if(!ParseBrainTeeInt64(pResult->GetString(1), Amount))
+	{
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "invalid 64-bit amount");
+		return;
+	}
 	if(pSelf->BrainTeeManager()->Accounts()->SetBalance(pLogin, Amount))
 		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "money set");
 	else
@@ -4302,7 +4419,8 @@ void CGameContext::ConBrainTeeGiveRubles(IConsole::IResult *pResult, void *pUser
 		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "usage: braintee_give_rubles <login> <amount>");
 		return;
 	}
-	const char *pLogin = pResult->GetString(0);
+	const std::string Login = ResolveBrainTeeAccountTarget(pSelf, pResult->GetString(0));
+	const char *pLogin = Login.c_str();
 	const int Amount = pResult->GetInteger(1);
 	if(pSelf->BrainTeeManager()->Accounts()->AddRubles(pLogin, Amount))
 		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "DDubles given");
@@ -4318,7 +4436,8 @@ void CGameContext::ConBrainTeeSetRubles(IConsole::IResult *pResult, void *pUserD
 		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "usage: braintee_set_rubles <login> <amount>");
 		return;
 	}
-	const char *pLogin = pResult->GetString(0);
+	const std::string Login = ResolveBrainTeeAccountTarget(pSelf, pResult->GetString(0));
+	const char *pLogin = Login.c_str();
 	const int Amount = pResult->GetInteger(1);
 	if(pSelf->BrainTeeManager()->Accounts()->SetRubles(pLogin, Amount))
 		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "DDubles set");
@@ -4334,7 +4453,8 @@ void CGameContext::ConBrainTeeGiveDoorTokens(IConsole::IResult *pResult, void *p
 		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "usage: braintee_give_door_tokens <login> <amount>");
 		return;
 	}
-	const char *pLogin = pResult->GetString(0);
+	const std::string Login = ResolveBrainTeeAccountTarget(pSelf, pResult->GetString(0));
+	const char *pLogin = Login.c_str();
 	const int Amount = pResult->GetInteger(1);
 	if(pSelf->BrainTeeManager()->Accounts()->AddDoorTokens(pLogin, Amount))
 		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "door tokens given");
@@ -4350,7 +4470,8 @@ void CGameContext::ConBrainTeeGiveModerator(IConsole::IResult *pResult, void *pU
 		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "usage: braintee_give_moderator <login>");
 		return;
 	}
-	const char *pLogin = pResult->GetString(0);
+	const std::string Login = ResolveBrainTeeAccountTarget(pSelf, pResult->GetString(0));
+	const char *pLogin = Login.c_str();
 	CBrainTeeAccountManager *pAccounts = pSelf->BrainTeeManager()->Accounts();
 	if(!pAccounts->SetRconRole(pLogin, EBrainTeeAccountRole::MODERATOR))
 	{
@@ -4366,27 +4487,62 @@ void CGameContext::ConBrainTeeGiveModerator(IConsole::IResult *pResult, void *pU
 void CGameContext::ConBrainTeeStatus(IConsole::IResult *pResult, void *pUserData)
 {
 	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
-	if(pResult->NumArguments() < 1)
-	{
-		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "status", "usage: status <player id>");
-		return;
-	}
-
-	const int TargetId = pResult->GetInteger(0);
-	if(TargetId < 0 || TargetId >= MAX_CLIENTS || !pSelf->m_apPlayers[TargetId] || pSelf->Server()->ClientSlotEmpty(TargetId))
+	const bool SinglePlayer = pResult->NumArguments() > 0;
+	const int RequestedId = SinglePlayer ? pResult->GetInteger(0) : -1;
+	if(SinglePlayer && (RequestedId < 0 || RequestedId >= MAX_CLIENTS))
 	{
 		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "status", "player not found");
 		return;
 	}
 
-	const SBrainTeeAccount *pAcc = pSelf->BrainTeeManager()->Accounts()->GetByClient(TargetId);
-	IServer::CClientInfo Info;
-	const bool HasInfo = pSelf->Server()->GetClientInfo(TargetId, &Info);
-	char aBuf[256];
-	str_format(aBuf, sizeof(aBuf), "id=%d name='%s' login='%s' version=%d client='%s'",
-		TargetId, pSelf->Server()->ClientName(TargetId), pAcc ? pAcc->m_aLogin : "not logged in",
-		pSelf->Server()->GetClientVersion(TargetId), HasInfo && Info.m_pDDNetVersionStr && Info.m_pDDNetVersionStr[0] ? Info.m_pDDNetVersionStr : "unknown");
-	pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "status", aBuf);
+	int PlayersShown = 0;
+	for(int TargetId = 0; TargetId < MAX_CLIENTS; TargetId++)
+	{
+		if(SinglePlayer && TargetId != RequestedId)
+			continue;
+		if(!pSelf->m_apPlayers[TargetId] || pSelf->Server()->ClientSlotEmpty(TargetId))
+			continue;
+
+		const SBrainTeeAccount *pAcc = pSelf->BrainTeeManager()->Accounts()->GetByClient(TargetId);
+		IServer::CClientInfo Info;
+		const bool HasInfo = pSelf->Server()->GetClientInfo(TargetId, &Info);
+		char aBuf[320];
+		str_format(aBuf, sizeof(aBuf), "id=%d ip=%s name='%s' login='%s' version=%d client='%s'",
+			TargetId, pSelf->Server()->ClientAddrString(TargetId, false), pSelf->Server()->ClientName(TargetId),
+			pAcc ? pAcc->m_aLogin : "not logged in", pSelf->Server()->GetClientVersion(TargetId),
+			HasInfo && Info.m_pDDNetVersionStr && Info.m_pDDNetVersionStr[0] ? Info.m_pDDNetVersionStr : "unknown");
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "status", aBuf);
+		PlayersShown++;
+	}
+
+	if(PlayersShown == 0)
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "status", SinglePlayer ? "player not found" : "no players online");
+}
+
+void CGameContext::ConBrainTeeAntiBotStatus(IConsole::IResult *pResult, void *pUserData)
+{
+	(void)pResult;
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	pSelf->m_BrainTeeAntiBot.PrintStatus();
+}
+
+void CGameContext::ConBrainTeeAntiBotUnbanIp(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	char aAddress[NETADDR_MAXSTRSIZE];
+	if(!pSelf->m_BrainTeeAntiBot.UnbanAddress(pResult->GetString(0), aAddress, sizeof(aAddress)))
+	{
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee_antibot", "unban failed: invalid IP address or shared database is busy");
+		return;
+	}
+
+	char aCommand[NETADDR_MAXSTRSIZE + 16];
+	str_format(aCommand, sizeof(aCommand), "unban %s", aAddress);
+	pSelf->Console()->ExecuteLine(aCommand, IConsole::CLIENT_ID_UNSPECIFIED, false);
+
+	char aMessage[128];
+	str_format(aMessage, sizeof(aMessage), "IP %s was removed from BotGuard bans and history", aAddress);
+	pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee_antibot", aMessage);
 }
 
 void CGameContext::ConBrainTeeSetBase(IConsole::IResult *pResult, void *pUserData)
@@ -4403,7 +4559,8 @@ void CGameContext::ConBrainTeeSetBase(IConsole::IResult *pResult, void *pUserDat
 void CGameContext::ConBrainTeeAccountDelete(IConsole::IResult *pResult, void *pUserData)
 {
 	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
-	const char *pLogin = pResult->GetString(0);
+	const std::string Login = ResolveBrainTeeAccountTarget(pSelf, pResult->GetString(0));
+	const char *pLogin = Login.c_str();
 	CBrainTeeAccountManager *pAccounts = pSelf->BrainTeeManager()->Accounts();
 	const int TargetId = pAccounts->FindClientByLogin(pLogin);
 	if(TargetId >= 0)
@@ -4418,10 +4575,36 @@ void CGameContext::ConBrainTeeAccountDelete(IConsole::IResult *pResult, void *pU
 	pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", aBuf);
 }
 
+void CGameContext::ConBrainTeeRouletteStatus(IConsole::IResult *pResult, void *pUserData)
+{
+	(void)pResult;
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	const std::string Status = pSelf->BrainTeeManager()->RouletteStatus();
+	pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee-roulette", Status.c_str());
+}
+
+void CGameContext::ConBrainTeeRouletteCancel(IConsole::IResult *pResult, void *pUserData)
+{
+	(void)pResult;
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	std::string Message;
+	pSelf->BrainTeeManager()->CancelRoulette(Message);
+	pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee-roulette", Message.c_str());
+}
+
+void CGameContext::ConBrainTeeRouletteForceResult(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	std::string Message;
+	pSelf->BrainTeeManager()->ForceRouletteResult(pResult->GetInteger(0), Message);
+	pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee-roulette", Message.c_str());
+}
+
 void CGameContext::ConBrainTeeAccountFactoryReset(IConsole::IResult *pResult, void *pUserData)
 {
 	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
-	const char *pLogin = pResult->GetString(0);
+	const std::string Login = ResolveBrainTeeAccountTarget(pSelf, pResult->GetString(0));
+	const char *pLogin = Login.c_str();
 	CBrainTeeAccountManager *pAccounts = pSelf->BrainTeeManager()->Accounts();
 	if(!pAccounts->GetByLogin(pLogin))
 	{
@@ -4445,7 +4628,8 @@ void CGameContext::ConBrainTeeAccountFactoryReset(IConsole::IResult *pResult, vo
 void CGameContext::ConBrainTeeAccountClearBase(IConsole::IResult *pResult, void *pUserData)
 {
 	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
-	const char *pLogin = pResult->GetString(0);
+	const std::string Login = ResolveBrainTeeAccountTarget(pSelf, pResult->GetString(0));
+	const char *pLogin = Login.c_str();
 	char aBuf[160];
 	str_format(aBuf, sizeof(aBuf), pSelf->BrainTeeManager()->ClearBaseForAccount(pLogin) ? "base cleared for '%s'" : "account '%s' not found", pLogin);
 	pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", aBuf);
@@ -4454,7 +4638,8 @@ void CGameContext::ConBrainTeeAccountClearBase(IConsole::IResult *pResult, void 
 void CGameContext::ConBrainTeeAccountGiveVip(IConsole::IResult *pResult, void *pUserData)
 {
 	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
-	const char *pLogin = pResult->GetString(0);
+	const std::string Login = ResolveBrainTeeAccountTarget(pSelf, pResult->GetString(0));
+	const char *pLogin = Login.c_str();
 	const int Days = std::clamp(pResult->GetInteger(1), 1, 36500);
 	CBrainTeeAccountManager *pAccounts = pSelf->BrainTeeManager()->Accounts();
 	if(!pAccounts->RefreshAccount(pLogin))
@@ -4483,7 +4668,8 @@ void CGameContext::ConBrainTeeAccountGiveVip(IConsole::IResult *pResult, void *p
 void CGameContext::ConBrainTeeAccountInfo(IConsole::IResult *pResult, void *pUserData)
 {
 	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
-	const char *pLogin = pResult->GetString(0);
+	const std::string Login = ResolveBrainTeeAccountTarget(pSelf, pResult->GetString(0));
+	const char *pLogin = Login.c_str();
 	CBrainTeeAccountManager *pAccounts = pSelf->BrainTeeManager()->Accounts();
 	if(!pAccounts->RefreshAccount(pLogin))
 	{
@@ -4500,8 +4686,8 @@ void CGameContext::ConBrainTeeAccountInfo(IConsole::IResult *pResult, void *pUse
 		pAcc->m_RconRole == EBrainTeeAccountRole::MODERATOR ? "moderator" : "none";
 	char aBuf[512];
 	str_format(aBuf, sizeof(aBuf),
-		"login='%s' balance=%d rubles=%d rebirths=%d base=%d owns_base=%d vip_until=%lld tutorial=%d role=%s online_client=%d braintees=%d",
-		pAcc->m_aLogin, pAcc->m_Balance, pAcc->m_Rubles, pAcc->m_Rebirths, pAcc->m_BaseId,
+		"login='%s' balance=%lld rubles=%d rebirths=%d base=%d owns_base=%d vip_until=%lld tutorial=%d role=%s online_client=%d braintees=%d",
+		pAcc->m_aLogin, (long long)pAcc->m_Balance, pAcc->m_Rubles, pAcc->m_Rebirths, pAcc->m_BaseId,
 		pAcc->m_OwnsBase ? 1 : 0, (long long)pAcc->m_VipUntil, pAcc->m_TutorialStage, pRole,
 		pAccounts->FindClientByLogin(pLogin), (int)pAcc->m_SavedBaseBrainTees.size());
 	pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", aBuf);
@@ -4510,9 +4696,15 @@ void CGameContext::ConBrainTeeAccountInfo(IConsole::IResult *pResult, void *pUse
 void CGameContext::ConBrainTeeAccountEdit(IConsole::IResult *pResult, void *pUserData)
 {
 	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
-	const char *pLogin = pResult->GetString(0);
+	const std::string Login = ResolveBrainTeeAccountTarget(pSelf, pResult->GetString(0));
+	const char *pLogin = Login.c_str();
 	const char *pField = pResult->GetString(1);
-	const int Value = pResult->GetInteger(2);
+	int64_t Value = 0;
+	if(!ParseBrainTeeInt64(pResult->GetString(2), Value))
+	{
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "invalid 64-bit value");
+		return;
+	}
 	CBrainTeeAccountManager *pAccounts = pSelf->BrainTeeManager()->Accounts();
 	if(!pAccounts->RefreshAccount(pLogin) || !pAccounts->GetByLogin(pLogin))
 	{
@@ -4523,37 +4715,115 @@ void CGameContext::ConBrainTeeAccountEdit(IConsole::IResult *pResult, void *pUse
 	bool Success = false;
 	if(str_comp_nocase(pField, "balance") == 0)
 		Success = pAccounts->SetBalance(pLogin, Value);
-	else if(str_comp_nocase(pField, "rubles") == 0)
-		Success = pAccounts->SetRubles(pLogin, Value);
-	else if(str_comp_nocase(pField, "rebirths") == 0)
-		Success = pAccounts->SetRebirths(pLogin, Value);
-	else if(str_comp_nocase(pField, "tutorial_stage") == 0)
-		Success = pAccounts->SetTutorialStage(pLogin, Value);
 	else
 	{
-		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "field must be balance, rubles, rebirths or tutorial_stage");
-		return;
+		if(Value < std::numeric_limits<int>::min() || Value > std::numeric_limits<int>::max())
+		{
+			pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "this field requires a 32-bit value");
+			return;
+		}
+		const int IntValue = (int)Value;
+		if(str_comp_nocase(pField, "rubles") == 0)
+			Success = pAccounts->SetRubles(pLogin, IntValue);
+		else if(str_comp_nocase(pField, "rebirths") == 0)
+			Success = pAccounts->SetRebirths(pLogin, IntValue);
+		else if(str_comp_nocase(pField, "tutorial_stage") == 0)
+			Success = pAccounts->SetTutorialStage(pLogin, IntValue);
+		else
+		{
+			pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "field must be balance, rubles, rebirths or tutorial_stage");
+			return;
+		}
 	}
 
 	char aBuf[192];
-	str_format(aBuf, sizeof(aBuf), Success ? "account '%s': %s set to %d" : "failed to edit account '%s' field %s", pLogin, pField, Value);
+	str_format(aBuf, sizeof(aBuf), Success ? "account '%s': %s set to %lld" : "failed to edit account '%s' field %s", pLogin, pField, (long long)Value);
 	pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", aBuf);
+}
+
+void CGameContext::ConBrainTeeAccountForceChangePassword(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	const std::string Login = ResolveBrainTeeAccountTarget(pSelf, pResult->GetString(0));
+	CBrainTeeAccountManager *pAccounts = pSelf->BrainTeeManager()->Accounts();
+	std::string Error;
+	if(!pAccounts->ForceChangePassword(Login.c_str(), pResult->GetString(1), Error))
+	{
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee_security", Error.c_str());
+		return;
+	}
+
+	const int TargetId = pAccounts->FindClientByLogin(Login.c_str());
+	if(TargetId >= 0)
+		pSelf->Server()->Kick(TargetId, "Account password was reset by administrator");
+	char aMessage[192];
+	str_format(aMessage, sizeof(aMessage), "password changed and sessions invalidated for account '%s'", Login.c_str());
+	pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee_security", aMessage);
+}
+
+void CGameContext::ConBrainTeeAccountForceChangePin(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	const std::string Login = ResolveBrainTeeAccountTarget(pSelf, pResult->GetString(0));
+	std::string Error;
+	if(!pSelf->BrainTeeManager()->Accounts()->ForceChangePin(Login.c_str(), pResult->GetString(1), Error))
+	{
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee_security", Error.c_str());
+		return;
+	}
+
+	char aMessage[160];
+	str_format(aMessage, sizeof(aMessage), "PIN changed for account '%s'", Login.c_str());
+	pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee_security", aMessage);
+}
+
+
+static bool ParseBrainTeeMutationName(const char *pName, EBrainTeeMutation &Mutation)
+{
+	if(!pName || !pName[0] || str_comp_nocase(pName, "none") == 0)
+		Mutation = EBrainTeeMutation::NONE;
+	else if(str_comp_nocase(pName, "rainbow") == 0)
+		Mutation = EBrainTeeMutation::RAINBOW;
+	else if(str_comp_nocase(pName, "radiation") == 0)
+		Mutation = EBrainTeeMutation::RADIATION;
+	else if(str_comp_nocase(pName, "fire") == 0)
+		Mutation = EBrainTeeMutation::FIRE;
+	else
+		return false;
+	return true;
 }
 
 void CGameContext::ConBrainTeeGiveOnBase(IConsole::IResult *pResult, void *pUserData)
 {
 	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
-	const char *pLogin = pResult->GetString(0);
+	const std::string Login = ResolveBrainTeeAccountTarget(pSelf, pResult->GetString(0));
+	const char *pLogin = Login.c_str();
 	const char *pDefinitionId = pResult->GetString(1);
+	const char *pMutationName = pResult->NumArguments() >= 3 ? pResult->GetString(2) : "none";
+	EBrainTeeMutation Mutation;
+	if(!ParseBrainTeeMutationName(pMutationName, Mutation))
+	{
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "mutation must be none, rainbow, radiation or fire");
+		return;
+	}
 	std::string Error;
-	if(!pSelf->BrainTeeManager()->GiveBrainTeeOnBase(pLogin, pDefinitionId, Error))
+	if(!pSelf->BrainTeeManager()->GiveBrainTeeOnBase(pLogin, pDefinitionId, Mutation, Error))
 	{
 		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", Error.c_str());
 		return;
 	}
-	char aBuf[192];
-	str_format(aBuf, sizeof(aBuf), "braintee '%s' added to base of '%s'", pDefinitionId, pLogin);
+	char aBuf[256];
+	str_format(aBuf, sizeof(aBuf), "braintee '%s' (%s) added to base of '%s'", pDefinitionId, pMutationName, pLogin);
 	pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", aBuf);
+	const int TargetId = pSelf->BrainTeeManager()->Accounts()->FindClientByLogin(pLogin);
+	if(TargetId >= 0)
+	{
+		if(Mutation == EBrainTeeMutation::NONE)
+			str_format(aBuf, sizeof(aBuf), "Администратор выдал вам BrainTee: %s", pDefinitionId);
+		else
+			str_format(aBuf, sizeof(aBuf), "Администратор выдал вам BrainTee: %s (%s)", pDefinitionId, pMutationName);
+		pSelf->SendChatTarget(TargetId, aBuf);
+	}
 }
 
 void CGameContext::ConBrainTeeRole(IConsole::IResult *pResult, void *pUserData)
@@ -4562,7 +4832,8 @@ void CGameContext::ConBrainTeeRole(IConsole::IResult *pResult, void *pUserData)
 	if(pResult->NumArguments() < 2)
 		return;
 
-	const char *pLogin = pResult->GetString(0);
+	const std::string Login = ResolveBrainTeeAccountTarget(pSelf, pResult->GetString(0));
+	const char *pLogin = Login.c_str();
 	const char *pRoleName = pResult->GetString(1);
 	EBrainTeeAccountRole Role = EBrainTeeAccountRole::NONE;
 	if(str_comp_nocase(pRoleName, "headadmin") == 0)
@@ -4611,6 +4882,29 @@ void CGameContext::ConBrainTeeAdminAbuseLuckyServer(IConsole::IResult *pResult, 
 
 	char aBuf[128];
 	str_format(aBuf, sizeof(aBuf), "global server luck x%d activated for %d minute(s)", Multiplier, Minutes);
+	pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", aBuf);
+	pSelf->SendChat(-1, TEAM_ALL, aBuf);
+}
+
+void CGameContext::ConBrainTeeServerLuck(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	if(pResult->NumArguments() < 2)
+	{
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "usage: braintee_server_luck <multiplier> <minutes>");
+		return;
+	}
+
+	const int Multiplier = pResult->GetInteger(0);
+	const int Minutes = pResult->GetInteger(1);
+	if(!pSelf->BrainTeeManager()->ActivateServerLuck(Multiplier, Minutes))
+	{
+		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "multiplier must be at least 1 and minutes must be positive");
+		return;
+	}
+
+	char aBuf[128];
+	str_format(aBuf, sizeof(aBuf), "Удача x%d включена на этом сервере на %d мин.", Multiplier, Minutes);
 	pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", aBuf);
 	pSelf->SendChat(-1, TEAM_ALL, aBuf);
 }
@@ -4732,9 +5026,51 @@ void CGameContext::ConBrainTeeLogin(IConsole::IResult *pResult, void *pUserData)
 	{
 		pSelf->BrainTeeManager()->OnPlayerLoggedIn(ClientId, pLogin);
 		char aBuf[128];
-		str_format(aBuf, sizeof(aBuf), "Logged in. Balance: %d", pSelf->BrainTeeManager()->Accounts()->Balance(ClientId));
+		str_format(aBuf, sizeof(aBuf), "Logged in. Balance: %lld", (long long)pSelf->BrainTeeManager()->Accounts()->Balance(ClientId));
 		pSelf->SendChatTarget(ClientId, aBuf);
 	}
+	else
+		pSelf->SendChatTarget(ClientId, Error.c_str());
+}
+
+void CGameContext::ConBrainTeeChangePassword(IConsole::IResult *pResult, void *pUserData)
+{
+	if(g_Config.m_SvBrainTeeLobby)
+		return;
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	const int ClientId = pResult->m_ClientId;
+	if(ClientId < 0 || ClientId >= MAX_CLIENTS)
+		return;
+	if(pResult->NumArguments() < 3)
+	{
+		pSelf->SendChatTarget(ClientId, "Использование: /cp <старый пароль> <новый пароль> <PIN>");
+		return;
+	}
+
+	std::string Error;
+	if(pSelf->BrainTeeManager()->Accounts()->ChangePassword(ClientId, pResult->GetString(0), pResult->GetString(1), pResult->GetString(2), Error))
+		pSelf->SendChatTarget(ClientId, "Пароль успешно изменён");
+	else
+		pSelf->SendChatTarget(ClientId, Error.c_str());
+}
+
+void CGameContext::ConBrainTeePin(IConsole::IResult *pResult, void *pUserData)
+{
+	if(g_Config.m_SvBrainTeeLobby)
+		return;
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	const int ClientId = pResult->m_ClientId;
+	if(ClientId < 0 || ClientId >= MAX_CLIENTS)
+		return;
+	if(pResult->NumArguments() < 1)
+	{
+		pSelf->SendChatTarget(ClientId, "Использование: /pin <4 цифры>");
+		return;
+	}
+
+	std::string Error;
+	if(pSelf->BrainTeeManager()->Accounts()->SetPin(ClientId, pResult->GetString(0), Error))
+		pSelf->SendChatTarget(ClientId, "PIN установлен. Изменить его сможет только администратор");
 	else
 		pSelf->SendChatTarget(ClientId, Error.c_str());
 }
@@ -4749,6 +5085,17 @@ void CGameContext::ConBrainTeeLogout(IConsole::IResult *pResult, void *pUserData
 	if(pSelf->BrainTeeManager()->RequestLogout(ClientId, Error))
 		pSelf->SendChatTarget(ClientId, "Выход из аккаунта начат. Ожидайте 10 секунд");
 	else
+		pSelf->SendChatTarget(ClientId, Error.c_str());
+}
+
+void CGameContext::ConBrainTeeBet(IConsole::IResult *pResult, void *pUserData)
+{
+	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
+	const int ClientId = pResult->m_ClientId;
+	if(ClientId < 0)
+		return;
+	std::string Error;
+	if(!pSelf->BrainTeeManager()->StartRouletteSelection(ClientId, Error))
 		pSelf->SendChatTarget(ClientId, Error.c_str());
 }
 
@@ -4790,9 +5137,111 @@ void CGameContext::ConBrainTeeMoney(IConsole::IResult *pResult, void *pUserData)
 		return;
 	}
 
-	char aBuf[128];
-	str_format(aBuf, sizeof(aBuf), "Balance: %d | DDubles: %d | Door tokens: %d | VIP: %s", pAcc->m_Balance, pAcc->m_Rubles, pAcc->m_DoorTokens, pAcc->IsVipActive() ? "yes" : "no");
+	char aBuf[160];
+	str_format(aBuf, sizeof(aBuf), "Аккаунт: %s", pAcc->m_aLogin);
 	pSelf->SendChatTarget(ClientId, aBuf);
+	str_format(aBuf, sizeof(aBuf), "Монеты: %lld | DDubles: %d", (long long)pAcc->m_Balance, pAcc->m_Rubles);
+	pSelf->SendChatTarget(ClientId, aBuf);
+	str_format(aBuf, sizeof(aBuf), "Перерождения: %d | BrainTee на базе: %d", pAcc->m_Rebirths, (int)pAcc->m_SavedBaseBrainTees.size());
+	pSelf->SendChatTarget(ClientId, aBuf);
+	if(pAcc->m_OwnsBase && pAcc->m_BaseId >= 0)
+		str_format(aBuf, sizeof(aBuf), "База: #%d | Door Key: %d", pAcc->m_BaseId, pAcc->m_DoorTokens);
+	else
+		str_format(aBuf, sizeof(aBuf), "База: нет | Door Key: %d", pAcc->m_DoorTokens);
+	pSelf->SendChatTarget(ClientId, aBuf);
+	str_format(aBuf, sizeof(aBuf), "VIP: %s", pAcc->IsVipActive() ? "активен" : "не активен");
+	pSelf->SendChatTarget(ClientId, aBuf);
+}
+
+
+static void FormatBrainTeeTopValue(int64_t Value, char *pBuf, int BufSize)
+{
+	static const char *const s_apSuffixes[] = {"", "K", "M", "B", "T", "Q"};
+	const uint64_t Positive = Value > 0 ? (uint64_t)Value : 0;
+	uint64_t Divisor = 1;
+	int Suffix = 0;
+	while(Suffix + 1 < (int)std::size(s_apSuffixes) && Positive / Divisor >= 1000)
+	{
+		Divisor *= 1000;
+		Suffix++;
+	}
+	uint64_t Whole = Positive / Divisor;
+	uint64_t Tenth = Divisor > 1 ? ((Positive % Divisor) * 10 + Divisor / 2) / Divisor : 0;
+	if(Tenth >= 10)
+	{
+		Whole++;
+		Tenth = 0;
+	}
+	if(Tenth > 0 && Whole < 100)
+		str_format(pBuf, BufSize, "%llu.%llu%s", (unsigned long long)Whole, (unsigned long long)Tenth, s_apSuffixes[Suffix]);
+	else
+		str_format(pBuf, BufSize, "%llu%s", (unsigned long long)Whole, s_apSuffixes[Suffix]);
+}
+
+static void SendBrainTeeTop(CGameContext *pSelf, int ClientId, bool ByIncome)
+{
+	std::vector<SBrainTeeAccount> vAccounts;
+	if(!pSelf->BrainTeeManager()->Accounts()->GetLeaderboardSnapshot(vAccounts))
+	{
+		pSelf->SendChatTarget(ClientId, "Не удалось загрузить рейтинг. Попробуйте позже");
+		return;
+	}
+
+	struct SRankEntry
+	{
+		std::string m_Login;
+		int64_t m_Value;
+	};
+	std::vector<SRankEntry> vRanking;
+	vRanking.reserve(vAccounts.size());
+	for(const SBrainTeeAccount &Account : vAccounts)
+	{
+		int64_t Value = Account.m_Balance;
+		if(ByIncome)
+		{
+			Value = 0;
+			for(const SBrainTeeSavedSlot &Slot : Account.m_SavedBaseBrainTees)
+			{
+				const SBrainTeeDefinition *pDefinition = pSelf->BrainTeeManager()->Registry().FindById(Slot.m_aDefinitionId);
+				if(!pDefinition)
+					continue;
+				const int64_t Income = pDefinition->EffectiveIncome(Slot.m_Mutation);
+				Value = Value > std::numeric_limits<int64_t>::max() - Income ?
+					std::numeric_limits<int64_t>::max() : Value + Income;
+			}
+			if(Value <= 0)
+				continue;
+		}
+		vRanking.push_back({Account.m_aLogin, Value});
+	}
+	std::sort(vRanking.begin(), vRanking.end(), [](const SRankEntry &A, const SRankEntry &B) {
+		if(A.m_Value != B.m_Value)
+			return A.m_Value > B.m_Value;
+		return str_comp_nocase(A.m_Login.c_str(), B.m_Login.c_str()) < 0;
+	});
+
+	pSelf->SendChatTarget(ClientId, ByIncome ? "=== ТОП-5 ДОХОДА БАЗ ===" : "=== ТОП-5 ПО МОНЕТАМ ===");
+	const int Count = std::min<int>(5, vRanking.size());
+	for(int i = 0; i < Count; i++)
+	{
+		char aValue[32];
+		FormatBrainTeeTopValue(vRanking[i].m_Value, aValue, sizeof(aValue));
+		char aBuf[192];
+		str_format(aBuf, sizeof(aBuf), "%d. %s - %s%s", i + 1, vRanking[i].m_Login.c_str(), aValue, ByIncome ? "/с" : "");
+		pSelf->SendChatTarget(ClientId, aBuf);
+	}
+	if(Count == 0)
+		pSelf->SendChatTarget(ClientId, "Рейтинг пока пуст");
+}
+
+void CGameContext::ConBrainTeeTopCash(IConsole::IResult *pResult, void *pUserData)
+{
+	SendBrainTeeTop(static_cast<CGameContext *>(pUserData), pResult->m_ClientId, false);
+}
+
+void CGameContext::ConBrainTeeTopIncome(IConsole::IResult *pResult, void *pUserData)
+{
+	SendBrainTeeTop(static_cast<CGameContext *>(pUserData), pResult->m_ClientId, true);
 }
 
 static int FindBrainTeePlayerByName(CGameContext *pSelf, const char *pName)
@@ -4909,7 +5358,7 @@ void CGameContext::ConBrainTeeTeamDel(IConsole::IResult *pResult, void *pUserDat
 	const int ClientId = pResult->m_ClientId;
 	if(pResult->NumArguments() < 1)
 	{
-		pSelf->SendChatTarget(ClientId, "Использование: /team_del <имя>");
+		pSelf->SendChatTarget(ClientId, "Использование: /team_kick <имя>");
 		return;
 	}
 
@@ -5047,24 +5496,33 @@ void CGameContext::OnConsoleInit()
 	Console()->Register("braintee_hard_spawn", "?f[x] ?f[y]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeHardSpawn, this, "Hard spawner roll at position");
 	Console()->Register("braintee_admin_spawn", "r[id] ?f[x] ?f[y]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeAdminSpawn, this, "Admin spawner spawn by id");
 	Console()->Register("braintee_clear_map", "", CFGFLAG_SERVER, ConBrainTeeClearMap, this, "Remove loose BrainTees from the map");
-	Console()->Register("braintee_money_give", "s[login] i[amount]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeGiveMoney, this, "Give money to BrainTee account");
-	Console()->Register("braintee_give_money", "s[login] i[amount]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeGiveMoney, this, "Give money to BrainTee account");
-	Console()->Register("braintee_set_money", "s[login] i[amount]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeSetMoney, this, "Set BrainTee account money");
+	Console()->Register("braintee_roulette_status", "", CFGFLAG_SERVER, ConBrainTeeRouletteStatus, this, "Show RUS-3 roulette state");
+	Console()->Register("braintee_roulette_cancel", "", CFGFLAG_SERVER, ConBrainTeeRouletteCancel, this, "Cancel the active roulette round and refund wagers");
+	Console()->Register("roulette_podkrutka_round", "i[number]", CFGFLAG_SERVER, ConBrainTeeRouletteForceResult, this, "Force the next roulette result once (0-36)");
+	Console()->Register("braintee_money_give", "s[login] s[amount]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeGiveMoney, this, "Give 64-bit money to BrainTee account");
+	Console()->Register("braintee_give_money", "s[login] s[amount]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeGiveMoney, this, "Give 64-bit money to BrainTee account");
+	Console()->Register("braintee_set_money", "s[login] s[amount]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeSetMoney, this, "Set 64-bit BrainTee account money");
 	Console()->Register("braintee_give_rubles", "s[login] i[amount]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeGiveRubles, this, "Give DDubles to BrainTee account");
 	Console()->Register("braintee_set_rubles", "s[login] i[amount]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeSetRubles, this, "Set BrainTee account DDubles");
 	Console()->Register("braintee_give_door_tokens", "s[login] i[amount]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeGiveDoorTokens, this, "Give enemy-door tokens to BrainTee account");
-	Console()->Register("braintee_give_moderator", "s[login]", CFGFLAG_SERVER, ConBrainTeeGiveModerator, this, "Grant moderator role to BrainTee account");
-	Console()->Register("status", "i[player id]", CFGFLAG_SERVER, ConBrainTeeStatus, this, "Show account login and client version");
+	Console()->Register("braintee_give_moderator", "r[login or player name]", CFGFLAG_SERVER, ConBrainTeeGiveModerator, this, "Grant moderator role to BrainTee account");
+	Console()->Register("status", "?i[player id]", CFGFLAG_SERVER, ConBrainTeeStatus, this, "List all players with IP, account and client version, or show one player");
+	Console()->Register("braintee_antibot_status", "", CFGFLAG_SERVER, ConBrainTeeAntiBotStatus, this, "Show shared BrainTee BotGuard state");
+	Console()->Register("braintee_antibot_unbanip", "s[ip]", CFGFLAG_SERVER, ConBrainTeeAntiBotUnbanIp, this, "Remove an IP from shared BotGuard and network bans");
 	Console()->Register("braintee_set_base", "v[id] i[base_id]", CFGFLAG_SERVER | CMDFLAG_TEST, ConBrainTeeSetBase, this, "Assign base to player");
 	Console()->Register("braintee_role", "s[login] s[none|moderator|headadmin]", CFGFLAG_SERVER, ConBrainTeeRole, this, "Set persistent RCON role for a BrainTee account");
-	Console()->Register("braintee_account_delete", "s[login]", CFGFLAG_SERVER, ConBrainTeeAccountDelete, this, "Delete BrainTee account");
-	Console()->Register("braintee_account_zavodskiy_settings", "s[login]", CFGFLAG_SERVER, ConBrainTeeAccountFactoryReset, this, "Reset all BrainTee account gameplay stats");
-	Console()->Register("braintee_account_clearbase", "s[login]", CFGFLAG_SERVER, ConBrainTeeAccountClearBase, this, "Clear BrainTee account base");
+	Console()->Register("braintee_account_delete", "r[login or player name]", CFGFLAG_SERVER, ConBrainTeeAccountDelete, this, "Delete BrainTee account");
+	Console()->Register("braintee_account_zavodskiy_settings", "r[login or player name]", CFGFLAG_SERVER, ConBrainTeeAccountFactoryReset, this, "Reset all BrainTee account gameplay stats");
+	Console()->Register("braintee_account_clearbase", "r[login or player name]", CFGFLAG_SERVER, ConBrainTeeAccountClearBase, this, "Clear BrainTee account base");
 	Console()->Register("braintee_account_givevip", "s[login] i[days]", CFGFLAG_SERVER, ConBrainTeeAccountGiveVip, this, "Grant VIP for a number of days");
-	Console()->Register("braintee_account_info", "s[login]", CFGFLAG_SERVER, ConBrainTeeAccountInfo, this, "Show BrainTee account information");
-	Console()->Register("braintee_account_edit", "s[login] s[field] i[value]", CFGFLAG_SERVER, ConBrainTeeAccountEdit, this, "Edit balance, rubles, rebirths or tutorial_stage");
+	Console()->Register("braintee_account_info", "r[login or player name]", CFGFLAG_SERVER, ConBrainTeeAccountInfo, this, "Show BrainTee account information");
+	Console()->Register("braintee_account_edit", "s[login] s[field] s[value]", CFGFLAG_SERVER, ConBrainTeeAccountEdit, this, "Edit balance, rubles, rebirths or tutorial_stage");
+	Console()->Register("braintee_account_forcechangepassword", "s[login] s[new password]", CFGFLAG_SERVER | CFGFLAG_NONTEEHISTORIC, ConBrainTeeAccountForceChangePassword, this, "Force an account password change and invalidate its sessions");
+	Console()->Register("braintee_account_forcechangepin", "s[login] s[4 digit pin]", CFGFLAG_SERVER | CFGFLAG_NONTEEHISTORIC, ConBrainTeeAccountForceChangePin, this, "Set or replace an account PIN");
 	Console()->Register("braintee_set_rub", "s[login] i[amount]", CFGFLAG_SERVER, ConBrainTeeSetRubles, this, "Set account rubles");
-	Console()->Register("braintee_givebraintee_onbase", "s[login] s[id_brainrot]", CFGFLAG_SERVER, ConBrainTeeGiveOnBase, this, "Give a purchased BrainTee on an account base");
+	Console()->Register("braintee_givebraintee_onbase", "s[login] s[id_brainrot] ?s[mutation]", CFGFLAG_SERVER, ConBrainTeeGiveOnBase, this, "Give a BrainTee on an account base");
+	Console()->Register("braintee_give_onbase", "s[login] s[id_brainrot] ?s[mutation]", CFGFLAG_SERVER, ConBrainTeeGiveOnBase, this, "Give a BrainTee on an account base");
+	Console()->Register("braintee_server_luck", "i[multiplier] i[minutes]", CFGFLAG_SERVER, ConBrainTeeServerLuck, this, "Activate luck only on this server");
 	Console()->Register("braintee_adminabuse_lucky_server", "i[multiplier] i[minutes]", CFGFLAG_SERVER, ConBrainTeeAdminAbuseLuckyServer, this, "Activate server luck multiplier");
 	Console()->Register("jail", "v[id] ?i[hours] ?r[reason]", CFGFLAG_SERVER, ConBrainTeeJail, this, "Jail an IP for one hour by default");
 	Console()->Register("unjail", "v[id]", CFGFLAG_SERVER, ConBrainTeeUnjail, this, "Release player from jail");
@@ -5206,7 +5664,7 @@ void CGameContext::RegisterChatCommands()
 	Console()->Register("dnd", "?i['0'|'1']", CFGFLAG_CHAT | CFGFLAG_SERVER | CFGFLAG_NONTEEHISTORIC, ConDND, this, "Toggle Do Not Disturb (no chat and server messages)");
 	Console()->Register("whispers", "?i['0'|'1']", CFGFLAG_CHAT | CFGFLAG_SERVER | CFGFLAG_NONTEEHISTORIC, ConWhispers, this, "Toggle receiving whispers");
 	Console()->Register("mapinfo", "?r[map]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConMapInfo, this, "Show info about the map with name r gives (current map by default)");
-	Console()->Register("timeout", "?s[code]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeTimeout, this, "Set timeout protection code s");
+	Console()->Register("timeout", "?s[code]", CFGFLAG_CHAT | CFGFLAG_SERVER | CFGFLAG_NONTEEHISTORIC, ConBrainTeeTimeout, this, "Set timeout protection code s");
 	Console()->Register("practice", "?i['0'|'1']", CFGFLAG_CHAT | CFGFLAG_SERVER, ConPractice, this, "Enable cheats for your current team's run, but you can't earn a rank");
 	Console()->Register("unpractice", "", CFGFLAG_CHAT | CFGFLAG_SERVER | CMDFLAG_PRACTICE, ConUnPractice, this, "Kills team and disables practice mode");
 	Console()->Register("practicecmdlist", "", CFGFLAG_CHAT | CFGFLAG_SERVER, ConPracticeCmdList, this, "List all commands that are available in practice mode");
@@ -5295,14 +5753,22 @@ void CGameContext::RegisterChatCommands()
 
         if(!g_Config.m_SvBrainTeeLobby)
         {
-        Console()->Register("register", "s[login] s[password]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeRegister, this, "Register a BrainTee account");
-        Console()->Register("login", "s[login] s[password]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeLogin, this, "Login to BrainTee account");
+	Console()->Register("register", "s[login] s[password]", CFGFLAG_CHAT | CFGFLAG_SERVER | CFGFLAG_NONTEEHISTORIC, ConBrainTeeRegister, this, "Register a BrainTee account");
+	Console()->Register("login", "s[login] s[password]", CFGFLAG_CHAT | CFGFLAG_SERVER | CFGFLAG_NONTEEHISTORIC, ConBrainTeeLogin, this, "Login to BrainTee account");
+	Console()->Register("pin", "s[4 digit pin]", CFGFLAG_CHAT | CFGFLAG_SERVER | CFGFLAG_NONTEEHISTORIC, ConBrainTeePin, this, "Set your immutable BrainTee account PIN");
+	Console()->Register("changepassword", "s[old password] s[new password] s[pin]", CFGFLAG_CHAT | CFGFLAG_SERVER | CFGFLAG_NONTEEHISTORIC, ConBrainTeeChangePassword, this, "Change your BrainTee account password with PIN confirmation");
+	Console()->Register("cp", "s[old password] s[new password] s[pin]", CFGFLAG_CHAT | CFGFLAG_SERVER | CFGFLAG_NONTEEHISTORIC, ConBrainTeeChangePassword, this, "Change your BrainTee account password with PIN confirmation");
         Console()->Register("logout", "", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeLogout, this, "Logout from a BrainTee account after 10 seconds");
+        Console()->Register("bet", "", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeBet, this, "Arm a BrainTee roulette wager on RUS-3");
         Console()->Register("money", "", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeMoney, this, "Show your balance");
+        Console()->Register("acc", "", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeMoney, this, "Show your BrainTee account");
+        Console()->Register("top5cash", "", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeTopCash, this, "Show the five richest BrainTee accounts");
+        Console()->Register("top5income", "", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeTopIncome, this, "Show the five highest-income BrainTee bases");
         Console()->Register("team_add", "r[player name]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeTeamAdd, this, "Invite player to your team");
         Console()->Register("team_accept", "", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeTeamAccept, this, "Accept the latest team invite");
         Console()->Register("team_decline", "?r[player name]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeTeamDecline, this, "Decline team invite");
         Console()->Register("team_del", "r[player name]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeTeamDel, this, "Remove player from your team");
+        Console()->Register("team_kick", "r[player name]", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeTeamDel, this, "Remove player from your team");
         Console()->Register("team_leave", "", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeTeamLeave, this, "Leave your team");
         Console()->Register("home", "", CFGFLAG_CHAT | CFGFLAG_SERVER, ConBrainTeeHome, this, "Toggle respawn between spawn and base");
         }
@@ -5319,6 +5785,10 @@ void CGameContext::OnInit(const void *pPersistentData)
 	m_pEngine = Kernel()->RequestInterface<IEngine>();
 	m_pStorage = Kernel()->RequestInterface<IStorage>();
 	m_pAntibot = Kernel()->RequestInterface<IAntibot>();
+	m_Mutes.InitShared(m_pStorage);
+	m_VoteMutes.InitShared(m_pStorage);
+	m_BrainTeeDiscordLogger.Init(this, Kernel()->RequestInterface<IHttp>());
+	m_BrainTeeAntiBot.Init(this);
 	m_World.SetGameServer(this);
 	m_Events.SetGameServer(this);
 
@@ -5982,8 +6452,9 @@ void CGameContext::OnSnap(int ClientId, bool GlobalSnap, bool RecordingDemo)
 	if(m_BrainTeeManager.Registry().IsLoaded())
 		m_BrainTeeManager.Mount()->Snap(m_BrainTeeManager, ClientId);
 	if(m_BrainTeeManager.Registry().IsLoaded())
-		m_BrainTeeManager.SnapBaseOwners(ClientId);
+	m_BrainTeeManager.SnapBaseOwners(ClientId);
 	m_BrainTeeManager.SnapTutorial(ClientId);
+	m_BrainTeeManager.SnapRoulette(ClientId);
 	if(g_Config.m_SvBrainTeeLobby)
 		m_BrainTeeLobby.Snap(ClientId);
 

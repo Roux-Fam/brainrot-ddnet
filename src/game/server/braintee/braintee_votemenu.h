@@ -45,6 +45,7 @@ enum EBrainTeeShopSubPage
 	SUB_SHOP_WEAPON_BURBULATOR,
 	SUB_SHOP_MISC_TRANSFER,
 	SUB_SHOP_DONATE,
+	SUB_SHOP_DONATE_VIP_SERVER,
 	SUB_SHOP_DONATE_VIP,
 	SUB_SHOP_DONATE_LUCK,
 	SUB_SHOP_DONATE_MODERATOR,
@@ -67,7 +68,7 @@ class CBrainTeeVoteMenu
 		int m_Page = PAGE_MAIN;
 		int m_ShopSubPage = SUB_SHOP_MENU;
 		bool m_LoggedIn = false;
-		int m_Balance = 0;
+		int64_t m_Balance = 0;
 		int m_Rebirths = 0;
 		bool m_RebirthConfirm = false;
 		int m_BaseTimerUpgradeLevel = 0;

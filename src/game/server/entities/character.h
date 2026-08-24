@@ -41,6 +41,7 @@ class CCharacter : public CEntity
 
 public:
 	CCharacter(CGameWorld *pWorld, CNetObj_PlayerInput LastInput);
+	~CCharacter() override;
 
 	void Reset() override;
 	void Destroy() override;
@@ -329,6 +330,7 @@ public:
 	std::array<std::optional<int>, VacuumWeapon::MAX_PARTICLES> m_aVacuumParticleSnapIds{};
 	std::array<std::optional<int>, SWAP_HAMMER_MARKER_POINTS> m_aSwapHammerMarkerSnapIds{};
 
+	void ReleaseCustomSnapIds();
 	void ProcessVacuumSuction(vec2 Direction);
 	CCharacter *FindTelekinesisTarget(vec2 CursorPos);
 	void ReleaseTelekinesisVictim();
@@ -342,6 +344,9 @@ public:
 	void StopVacuumPull();
 	bool IsVacuumPosFree(vec2 Pos);
 	bool IsVacuumPathClear(vec2 From, vec2 To);
+	bool IsVacuumRestrictedPos(vec2 Pos);
+	bool IsVacuumStepAllowed(vec2 From, vec2 To);
+	bool ClipMovementAtClosedBaseDoor(vec2 From, vec2 *pTo, vec2 *pVel);
 	bool VacuumMoveTowards(vec2 Target, float MaxStep);
 	void FixVacuumTileStuck();
 	bool TryVacuumPlace(vec2 NewPos);

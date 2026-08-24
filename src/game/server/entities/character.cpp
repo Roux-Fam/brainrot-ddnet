@@ -326,7 +326,18 @@ public:
 	{
 		if(NetworkClipped(SnappingClient, m_Pos)) return;
 		const CSnapContext Context(GameServer()->GetClientVersion(SnappingClient), Server()->IsSixup(SnappingClient), SnappingClient);
-		for(int i = 0; i < BurbulatorWeapon::VISUAL_SEGMENTS; i++) { const float A = 2.0f * pi * i / BurbulatorWeapon::VISUAL_SEGMENTS, B = 2.0f * pi * (i + 1) / BurbulatorWeapon::VISUAL_SEGMENTS; const vec2 From = m_Pos + vec2(std::cos(A), std::sin(A)) * BurbulatorWeapon::RADIUS, To = m_Pos + vec2(std::cos(B), std::sin(B)) * BurbulatorWeapon::RADIUS; GameServer()->SnapLaserObject(Context, *m_aSnapIds[i], To, From, Server()->Tick(), m_Owner, LASERTYPE_GUN, 0, -1); }
+		for(int i = 0; i < BurbulatorWeapon::VISUAL_SEGMENTS; i++)
+		{
+			if(!m_aSnapIds[i].has_value())
+				continue;
+			const float A = 2.0f * pi * i / BurbulatorWeapon::VISUAL_SEGMENTS;
+			const float B = 2.0f * pi * (i + 1) / BurbulatorWeapon::VISUAL_SEGMENTS;
+			const vec2 From = m_Pos + vec2(std::cos(A), std::sin(A)) * BurbulatorWeapon::RADIUS;
+			const vec2 To = m_Pos + vec2(std::cos(B), std::sin(B)) * BurbulatorWeapon::RADIUS;
+			GameServer()->SnapLaserObject(
+				Context, m_aSnapIds[i].value(), To, From,
+				Server()->Tick(), m_Owner, LASERTYPE_GUN, 0, -1);
+		}
 	}
 };
 
@@ -356,6 +367,11 @@ CCharacter::CCharacter(CGameWorld *pWorld, CNetObj_PlayerInput LastInput) :
 		SnapId = Server()->SnapNewId();
 	for(auto &SnapId : m_aSwapHammerMarkerSnapIds)
 		SnapId = Server()->SnapNewId();
+}
+
+CCharacter::~CCharacter()
+{
+	ReleaseCustomSnapIds();
 }
 
 void CCharacter::Reset()
@@ -398,20 +414,20 @@ bool CCharacter::Spawn(CPlayer *pPlayer, vec2 Pos)
 	m_VacuumCollisionDisabledByHold = false;
 	m_VacuumChangedCollision = false;
 	m_VacuumCaptureStartTick = -1;
-	m_VacuumCooldownUntilTick = -1;
+	m_VacuumCooldownUntilTick = pPlayer->m_VacuumCooldownUntilTick;
 	m_VacuumLastParticleTick = 0;
 	m_VacuumParticleCount = 0;
 	m_VacuumAimDirection = vec2(1.0f, 0.0f);
-	m_GorgoneCooldownUntilTick = -1;
+	m_GorgoneCooldownUntilTick = pPlayer->m_GorgoneCooldownUntilTick;
 	m_GorgoneCooldownNoticeTick = -1;
-	m_BurbulatorCooldownUntilTick = -1;
+	m_BurbulatorCooldownUntilTick = pPlayer->m_BurbulatorCooldownUntilTick;
 	m_BurbulatorCooldownNoticeTick = -1;
-	m_TelekinesisCooldownUntilTick = -1;
+	m_TelekinesisCooldownUntilTick = pPlayer->m_TelekinesisCooldownUntilTick;
 	m_TelekinesisCooldownNoticeTick = -1;
 	m_TelekinesisVictimId = -1;
 	m_TelekinesisHasCursorPos = false;
 	SyncGunWeaponGot();
-	m_SwapHammerCooldownUntilTick = -1;
+	m_SwapHammerCooldownUntilTick = pPlayer->m_SwapHammerCooldownUntilTick;
 	m_SwapHammerCooldownNoticeTick = -1;
 	m_SlowEffectUntilTick = -1;
 	m_CustomWeaponBroadcastState = 0;
@@ -492,7 +508,7 @@ bool CCharacter::Spawn(CPlayer *pPlayer, vec2 Pos)
 	return true;
 }
 
-void CCharacter::Destroy()
+void CCharacter::ReleaseCustomSnapIds()
 {
 	for(auto &SnapId : m_aVacuumParticleSnapIds)
 	{
@@ -510,6 +526,11 @@ void CCharacter::Destroy()
 			SnapId.reset();
 		}
 	}
+}
+
+void CCharacter::Destroy()
+{
+	ReleaseCustomSnapIds();
 	if(m_pSpiderCompanion)
 	{
 		m_pSpiderCompanion->Reset();
@@ -1489,7 +1510,9 @@ void CCharacter::FireWeapon()
 
 		CEntity *apEnts[MAX_CLIENTS];
 		int Hits = 0;
-		if(GameServer()->BrainTeeManager()->TryDropMountedBrainTee(this))
+		if(GameServer()->BrainTeeManager()->OnRouletteHammerFire(this, CursorWorld))
+			Hits++;
+		else if(GameServer()->BrainTeeManager()->TryDropMountedBrainTee(this))
 			Hits++;
 		int Num = GameServer()->m_World.FindEntities(ProjStartPos, GetProximityRadius() * 0.5f, apEnts,
 			MAX_CLIENTS, CGameWorld::ENTTYPE_CHARACTER);
@@ -2094,14 +2117,25 @@ void CCharacter::TickDeferred()
 	if(m_VacuumHolderId >= 0)
 	{
 		CCharacter *pHolder = GameServer()->GetPlayerChar(m_VacuumHolderId);
-		if(pHolder && pHolder->m_VacuumVictimId == m_pPlayer->GetCid())
+		if(pHolder && pHolder->IsAlive() && pHolder->m_VacuumVictimId == m_pPlayer->GetCid())
 			pHolder->HoldVacuumVictim(pHolder->GetVacuumDirection(false));
+		else
+			ResetVacuumHeldState(nullptr, false);
+	}
+	if(m_VacuumPulledById >= 0 && !m_VacuumLaunched)
+	{
+		CCharacter *pPuller = GameServer()->GetPlayerChar(m_VacuumPulledById);
+		if(!pPuller || !pPuller->IsAlive() || !pPuller->IsVacuumActive())
+			StopVacuumPull();
 	}
 	const bool VacuumControlled = m_VacuumHolderId >= 0 || (m_VacuumPulledById >= 0 && !m_VacuumLaunched);
 	if(VacuumControlled)
 		m_Core.m_Vel = vec2(0.0f, 0.0f);
 	else
+	{
 		m_Core.Move();
+		ClipMovementAtClosedBaseDoor(StartPos, &m_Core.m_Pos, &m_Core.m_Vel);
+	}
 	bool StuckAfterMove = Collision()->TestBox(m_Core.m_Pos, CCharacterCore::PhysicalSizeVec2());
 	m_Core.Quantize();
 	bool StuckAfterQuant = Collision()->TestBox(m_Core.m_Pos, CCharacterCore::PhysicalSizeVec2());
@@ -2244,6 +2278,15 @@ void CCharacter::StopRecording()
 
 void CCharacter::Die(int Killer, int Weapon, bool SendKillMsg)
 {
+	ReleaseVacuumVictim(false);
+	ReleaseVacuumPullEffects();
+
+	m_pPlayer->m_VacuumCooldownUntilTick = m_VacuumCooldownUntilTick;
+	m_pPlayer->m_GorgoneCooldownUntilTick = m_GorgoneCooldownUntilTick;
+	m_pPlayer->m_TelekinesisCooldownUntilTick = m_TelekinesisCooldownUntilTick;
+	m_pPlayer->m_SwapHammerCooldownUntilTick = m_SwapHammerCooldownUntilTick;
+	m_pPlayer->m_BurbulatorCooldownUntilTick = m_BurbulatorCooldownUntilTick;
+
 	if(Killer != WEAPON_GAME && m_SetSavePos[RESCUEMODE_AUTO])
 		GetPlayer()->m_LastDeath = m_RescueTee[RESCUEMODE_AUTO];
 	StopRecording();
@@ -4106,7 +4149,8 @@ void CCharacter::ProcessVacuumSuction(vec2 Direction)
 		const float Dist = length(ToMouth);
 		if(Dist <= CaptureDist)
 		{
-			if(!IsVacuumPathClear(m_Pos, Mouth) || !IsVacuumPosFree(Mouth) || !IsVacuumPathClear(pTarget->m_Pos, Mouth))
+			if(!IsVacuumPathClear(m_Pos, Mouth) || !IsVacuumPosFree(Mouth) || !IsVacuumPathClear(pTarget->m_Pos, Mouth) ||
+				!pTarget->IsVacuumStepAllowed(pTarget->m_Pos, Mouth))
 				continue;
 
 			m_VacuumVictimId = pTarget->GetPlayer()->GetCid();
@@ -4121,6 +4165,10 @@ void CCharacter::ProcessVacuumSuction(vec2 Direction)
 			continue;
 
 		if(!pTarget->IsVacuumPathClear(pTarget->m_Pos, Mouth))
+			continue;
+
+		const vec2 PullStep = pTarget->m_Pos + normalize(ToMouth) * std::min(VacuumWeapon::PULL_SPEED, Dist);
+		if(!pTarget->IsVacuumStepAllowed(pTarget->m_Pos, PullStep))
 			continue;
 
 		pTarget->EnableVacuumPassThrough();
@@ -4194,6 +4242,112 @@ bool CCharacter::IsVacuumPathClear(vec2 From, vec2 To)
 	return !Collision()->IntersectLine(From, To, nullptr, nullptr);
 }
 
+bool CCharacter::IsVacuumRestrictedPos(vec2 Pos)
+{
+	CBrainTeeManager *pManager = GameServer()->BrainTeeManager();
+	if(!pManager || !pManager->Bases())
+		return false;
+
+	CBrainTeeBaseManager *pBases = pManager->Bases();
+	if(pBases->FindBaseIdAtSell(Pos) >= 0)
+		return true;
+
+	const int DoorBaseId = pBases->FindBaseIdAtDoor(Pos);
+	if(DoorBaseId < 0 || !pBases->IsDoorClosed(DoorBaseId))
+		return false;
+
+	const SBrainTeeAccount *pAccount = pManager->Accounts()->GetByClient(m_pPlayer->GetCid());
+	return !pAccount || !pBases->CanUseBase(DoorBaseId, pAccount->m_aLogin);
+}
+
+bool CCharacter::IsVacuumStepAllowed(vec2 From, vec2 To)
+{
+	if(Collision()->IntersectLine(From, To, nullptr, nullptr))
+		return false;
+
+	const float Dist = distance(From, To);
+	const int Steps = std::max(1, (int)std::ceil(Dist / 4.0f));
+	for(int Step = 1; Step <= Steps; Step++)
+	{
+		const vec2 CheckPos = mix(From, To, Step / (float)Steps);
+		if(Collision()->TestBox(CheckPos, CCharacterCore::PhysicalSizeVec2()) || IsVacuumRestrictedPos(CheckPos))
+			return false;
+	}
+	return true;
+}
+
+bool CCharacter::ClipMovementAtClosedBaseDoor(vec2 From, vec2 *pTo, vec2 *pVel)
+{
+	if(!pTo || !pVel || absolute(pTo->x - From.x) < 0.001f || m_Core.m_Super || Team() == TEAM_SUPER)
+		return false;
+
+	CBrainTeeManager *pManager = GameServer()->BrainTeeManager();
+	if(!pManager || !pManager->Bases() || !pManager->Accounts())
+		return false;
+	if(pManager->Accounts()->IsVanished(m_pPlayer->GetCid()))
+		return false;
+
+	CBrainTeeBaseManager *pBases = pManager->Bases();
+	const SBrainTeeAccount *pAccount = pManager->Accounts()->GetByClient(m_pPlayer->GetCid());
+	const char *pLogin = pAccount ? pAccount->m_aLogin : nullptr;
+	const vec2 CharacterSize = CCharacterCore::PhysicalSizeVec2();
+	const float HalfWidth = CharacterSize.x * 0.5f;
+	const float HalfHeight = CharacterSize.y * 0.5f;
+	const float DeltaX = pTo->x - From.x;
+	const float DeltaY = pTo->y - From.y;
+
+	float BestTime = 2.0f;
+	float BestBoundaryX = 0.0f;
+	for(int BaseId = 0; BaseId < pBases->NumBases(); BaseId++)
+	{
+		const SBrainTeeBase *pBase = pBases->GetBase(BaseId);
+		if(!pBase || !pBase->m_HasDoor || !pBases->IsDoorClosed(BaseId))
+			continue;
+		if(pLogin && pBases->CanUseBase(BaseId, pLogin))
+			continue;
+
+		const float DoorX = pBase->m_DoorColumnX * 32.0f + 16.0f;
+		float BoundaryX;
+		float HitTime;
+		if(DeltaX > 0.0f)
+		{
+			if(From.x >= DoorX)
+				continue;
+			BoundaryX = DoorX - HalfWidth;
+			if(pTo->x <= BoundaryX)
+				continue;
+			HitTime = From.x < BoundaryX ? (BoundaryX - From.x) / DeltaX : 0.0f;
+		}
+		else
+		{
+			if(From.x <= DoorX)
+				continue;
+			BoundaryX = DoorX + HalfWidth;
+			if(pTo->x >= BoundaryX)
+				continue;
+			HitTime = From.x > BoundaryX ? (BoundaryX - From.x) / DeltaX : 0.0f;
+		}
+
+		HitTime = std::clamp(HitTime, 0.0f, 1.0f);
+		const float HitY = From.y + DeltaY * HitTime;
+		if(HitY + HalfHeight < pBase->m_DoorBlockMinY || HitY - HalfHeight > pBase->m_DoorBlockMaxY)
+			continue;
+		if(HitTime < BestTime)
+		{
+			BestTime = HitTime;
+			BestBoundaryX = BoundaryX;
+		}
+	}
+
+	if(BestTime > 1.0f)
+		return false;
+
+	pTo->x = BestBoundaryX;
+	pVel->x = 0.0f;
+	m_Core.m_Colliding = DeltaX > 0.0f ? 1 : 2;
+	return true;
+}
+
 bool CCharacter::VacuumMoveTowards(vec2 Target, float MaxStep)
 {
 	vec2 ToTarget = Target - m_Pos;
@@ -4208,7 +4362,7 @@ bool CCharacter::VacuumMoveTowards(vec2 Target, float MaxStep)
 	Collision()->MoveBox(&NewPos, &Vel, CCharacterCore::PhysicalSizeVec2(),
 		vec2(pTuning->m_GroundElasticityX, pTuning->m_GroundElasticityY), &Grounded);
 
-	if(!IsVacuumPosFree(NewPos))
+	if(!IsVacuumPosFree(NewPos) || !IsVacuumStepAllowed(m_Pos, NewPos))
 		return false;
 
 	m_Pos = NewPos;
@@ -4350,7 +4504,8 @@ bool CCharacter::PlaceVacuumHoldVictim(CCharacter *pVictim, vec2 Direction)
 		return false;
 
 	const vec2 HoldPos = VacuumWeapon::MouthPos(m_Pos, Direction, GetProximityRadius());
-	if(!IsVacuumPathClear(m_Pos, HoldPos) || !IsVacuumPosFree(HoldPos) || !IsVacuumPathClear(pVictim->m_Pos, HoldPos))
+	if(!IsVacuumPathClear(m_Pos, HoldPos) || !IsVacuumPosFree(HoldPos) || !IsVacuumPathClear(pVictim->m_Pos, HoldPos) ||
+		!pVictim->IsVacuumStepAllowed(pVictim->m_Pos, HoldPos))
 		return false;
 
 	pVictim->ReleaseHook();
@@ -4380,6 +4535,11 @@ void CCharacter::LaunchVacuumVictim(vec2 Direction)
 	pVictim->ResetVacuumHeldState(this, false);
 
 	const vec2 SpawnPos = VacuumWeapon::LaunchPos(m_Pos, Direction, GetProximityRadius());
+	if(!pVictim->IsVacuumStepAllowed(pVictim->m_Pos, SpawnPos))
+	{
+		StartVacuumCooldown();
+		return;
+	}
 	pVictim->m_Pos = SpawnPos;
 	pVictim->m_Core.m_Pos = SpawnPos;
 	pVictim->m_PrevPos = SpawnPos;

@@ -2955,10 +2955,14 @@ if(SERVER)
     # tidy-alphabetical-start
     braintee/braintee_account.cpp
     braintee/braintee_account.h
+    braintee/braintee_antibot.cpp
+    braintee/braintee_antibot.h
     braintee/braintee_base.cpp
     braintee/braintee_base.h
     braintee/braintee_definition.h
     braintee/braintee_debug.h
+    braintee/braintee_discord_logger.cpp
+    braintee/braintee_discord_logger.h
     braintee/braintee_entity.cpp
     braintee/braintee_entity.h
     braintee/braintee_lobby.cpp
@@ -2971,6 +2975,8 @@ if(SERVER)
     braintee/braintee_rarity.h
     braintee/braintee_registry.cpp
     braintee/braintee_registry.h
+    braintee/braintee_roulette.cpp
+    braintee/braintee_roulette.h
     braintee/braintee_spawner.cpp
     braintee/braintee_spawner.h
     braintee/braintee_tiles.cpp

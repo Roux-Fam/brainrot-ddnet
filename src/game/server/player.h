@@ -190,6 +190,11 @@ public:
 	bool m_SpecTeam;
 	bool m_NinjaJetpack;
 	bool m_HasHeliCompanion = false;
+	int m_VacuumCooldownUntilTick = -1;
+	int m_GorgoneCooldownUntilTick = -1;
+	int m_TelekinesisCooldownUntilTick = -1;
+	int m_SwapHammerCooldownUntilTick = -1;
+	int m_BurbulatorCooldownUntilTick = -1;
 
 	// camera info is used sparingly for converting aim target to absolute world coordinates
 	class CCameraInfo

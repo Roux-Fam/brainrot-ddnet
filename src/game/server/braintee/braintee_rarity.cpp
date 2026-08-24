@@ -19,6 +19,7 @@ const char *BrainTeeRarityToString(EBrainTeeRarity Rarity)
 	case EBrainTeeRarity::MYTHIC: return "Mythic";
 	case EBrainTeeRarity::BRAINROT_GOD: return "Brainrot God";
 	case EBrainTeeRarity::SECRET: return "Secret";
+	case EBrainTeeRarity::OG: return "OG";
 	default: return "Common";
 	}
 }
@@ -35,34 +36,37 @@ const char *BrainTeeRarityShort(EBrainTeeRarity Rarity)
 	case EBrainTeeRarity::MYTHIC: return "My";
 	case EBrainTeeRarity::BRAINROT_GOD: return "Gd";
 	case EBrainTeeRarity::SECRET: return "Sc";
+	case EBrainTeeRarity::OG: return "OG";
 	default: return "Cm";
 	}
 }
 
-void BrainTeeFormatClan(char *pBuf, int BufSize, EBrainTeeRarity Rarity, int Cost, int IncomePerSecond)
+void BrainTeeFormatClan(char *pBuf, int BufSize, EBrainTeeRarity Rarity, int64_t Cost, int64_t IncomePerSecond)
 {
 	(void)Rarity;
-	auto FormatCompact = [](int Value, char *pOut, int OutSize) {
-		static const char *const s_apSuffixes[] = {"", "k", "M", "B"};
-		long long Compact = std::max(0, Value);
-		long long Divisor = 1;
+	auto FormatCompact = [](int64_t Value, char *pOut, int OutSize) {
+		static const char *const s_apSuffixes[] = {"", "k", "M", "B", "T", "Q", "E"};
+		const uint64_t Positive = Value > 0 ? static_cast<uint64_t>(Value) : 0;
+		uint64_t Divisor = 1;
 		int Suffix = 0;
-		while(Suffix < 3 && Compact >= 1000)
+		while(Suffix + 1 < (int)std::size(s_apSuffixes) && Positive / Divisor >= 1000)
 		{
 			Divisor *= 1000;
-			Compact = (std::max(0, Value) + Divisor / 2) / Divisor;
 			Suffix++;
 		}
-		if(Compact >= 1000 && Suffix < 3)
+		uint64_t Compact = Positive / Divisor;
+		if(Positive % Divisor >= (Divisor + 1) / 2)
+			Compact++;
+		if(Compact >= 1000 && Suffix + 1 < (int)std::size(s_apSuffixes))
 		{
-			Compact = (Compact + 500) / 1000;
+			Compact = 1;
 			Suffix++;
 		}
-		str_format(pOut, OutSize, "%lld%s", Compact, s_apSuffixes[Suffix]);
+		str_format(pOut, OutSize, "%llu%s", (unsigned long long)Compact, s_apSuffixes[Suffix]);
 	};
 
-	char aCost[8];
-	char aIncome[8];
+	char aCost[16];
+	char aIncome[16];
 	FormatCompact(Cost, aCost, sizeof(aCost));
 	FormatCompact(IncomePerSecond, aIncome, sizeof(aIncome));
 	str_format(pBuf, BufSize, "%s %s/s", aCost, aIncome);
@@ -113,6 +117,8 @@ bool BrainTeeRarityFromString(const char *pStr, EBrainTeeRarity &RarityOut)
 		RarityOut = EBrainTeeRarity::BRAINROT_GOD;
 	else if(str_comp_nocase(pStr, "Secret") == 0)
 		RarityOut = EBrainTeeRarity::SECRET;
+	else if(str_comp_nocase(pStr, "OG") == 0)
+		RarityOut = EBrainTeeRarity::OG;
 	else
 		return false;
 

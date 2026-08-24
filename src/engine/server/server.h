@@ -24,6 +24,8 @@
 
 #include <memory>
 #include <optional>
+#include <set>
+#include <string>
 #include <vector>
 
 #if defined(CONF_UPNP)
@@ -38,21 +40,39 @@ class CPacker;
 class IEngine;
 class IEngineHttp;
 class ILogger;
+struct sqlite3;
 
 class CServerBan : public CNetBan
 {
-	class CServer *m_pServer;
+	class CServer *m_pServer = nullptr;
+	sqlite3 *m_pSharedDatabase = nullptr;
+	int64_t m_LastSharedSync = 0;
+	bool m_ApplyingSharedState = false;
+	std::set<std::string> m_SharedBanKeys;
 
 	template<class T>
 	int BanExt(T *pBanPool, const typename T::CDataType *pData, int Seconds, const char *pReason, bool VerbatimReason);
+	bool OpenSharedDatabase(class IStorage *pStorage);
+	void CloseSharedDatabase();
+	void SyncSharedBans(bool Force = false);
+	void PersistSharedAddr(const NETADDR &Addr, const CBanInfo &Info);
+	void PersistSharedRange(const CNetRange &Range, const CBanInfo &Info);
+	void DeleteSharedAddr(const NETADDR &Addr);
+	void DeleteSharedRange(const CNetRange &Range);
 
 public:
+	~CServerBan() override;
 	class CServer *Server() const { return m_pServer; }
 
 	void InitServerBan(class IConsole *pConsole, class IStorage *pStorage, class CServer *pServer);
+	void Update() override;
 
 	int BanAddr(const NETADDR *pAddr, int Seconds, const char *pReason, bool VerbatimReason) override;
 	int BanRange(const CNetRange *pRange, int Seconds, const char *pReason) override;
+	int UnbanByAddr(const NETADDR *pAddr) override;
+	int UnbanByRange(const CNetRange *pRange) override;
+	int UnbanByIndex(int Index) override;
+	void UnbanAll() override;
 
 	static void ConBanExt(class IConsole::IResult *pResult, void *pUser);
 	static void ConBanRegion(class IConsole::IResult *pResult, void *pUser);

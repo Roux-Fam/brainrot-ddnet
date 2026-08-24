@@ -18,16 +18,29 @@ bool CBrainTeeRegistry::ParseDefinition(const json_value *pObject, SBrainTeeDefi
 	const json_value *pId = json_object_get(pObject, "id");
 	if(!pId || pId->type != json_string)
 		return false;
-	str_copy(DefOut.m_aId, json_string_get(pId));
+	const char *pIdValue = json_string_get(pId);
+	if(!pIdValue[0] || str_length(pIdValue) >= (int)sizeof(DefOut.m_aId) || !str_utf8_check(pIdValue) ||
+		str_find(pIdValue, "..") || str_find(pIdValue, "/") || str_find(pIdValue, "\\"))
+		return false;
+	str_copy(DefOut.m_aId, pIdValue);
 
 	const json_value *pName = json_object_get(pObject, "name");
 	if(!pName || pName->type != json_string)
 		return false;
-	str_copy(DefOut.m_aName, json_string_get(pName));
+	const char *pNameValue = json_string_get(pName);
+	if(!pNameValue[0] || str_length(pNameValue) >= (int)sizeof(DefOut.m_aName) || !str_utf8_check(pNameValue))
+		return false;
+	str_copy(DefOut.m_aName, pNameValue);
 
 	const json_value *pSkin = json_object_get(pObject, "skin");
 	if(pSkin && pSkin->type == json_string)
-		str_copy(DefOut.m_aSkin, json_string_get(pSkin));
+	{
+		const char *pSkinValue = json_string_get(pSkin);
+		if(!pSkinValue[0] || str_length(pSkinValue) >= (int)sizeof(DefOut.m_aSkin) || !str_utf8_check(pSkinValue) ||
+			str_find(pSkinValue, "..") || str_find(pSkinValue, "/") || str_find(pSkinValue, "\\"))
+			return false;
+		str_copy(DefOut.m_aSkin, pSkinValue);
+	}
 
 	DefOut.m_UseCustomColor = true;
 
@@ -52,11 +65,11 @@ bool CBrainTeeRegistry::ParseDefinition(const json_value *pObject, SBrainTeeDefi
 
 	const json_value *pCost = json_object_get(pObject, "cost");
 	if(pCost && pCost->type == json_integer)
-		DefOut.m_Cost = std::max(0, (int)json_int_get(pCost));
+		DefOut.m_Cost = std::max<int64_t>(0, json_int64_get(pCost));
 
 	const json_value *pIncome = json_object_get(pObject, "income_per_second");
 	if(pIncome && pIncome->type == json_integer)
-		DefOut.m_IncomePerSecond = std::max(0, (int)json_int_get(pIncome));
+		DefOut.m_IncomePerSecond = std::max<int64_t>(0, json_int64_get(pIncome));
 
 	const json_value *pSpawnChance = json_object_get(pObject, "spawn_chance_percent");
 	if(pSpawnChance && pSpawnChance->type == json_integer)
@@ -73,9 +86,11 @@ bool CBrainTeeRegistry::Load(IStorage *pStorage, const char *pPath)
 {
 	Clear();
 
-	if(!pPath[0])
+	static constexpr const char *pAllowedPath = "braintee/braintees.json";
+	static constexpr unsigned MAX_CONFIG_SIZE = 8 * 1024 * 1024;
+	if(!pStorage || !pPath || str_comp(pPath, pAllowedPath) != 0)
 	{
-		log_error("braintee", "braintee config path is empty");
+		log_error("braintee", "refusing non-whitelisted braintee config path");
 		return false;
 	}
 
@@ -84,6 +99,12 @@ bool CBrainTeeRegistry::Load(IStorage *pStorage, const char *pPath)
 	if(!pStorage->ReadFile(pPath, IStorage::TYPE_ALL, &pFileData, &FileSize))
 	{
 		log_error("braintee", "failed to open '%s'", pPath);
+		return false;
+	}
+	if(FileSize == 0 || FileSize > MAX_CONFIG_SIZE)
+	{
+		free(pFileData);
+		log_error("braintee", "refusing braintee config with invalid size: %u bytes", FileSize);
 		return false;
 	}
 
@@ -118,11 +139,18 @@ bool CBrainTeeRegistry::Load(IStorage *pStorage, const char *pPath)
 		log_error("braintee", "'braintees' array missing in '%s'", pPath);
 		return false;
 	}
+	if(json_array_length(pBrainTees) > 4096)
+	{
+		json_value_free(pRoot);
+		log_error("braintee", "braintee config contains too many definitions");
+		return false;
+	}
 
 	for(int i = 0; i < json_array_length(pBrainTees); i++)
 	{
 		SBrainTeeDefinition Def;
-		if(ParseDefinition(json_array_get(pBrainTees, i), Def))
+		if(ParseDefinition(json_array_get(pBrainTees, i), Def) &&
+			std::none_of(m_vDefinitions.begin(), m_vDefinitions.end(), [&](const SBrainTeeDefinition &Existing) { return str_comp(Existing.m_aId, Def.m_aId) == 0; }))
 			m_vDefinitions.push_back(Def);
 	}
 

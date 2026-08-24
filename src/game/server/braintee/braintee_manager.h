@@ -5,6 +5,7 @@
 #include "braintee_base.h"
 #include "braintee_mount.h"
 #include "braintee_registry.h"
+#include "braintee_roulette.h"
 #include "braintee_spawner.h"
 #include "braintee_tiles.h"
 
@@ -26,6 +27,8 @@ class CBrainTeeEntity;
 
 class CBrainTeeManager
 {
+	friend class CBrainTeeRoulette;
+
 	static constexpr int VIRTUAL_CLIENT_ID_FIRST = SERVER_MAX_CLIENTS;
 	static constexpr int VIRTUAL_CLIENT_ID_COUNT = MAX_CLIENTS - SERVER_MAX_CLIENTS;
 	static constexpr int SPAWN_INTERVAL_SECONDS = 5;
@@ -51,6 +54,7 @@ class CBrainTeeManager
 		char m_aLogin[64] = "";
 		char m_aIp[48] = "";
 		char m_aTimeoutHash[SHA256_MAXSTRSIZE] = "";
+		char m_aNameHash[SHA256_MAXSTRSIZE] = "";
 		char m_aReason[128] = "Причина не указана";
 	};
 
@@ -60,6 +64,7 @@ class CBrainTeeManager
 	CBrainTeeAccountManager m_Accounts;
 	CBrainTeeBaseManager m_Bases;
 	CBrainTeeMount m_Mount;
+	CBrainTeeRoulette m_Roulette;
 	std::vector<CBrainTeeEntity *> m_vpEntities;
 	std::vector<SSpawnPoint> m_vSpawnPoints;
 	std::vector<vec2> m_vJailSpawns;
@@ -67,6 +72,7 @@ class CBrainTeeManager
 	int m_aClientJailRecord[SERVER_MAX_CLIENTS] = {};
 	bool m_aClientJailApplied[SERVER_MAX_CLIENTS] = {};
 	int m_LastJailBroadcastTick = 0;
+	bool m_PreparingMapShutdown = false;
 	std::unordered_map<int, int> m_MapTiles;
 	std::unordered_map<int, int> m_BaseOwnerVirtualIds;
 	int m_MapTileWidth = 0;
@@ -76,6 +82,8 @@ class CBrainTeeManager
 	int m_LastGlobalHardRollTick = 0;
 	int m_LastGuaranteedGodSpawnTick = 0;
 	int m_LastPersistTick = 0;
+	int m_LastDupeDetectionTick = 0;
+	std::unordered_map<std::string, int> m_DupeLogUntilTick;
 	std::unordered_set<std::string> m_CompleteBaseInventories;
 	int m_LuckMultiplier = 1;
 	int64_t m_LuckUntil = 0;
@@ -112,6 +120,7 @@ class CBrainTeeManager
 	bool LoadBaseBrainTees(const char *pOwnerLogin, int BaseId);
 	bool SpawnSavedBrainTee(const SBrainTeeSavedSlot &Slot, int BaseId, const char *pOwnerLogin);
 	void ProcessPeriodicPersist();
+	void ProcessDupeDetection();
 	void ProcessLogouts();
 	void ProcessServerLuck();
 	void ProcessVanish();
@@ -163,6 +172,7 @@ class CBrainTeeManager
 	void CollectMoneyOnHit(CCharacter *pPlayer, CBrainTeeEntity *pEntity);
 	void ProcessCarryDrop(int ClientId);
 	void ProcessStolenReturns();
+	void RewardInterruptedStealOnDisconnect(int OwnerClientId);
 	void ProcessHoverInfo();
 	void ProcessClaimedRelease();
 	void ProcessClaimedPlacement();
@@ -286,7 +296,7 @@ public:
 	bool ToggleAdminCustomWeaponCooldown(int ClientId, std::string &ErrorOut);
 	bool SetBaseForClient(int ClientId, int BaseId);
 	bool ClearBaseForAccount(const char *pLogin);
-	bool GiveBrainTeeOnBase(const char *pLogin, const char *pDefinitionId, std::string &ErrorOut);
+	bool GiveBrainTeeOnBase(const char *pLogin, const char *pDefinitionId, EBrainTeeMutation Mutation, std::string &ErrorOut);
 	bool PlaceCarriedAt(int ClientId, int BaseId, int SlotIndex);
 	void ReleaseVirtualClientId(int ClientId);
 
@@ -296,6 +306,11 @@ public:
 	void Tick();
 	void OnPlayerDeath(int ClientId);
 	bool RequestLogout(int ClientId, std::string &ErrorOut);
+	bool StartRouletteSelection(int ClientId, std::string &ErrorOut);
+	bool OnRouletteHammerFire(CCharacter *pPlayer, vec2 TargetPos);
+	std::string RouletteStatus() const;
+	bool CancelRoulette(std::string &MessageOut);
+	bool ForceRouletteResult(int Result, std::string &MessageOut);
 	void OnPlayerLogout(int ClientId);
 	void OnPlayerDisconnect(int ClientId);
 	void OnTimeoutCode(int ClientId, const char *pTimeoutCode);
@@ -303,6 +318,7 @@ public:
 	void OnPlayerEnter(int ClientId);
 	void SnapTutorial(int ClientId);
 	void SnapMutationEffects(int SnappingClient);
+	void SnapRoulette(int SnappingClient);
 	void OnEntityDestroyed(CBrainTeeEntity *pEntity);
 	void SnapBaseOwners(int SnappingClient);
 	void OnPlayerHooked(int ClientId, int HookedId);

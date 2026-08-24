@@ -6,6 +6,99 @@
 #include <base/time.h>
 
 #include <engine/shared/config.h>
+#include <engine/storage.h>
+
+#include <sqlite3.h>
+
+namespace
+{
+static constexpr const char *SHARED_PUNISHMENTS_DATABASE = "braintee_punishments.sqlite3";
+
+class CSqliteStatement
+{
+	sqlite3_stmt *m_pStatement = nullptr;
+
+public:
+	~CSqliteStatement()
+	{
+		if(m_pStatement)
+			sqlite3_finalize(m_pStatement);
+	}
+
+	sqlite3_stmt **Out() { return &m_pStatement; }
+	sqlite3_stmt *Get() const { return m_pStatement; }
+};
+
+bool SqlExec(sqlite3 *pDatabase, const char *pSql, const char *pAction)
+{
+	char *pError = nullptr;
+	const int Result = sqlite3_exec(pDatabase, pSql, nullptr, nullptr, &pError);
+	if(Result == SQLITE_OK)
+		return true;
+	log_error("shared_punishments", "failed to %s: %s", pAction, pError ? pError : sqlite3_errmsg(pDatabase));
+	sqlite3_free(pError);
+	return false;
+}
+
+bool Prepare(sqlite3 *pDatabase, const char *pSql, CSqliteStatement &Statement)
+{
+	if(sqlite3_prepare_v2(pDatabase, pSql, -1, Statement.Out(), nullptr) == SQLITE_OK)
+		return true;
+	log_error("shared_punishments", "failed to prepare mute query: %s", sqlite3_errmsg(pDatabase));
+	return false;
+}
+
+void AddressString(const NETADDR &Addr, char *pBuffer, int BufferSize)
+{
+	NETADDR KeyAddr = Addr;
+	KeyAddr.port = 0;
+	net_addr_str(&KeyAddr, pBuffer, BufferSize, false);
+}
+}
+
+class CSharedMuteDatabase
+{
+	sqlite3 *m_pDatabase = nullptr;
+
+public:
+	explicit CSharedMuteDatabase(const char *pPath)
+	{
+		if(sqlite3_open_v2(pPath, &m_pDatabase, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nullptr) != SQLITE_OK)
+		{
+			log_error("shared_punishments", "failed to open '%s': %s", pPath, m_pDatabase ? sqlite3_errmsg(m_pDatabase) : "unknown error");
+			if(m_pDatabase)
+				sqlite3_close(m_pDatabase);
+			m_pDatabase = nullptr;
+			return;
+		}
+		sqlite3_busy_timeout(m_pDatabase, 1000);
+		SqlExec(m_pDatabase, "PRAGMA journal_mode=WAL;", "enable WAL");
+		SqlExec(m_pDatabase, "PRAGMA synchronous=NORMAL;", "set synchronous mode");
+		if(!SqlExec(m_pDatabase,
+			   "CREATE TABLE IF NOT EXISTS shared_mutes ("
+			   " kind TEXT NOT NULL, address TEXT NOT NULL, expires INTEGER NOT NULL,"
+			   " reason TEXT NOT NULL, client_name TEXT NOT NULL,"
+			   " name_known INTEGER NOT NULL, initial_delay INTEGER NOT NULL,"
+			   " PRIMARY KEY(kind,address)"
+			   ");"
+			   "CREATE INDEX IF NOT EXISTS idx_shared_mutes_expiry ON shared_mutes(expires);",
+			   "create mute schema"))
+		{
+			sqlite3_close(m_pDatabase);
+			m_pDatabase = nullptr;
+			return;
+		}
+		sqlite3_busy_timeout(m_pDatabase, 250);
+	}
+
+	~CSharedMuteDatabase()
+	{
+		if(m_pDatabase)
+			sqlite3_close(m_pDatabase);
+	}
+
+	sqlite3 *Handle() const { return m_pDatabase; }
+};
 
 static NETADDR KeyAddress(NETADDR Addr)
 {
@@ -29,6 +122,118 @@ int CMute::SecondsLeft() const
 CMutes::CMutes(const char *pSystemName) :
 	m_pSystemName(pSystemName)
 {
+}
+
+void CMutes::InitShared(IStorage *pStorage)
+{
+	if(!pStorage)
+		return;
+	char aPath[IO_MAX_PATH_LENGTH];
+	pStorage->GetCompletePath(IStorage::TYPE_SAVE, SHARED_PUNISHMENTS_DATABASE, aPath, sizeof(aPath));
+	m_pSharedDatabase = std::make_shared<CSharedMuteDatabase>(aPath);
+	for(const auto &[Addr, Mute] : m_Mutes)
+		PersistMute(Addr, Mute);
+	m_LastSharedSync = 0;
+	SyncShared(true);
+}
+
+void CMutes::PersistMute(const NETADDR &Addr, const CMute &Mute)
+{
+	if(!m_pSharedDatabase || !m_pSharedDatabase->Handle())
+		return;
+	CSqliteStatement Statement;
+	if(!Prepare(m_pSharedDatabase->Handle(),
+		   "INSERT INTO shared_mutes(kind,address,expires,reason,client_name,name_known,initial_delay)"
+		   " VALUES(?1,?2,?3,?4,?5,?6,?7)"
+		   " ON CONFLICT(kind,address) DO UPDATE SET"
+		   " reason=CASE WHEN excluded.expires>=shared_mutes.expires THEN excluded.reason ELSE shared_mutes.reason END,"
+		   " client_name=CASE WHEN excluded.expires>=shared_mutes.expires THEN excluded.client_name ELSE shared_mutes.client_name END,"
+		   " name_known=CASE WHEN excluded.expires>=shared_mutes.expires THEN excluded.name_known ELSE shared_mutes.name_known END,"
+		   " initial_delay=CASE WHEN excluded.expires>=shared_mutes.expires THEN excluded.initial_delay ELSE shared_mutes.initial_delay END,"
+		   " expires=MAX(shared_mutes.expires,excluded.expires)",
+		   Statement))
+		return;
+	char aAddress[NETADDR_MAXSTRSIZE];
+	AddressString(Addr, aAddress, sizeof(aAddress));
+	sqlite3_bind_text(Statement.Get(), 1, m_pSystemName, -1, SQLITE_TRANSIENT);
+	sqlite3_bind_text(Statement.Get(), 2, aAddress, -1, SQLITE_TRANSIENT);
+	sqlite3_bind_int64(Statement.Get(), 3, Mute.m_Expire);
+	sqlite3_bind_text(Statement.Get(), 4, Mute.m_aReason, -1, SQLITE_TRANSIENT);
+	sqlite3_bind_text(Statement.Get(), 5, Mute.m_aClientName, -1, SQLITE_TRANSIENT);
+	sqlite3_bind_int(Statement.Get(), 6, Mute.m_NameKnown ? 1 : 0);
+	sqlite3_bind_int(Statement.Get(), 7, Mute.m_InitialDelay ? 1 : 0);
+	if(sqlite3_step(Statement.Get()) != SQLITE_DONE)
+		log_warn("shared_punishments", "failed to persist %s mute: %s", m_pSystemName, sqlite3_errmsg(m_pSharedDatabase->Handle()));
+}
+
+void CMutes::DeleteSharedMute(const NETADDR &Addr)
+{
+	if(!m_pSharedDatabase || !m_pSharedDatabase->Handle())
+		return;
+	CSqliteStatement Statement;
+	if(!Prepare(m_pSharedDatabase->Handle(), "DELETE FROM shared_mutes WHERE kind=?1 AND address=?2", Statement))
+		return;
+	char aAddress[NETADDR_MAXSTRSIZE];
+	AddressString(Addr, aAddress, sizeof(aAddress));
+	sqlite3_bind_text(Statement.Get(), 1, m_pSystemName, -1, SQLITE_TRANSIENT);
+	sqlite3_bind_text(Statement.Get(), 2, aAddress, -1, SQLITE_TRANSIENT);
+	if(sqlite3_step(Statement.Get()) != SQLITE_DONE)
+		log_warn("shared_punishments", "failed to delete %s mute: %s", m_pSystemName, sqlite3_errmsg(m_pSharedDatabase->Handle()));
+}
+
+void CMutes::SyncShared(bool Force)
+{
+	if(!m_pSharedDatabase || !m_pSharedDatabase->Handle())
+		return;
+	const int64_t Now = time_timestamp();
+	if(!Force && m_LastSharedSync == Now)
+		return;
+	m_LastSharedSync = Now;
+
+	CSqliteStatement Statement;
+	if(!Prepare(m_pSharedDatabase->Handle(),
+		   "SELECT address,expires,reason,client_name,name_known,initial_delay"
+		   " FROM shared_mutes WHERE kind=?1 AND expires>?2",
+		   Statement))
+		return;
+	sqlite3_bind_text(Statement.Get(), 1, m_pSystemName, -1, SQLITE_TRANSIENT);
+	sqlite3_bind_int64(Statement.Get(), 2, Now);
+
+	std::map<NETADDR, CMute> SharedMutes;
+	int StepResult;
+	while((StepResult = sqlite3_step(Statement.Get())) == SQLITE_ROW)
+	{
+		const unsigned char *pAddress = sqlite3_column_text(Statement.Get(), 0);
+		if(!pAddress)
+			continue;
+		NETADDR Addr;
+		if(net_addr_from_str(&Addr, (const char *)pAddress) != 0)
+			continue;
+		CMute Mute{};
+		Mute.m_Initialized = true;
+		Mute.m_Expire = sqlite3_column_int64(Statement.Get(), 1);
+		const unsigned char *pReason = sqlite3_column_text(Statement.Get(), 2);
+		const unsigned char *pClientName = sqlite3_column_text(Statement.Get(), 3);
+		str_copy(Mute.m_aReason, pReason ? (const char *)pReason : "");
+		str_copy(Mute.m_aClientName, pClientName ? (const char *)pClientName : "");
+		Mute.m_NameKnown = sqlite3_column_int(Statement.Get(), 4) != 0;
+		Mute.m_InitialDelay = sqlite3_column_int(Statement.Get(), 5) != 0;
+		SharedMutes[KeyAddress(Addr)] = Mute;
+	}
+	if(StepResult != SQLITE_DONE)
+	{
+		log_warn("shared_punishments", "failed to load %s mutes: %s", m_pSystemName, sqlite3_errmsg(m_pSharedDatabase->Handle()));
+		return;
+	}
+	m_Mutes = std::move(SharedMutes);
+
+	CSqliteStatement Cleanup;
+	if(Prepare(m_pSharedDatabase->Handle(), "DELETE FROM shared_mutes WHERE kind=?1 AND expires<=?2", Cleanup))
+	{
+		sqlite3_bind_text(Cleanup.Get(), 1, m_pSystemName, -1, SQLITE_TRANSIENT);
+		sqlite3_bind_int64(Cleanup.Get(), 2, Now);
+		sqlite3_step(Cleanup.Get());
+	}
 }
 
 bool CMutes::Mute(const NETADDR *pAddr, int Seconds, const char *pReason, const char *pClientName, bool InitialDelay)
@@ -59,6 +264,7 @@ bool CMutes::Mute(const NETADDR *pAddr, int Seconds, const char *pReason, const 
 			Mute.m_NameKnown = false;
 		}
 
+		PersistMute(KeyAddress(*pAddr), Mute);
 		return true;
 	}
 	if(Expire > Mute.m_Expire)
@@ -67,6 +273,7 @@ bool CMutes::Mute(const NETADDR *pAddr, int Seconds, const char *pReason, const 
 		str_copy(Mute.m_aReason, pReason);
 		Mute.m_InitialDelay = InitialDelay;
 	}
+	PersistMute(KeyAddress(*pAddr), Mute);
 	return true;
 }
 
@@ -84,6 +291,7 @@ void CMutes::UnmuteIndex(int Index)
 		log_info(m_pSystemName, "Unmuted: '%s' (<{%s}>)", It->second.m_aClientName, aAddrString);
 	else
 		log_info(m_pSystemName, "Unmuted: (unknown) (<{%s}>)", aAddrString);
+	DeleteSharedMute(It->first);
 	m_Mutes.erase(It);
 }
 
@@ -102,6 +310,7 @@ void CMutes::UnmuteAddr(const NETADDR *pAddr)
 		log_info(m_pSystemName, "Unmuted: '%s' (<{%s}>)", It->second.m_aClientName, aAddrString);
 	else
 		log_info(m_pSystemName, "Unmuted: (unknown) (<{%s}>)", aAddrString);
+	DeleteSharedMute(KeyAddr);
 	m_Mutes.erase(It);
 }
 
@@ -121,6 +330,7 @@ std::optional<CMute> CMutes::IsMuted(const NETADDR *pAddr, bool RespectInitialDe
 
 void CMutes::UnmuteExpired()
 {
+	SyncShared();
 	const int64_t Now = time_timestamp();
 	for(auto It = m_Mutes.begin(); It != m_Mutes.end();)
 	{

@@ -27,14 +27,14 @@ struct SBrainTeeSavedSlot
 	int m_SlotIndex = -1;
 	bool m_Purchased = false;
 	EBrainTeeMutation m_Mutation = EBrainTeeMutation::NONE;
-	int m_StoredBalance = 0;
+	int64_t m_StoredBalance = 0;
 };
 
 struct SBrainTeeAccount
 {
 	char m_aLogin[64] = "";
 	char m_aPasswordHash[128] = "";
-	int m_Balance = 0;
+	int64_t m_Balance = 0;
 	int m_Rubles = 0;
 	int64_t m_VipUntil = 0;
 	int64_t m_OfflineIncomeSince = 0;
@@ -105,14 +105,20 @@ class CBrainTeeAccountManager
 	std::unordered_map<int, std::vector<SBrainTeeTeamInvite>> m_PendingInvites;
 	std::unordered_map<std::string, SBrainTeeAccount> m_LastSavedAccounts;
 	std::unordered_map<int, std::string> m_ClientSessionTokens;
+	std::unordered_map<int, int64_t> m_ClientLoginAttemptTimes;
 	IStorage *m_pStorage = nullptr;
 	sqlite3 *m_pDatabase = nullptr;
 	int64_t m_LastSessionHeartbeat = 0;
 	int64_t m_LastAccountRefresh = 0;
 	int64_t m_LastDatabaseBackup = 0;
+	int64_t m_LastPublicPasswordKdf = 0;
 	char m_aServerSessionId[64] = "";
 
-	void HashPassword(const char *pPassword, char *pOut, int OutSize) const;
+	bool HashPassword(const char *pPassword, char *pOut, int OutSize) const;
+	bool VerifyPassword(const char *pPassword, const char *pStoredHash) const;
+	bool HashPin(const char *pPin, char *pOut, int OutSize) const;
+	bool VerifyPin(const char *pPin, const char *pStoredHash) const;
+	void UpgradePasswordHash(const char *pLogin, const char *pPassword);
 	bool SaveToDisk();
 	bool LoadLegacyJson();
 	bool OpenDatabase();
@@ -126,6 +132,8 @@ class CBrainTeeAccountManager
 	void ClearCachedBaseOwnership(const char *pLogin);
 	bool ReadAccountValue(const char *pLogin, const char *pName, int &Value) const;
 	bool ChangeAccountValue(const char *pLogin, const char *pName, int Amount, bool SetValue, bool RequireFunds, bool ClampToZero, int &NewValue);
+	bool ReadBalanceValue(const char *pLogin, int64_t &Value) const;
+	bool ChangeBalanceValue(const char *pLogin, int64_t Amount, bool SetValue, bool RequireFunds, int64_t &NewValue);
 	bool GetDatabaseTeamLeader(const char *pMemberLogin, char *pOwnerLogin, int OwnerLoginSize) const;
 	bool DatabaseAreTeammates(const char *pLoginA, const char *pLoginB) const;
 	bool AddDatabaseTeamMember(const char *pOwnerLogin, const char *pMemberLogin);
@@ -146,6 +154,10 @@ public:
 
 	bool Register(const char *pLogin, const char *pPassword, std::string &ErrorOut);
 	bool Login(int ClientId, const char *pLogin, const char *pPassword, std::string &ErrorOut);
+	bool SetPin(int ClientId, const char *pPin, std::string &ErrorOut);
+	bool ChangePassword(int ClientId, const char *pOldPassword, const char *pNewPassword, const char *pPin, std::string &ErrorOut);
+	bool ForceChangePassword(const char *pLogin, const char *pNewPassword, std::string &ErrorOut);
+	bool ForceChangePin(const char *pLogin, const char *pNewPin, std::string &ErrorOut);
 	bool TryAutoLogin(int ClientId, const NETADDR *pAddr, const char *pTimeoutCode);
 	bool UpdateSessionCredentials(int ClientId, const NETADDR *pAddr, const char *pTimeoutCode);
 	void ProcessDuplicateSessions(class IServer *pServer);
@@ -156,12 +168,13 @@ public:
 	SBrainTeeAccount *GetByClient(int ClientId);
 	const SBrainTeeAccount *GetByLogin(const char *pLogin) const;
 	SBrainTeeAccount *GetByLogin(const char *pLogin);
+	bool GetLeaderboardSnapshot(std::vector<SBrainTeeAccount> &AccountsOut) const;
 
 	bool IsLoggedIn(int ClientId) const;
-	int Balance(int ClientId) const;
-	bool AddBalance(const char *pLogin, int Amount);
-	bool SetBalance(const char *pLogin, int Amount);
-	bool SpendBalance(const char *pLogin, int Amount);
+	int64_t Balance(int ClientId) const;
+	bool AddBalance(const char *pLogin, int64_t Amount);
+	bool SetBalance(const char *pLogin, int64_t Amount);
+	bool SpendBalance(const char *pLogin, int64_t Amount);
 	bool PerformRebirth(const char *pLogin, int Cost, int MaxRebirths, std::string &ErrorOut);
 	bool AddRubles(const char *pLogin, int Amount);
 	bool SetRubles(const char *pLogin, int Amount);
@@ -173,9 +186,9 @@ public:
 	bool AddDoorTokens(const char *pLogin, int Amount);
 	bool SpendDoorToken(const char *pLogin);
 	bool SetDoorTokenEnabled(const char *pLogin, bool Enabled);
-	bool Transfer(const char *pFromLogin, const char *pToLogin, int Amount, std::string &ErrorOut);
+	bool Transfer(const char *pFromLogin, const char *pToLogin, int64_t Amount, std::string &ErrorOut);
 	bool SetBase(const char *pLogin, int BaseId);
-	bool ClearBaseOwnership(const char *pLogin);
+	bool ClearBaseOwnership(const char *pLogin, bool Force = false);
 	bool DeleteAccount(const char *pLogin);
 	bool ResetToFactorySettings(const char *pLogin);
 	bool SetSavedBaseBrainTees(const char *pLogin, const std::vector<SBrainTeeSavedSlot> &Slots);

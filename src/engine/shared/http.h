@@ -83,6 +83,8 @@ class CHttpRequest : public IHttpRequest
 	}
 
 	char m_aUrl[256] = {0};
+	bool m_LogUrl = true;
+	const char *UrlForLog() const { return m_LogUrl ? m_aUrl : "<redacted>"; }
 
 	void *m_pHeaders = nullptr;
 	unsigned char *m_pBody = nullptr;
@@ -167,6 +169,7 @@ public:
 	void SkipByFileTime(bool SkipByFileTime) { m_SkipByFileTime = SkipByFileTime; }
 	void MaxResponseSize(int64_t MaxResponseSize) { m_MaxResponseSize = MaxResponseSize; }
 	void LogProgress(HTTPLOG LogProgress) { m_LogProgress = LogProgress; }
+	void LogUrl(bool LogUrl) { m_LogUrl = LogUrl; }
 	void IpResolve(IPRESOLVE IpResolve) { m_IpResolve = IpResolve; }
 	void FailOnErrorStatus(bool FailOnErrorStatus) { m_FailOnErrorStatus = FailOnErrorStatus; }
 	// Download to memory only. Get the result via `Result*`.

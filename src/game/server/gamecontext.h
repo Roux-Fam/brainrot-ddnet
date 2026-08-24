@@ -9,6 +9,8 @@
 
 #include <base/types.h>
 
+#include "braintee/braintee_antibot.h"
+#include "braintee/braintee_discord_logger.h"
 #include "braintee/braintee_lobby.h"
 #include "braintee/braintee_manager.h"
 #include "braintee/braintee_votemenu.h"
@@ -62,6 +64,7 @@ class IGameController;
 class IMap;
 class IEngine;
 class IStorage;
+class CSharedMuteDatabase;
 struct CAntibotRoundData;
 struct CScoreRandomMapResult;
 struct CScorePlayerResult;
@@ -101,6 +104,7 @@ class CMutes
 public:
 	CMutes(const char *pSystemName);
 
+	void InitShared(IStorage *pStorage);
 	bool Mute(const NETADDR *pAddr, int Seconds, const char *pReason, const char *pClientName, bool InitialDelay);
 	void UnmuteIndex(int Index);
 	void UnmuteAddr(const NETADDR *pAddr);
@@ -111,6 +115,12 @@ public:
 private:
 	const char *m_pSystemName;
 	std::map<NETADDR, CMute> m_Mutes;
+	std::shared_ptr<CSharedMuteDatabase> m_pSharedDatabase;
+	int64_t m_LastSharedSync = 0;
+
+	void PersistMute(const NETADDR &Addr, const CMute &Mute);
+	void DeleteSharedMute(const NETADDR &Addr);
+	void SyncShared(bool Force = false);
 };
 
 class CGameContext : public IGameServer
@@ -245,6 +255,8 @@ public:
 	IGameController *m_pController;
 	CBrainTeeManager m_BrainTeeManager;
 	CBrainTeeLobby m_BrainTeeLobby;
+	CBrainTeeDiscordLogger m_BrainTeeDiscordLogger;
+	CBrainTeeAntiBot m_BrainTeeAntiBot;
 	bool m_BrainTeeShutdownPending = false;
 	CGameWorld m_World;
 	CBrainTeeVoteMenu m_BrainTeeVoteMenu;
@@ -628,6 +640,9 @@ private:
 	static void ConBrainTeeHardSpawn(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeAdminSpawn(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeClearMap(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeRouletteStatus(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeRouletteCancel(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeRouletteForceResult(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeGiveMoney(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeSetMoney(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeGiveRubles(IConsole::IResult *pResult, void *pUserData);
@@ -635,6 +650,8 @@ private:
 	static void ConBrainTeeGiveDoorTokens(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeGiveModerator(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeStatus(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeAntiBotStatus(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeAntiBotUnbanIp(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeSetBase(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeRole(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeAccountDelete(IConsole::IResult *pResult, void *pUserData);
@@ -643,7 +660,10 @@ private:
 	static void ConBrainTeeAccountGiveVip(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeAccountInfo(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeAccountEdit(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeAccountForceChangePassword(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeAccountForceChangePin(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeGiveOnBase(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeServerLuck(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeAdminAbuseLuckyServer(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeJail(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeUnjail(IConsole::IResult *pResult, void *pUserData);
@@ -657,9 +677,14 @@ private:
 
 	static void ConBrainTeeRegister(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeLogin(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeePin(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeChangePassword(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeLogout(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeBet(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeePay(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeMoney(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeTopCash(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeTopIncome(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeTeamAdd(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeTeamAccept(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeTeamDecline(IConsole::IResult *pResult, void *pUserData);
@@ -721,6 +746,7 @@ public:
 	CScore *Score() { return m_pScore; }
 	CBrainTeeManager *BrainTeeManager() { return &m_BrainTeeManager; }
 	CBrainTeeLobby *BrainTeeLobby() { return &m_BrainTeeLobby; }
+	CBrainTeeDiscordLogger *BrainTeeDiscordLogger() { return &m_BrainTeeDiscordLogger; }
 	void ClearVotes(int ClientId);
 
 	enum

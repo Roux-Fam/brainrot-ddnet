@@ -219,7 +219,10 @@ void SStringConfigVariable::CommandCallback(IConsole::IResult *pResult, void *pU
 	else
 	{
 		char aBuf[1024];
-		str_format(aBuf, sizeof(aBuf), "Value: %s", pData->m_pStr);
+		if(pData->m_Flags & CFGFLAG_NONTEEHISTORIC)
+			str_copy(aBuf, "Value: [REDACTED]", sizeof(aBuf));
+		else
+			str_format(aBuf, sizeof(aBuf), "Value: %s", pData->m_pStr);
 		pData->m_pConsole->Print(IConsole::OUTPUT_LEVEL_STANDARD, "config", aBuf);
 	}
 }

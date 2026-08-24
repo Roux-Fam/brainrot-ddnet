@@ -123,6 +123,11 @@ void CPlayer::Reset()
 	m_TuneZone = 0;
 	m_TuneZoneOld = m_TuneZone;
 	m_Halloween = false;
+	m_VacuumCooldownUntilTick = -1;
+	m_GorgoneCooldownUntilTick = -1;
+	m_TelekinesisCooldownUntilTick = -1;
+	m_SwapHammerCooldownUntilTick = -1;
+	m_BurbulatorCooldownUntilTick = -1;
 	m_FirstPacket = true;
 
 	m_SendVoteIndex = -1;

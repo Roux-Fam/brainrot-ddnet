@@ -59,13 +59,14 @@ private:
 	EAbandonReason m_AbandonReason;
 	int m_SpawnTick;
 	int m_HammerHits;
+	int m_HammerClientId;
 	int m_LastHammerTick;
 	int m_UnpinHammerHits;
 	int m_LastUnpinHammerTick;
 	int m_UnpinReadyTick;
 	bool m_ClaimedSolo;
 	int m_ClaimFreezeStartTick;
-	int m_StoredBalance;
+	int64_t m_StoredBalance;
 	int m_IncomeTenthsRemainder = 0;
 	int m_SellImmuneUntilTick = -1;
 	std::array<std::optional<int>, BRAINTEE_MUTATION_PARTICLE_POINTS> m_aMutationSnapIds{};
@@ -93,8 +94,8 @@ public:
 
 	const SBrainTeeDefinition &Definition() const { return m_Definition; }
 	int DefinitionIndex() const { return m_DefinitionIndex; }
-	int EffectiveIncome() const { return m_Definition.EffectiveIncome(m_Mutation); }
-	int EffectiveCost() const { return m_Definition.EffectiveCost(m_Mutation); }
+	int64_t EffectiveIncome() const { return m_Definition.EffectiveIncome(m_Mutation); }
+	int64_t EffectiveCost() const { return m_Definition.EffectiveCost(m_Mutation); }
 	int VirtualClientId() const { return m_VirtualClientId; }
 	CCharacterCore &Core() { return m_Core; }
 
@@ -112,17 +113,18 @@ public:
 	EAbandonReason AbandonReason() const { return m_AbandonReason; }
 	int SpawnTick() const { return m_SpawnTick; }
 	int HammerHits() const { return m_HammerHits; }
+	int HammerClientId() const { return m_HammerClientId; }
 	int UnpinHammerHits() const { return m_UnpinHammerHits; }
 	int LastHammerTick() const { return m_LastHammerTick; }
 	int UnpinReadyTick() const { return m_UnpinReadyTick; }
 	int ClaimFreezeStartTick() const { return m_ClaimFreezeStartTick; }
-	int StoredBalance() const { return m_StoredBalance; }
+	int64_t StoredBalance() const { return m_StoredBalance; }
 	bool IsMarkedForDestroy() const { return m_MarkedForDestroy; }
 
-	void AddStoredIncome(int Amount);
-	void AddStoredIncomeTenths(int AmountTenths);
-	int TakeStoredBalance();
-	int TakeStoredBalanceAmount(int MaxAmount);
+	void AddStoredIncome(int64_t Amount);
+	void AddStoredIncomeTenths(int64_t AmountTenths);
+	int64_t TakeStoredBalance();
+	int64_t TakeStoredBalanceAmount(int64_t MaxAmount);
 
 	void ScheduleDestroy() { m_MarkedForDestroy = true; }
 	void UnregisterWorldCore();
@@ -131,7 +133,7 @@ public:
 	void AddVelocity(vec2 Force);
 	void SetRawVelocity(vec2 Vel);
 	void ApplyShotgunImpulse(vec2 FromPos, float Strength);
-	void RegisterHammerHit(int CurrentTick);
+	void RegisterHammerHit(int ClientId, int CurrentTick);
 	void RegisterUnpinHit(int CurrentTick);
 	void ResetHammerHits();
 	void ResetUnpinHits();
