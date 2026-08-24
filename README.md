@@ -1,6 +1,6 @@
 # brainrot-ddnet
 
-Форк DDNet-сервера с игровым режимом **BrainTee / Brainrot**.
+Форк DDNet-сервера с игровым режимом **StealTee / Brainrot**.
 
 Игроки покупают, крадут и защищают брейнротов, ставят их на базу, получают
 монеты, используют магазин, кастомные оружия и аккаунты.
@@ -57,20 +57,20 @@ build/DDNet-Server
 Создайте конфиг, например `data/myServerconfig.cfg`:
 
 ```cfg
-sv_name "BrainTee Server"
+sv_name "StealTee Server"
 sv_map "steal a braintee"
 sv_port 8303
 sv_register 0
 sv_rcon_password "change_me"
-sv_braintee_file "braintee/braintees.json"
+sv_braintee_file "stealtee/stealtees.json"
 ```
 
 Важные файлы:
 
 | Путь | Назначение |
 | --- | --- |
-| `data/braintee/braintees.json` | Брейнроты, цены, доход и веса спавна |
-| `data/braintee/braintee.cfg.example` | Пример BrainTee-конфига и заметки по тайлам |
+| `data/stealtee/stealtees.json` | Брейнроты, цены, доход и веса спавна |
+| `data/stealtee/stealtee.cfg.example` | Пример StealTee-конфига и заметки по тайлам |
 | `data/maps/steal a braintee.map` | Основная карта режима |
 | `data/autoexec_server.cfg` | Конфиг, который сервер выполняет автоматически |
 
@@ -196,12 +196,12 @@ ninja
 Для VS Code подготовлены задачи CMake: кнопка **Build** собирает Release, а
 кнопка запуска стартует `DDNet-Server` с `myServerconfig.cfg`.
 
-## Данные BrainTee
+## Данные StealTee
 
 Главный файл с брейнротами:
 
 ```text
-data/braintee/braintees.json
+data/stealtee/stealtees.json
 ```
 
 Пример структуры:
@@ -259,7 +259,7 @@ braintee_reload
 
 ## RCON-команды
 
-Полезные команды BrainTee:
+Полезные команды StealTee:
 
 ```text
 braintee_reload

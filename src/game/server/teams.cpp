@@ -822,9 +822,9 @@ void CGameTeams::OnFinish(CPlayer *pPlayer, int TimeTicks, const char *pTimestam
 	}
 
 	std::optional<int> DisplayScore = -1;
-	if(GameServer()->BrainTeeManager() && GameServer()->BrainTeeManager()->Registry().IsLoaded())
+	if(GameServer()->StealTeeManager() && GameServer()->StealTeeManager()->Registry().IsLoaded())
 	{
-		const SBrainTeeAccount *pAcc = GameServer()->BrainTeeManager()->Accounts()->GetByClient(ClientId);
+		const SStealTeeAccount *pAcc = GameServer()->StealTeeManager()->Accounts()->GetByClient(ClientId);
 		DisplayScore = pAcc ? pAcc->m_Balance : -1;
 	}
 	Server()->SetClientScore(ClientId, DisplayScore);

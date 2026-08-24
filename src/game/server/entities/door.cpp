@@ -7,7 +7,7 @@
 
 #include <game/collision.h>
 #include <game/mapitems.h>
-#include <game/server/braintee/braintee_tiles.h>
+#include <game/server/stealtee/gameplay/tiles.h>
 #include <game/server/gamecontext.h>
 #include <game/server/player.h>
 #include <game/teamscore.h>
@@ -114,7 +114,7 @@ void CDoor::Snap(int SnappingClient)
 
 	const int SnappingClientVersion = GameServer()->GetClientVersion(SnappingClient);
 	const bool Closed = m_UseLaserClosedState ? m_LaserClosed : DoorLaserClosed(GameServer(), SnappingClient, m_Number);
-	const int Subtype = m_UseLaserClosedState ? (Closed ? BrainTeeTiles::DOOR_SUBTYPE_CLOSED : BrainTeeTiles::DOOR_SUBTYPE_OPEN) : 0;
+	const int Subtype = m_UseLaserClosedState ? (Closed ? StealTeeTiles::DOOR_SUBTYPE_CLOSED : StealTeeTiles::DOOR_SUBTYPE_OPEN) : 0;
 
 	vec2 From;
 	int StartTick;

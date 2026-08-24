@@ -131,7 +131,17 @@ void CEcon::Update()
 		}
 		else if(m_aClients[ClientId].m_State == CClient::STATE_AUTHED)
 		{
-			log_info("econ", "client_id=%d addr=<{%s}> command='%s'", ClientId, m_NetConsole.ClientAddrString(ClientId).data(), aBuf);
+			// ECON commands may contain passwords, PINs and webhook tokens. Keep
+			// the command name for auditing without persisting its arguments.
+			char aCommand[64];
+			int CommandLength = 0;
+			while(CommandLength < (int)sizeof(aCommand) - 1 && aBuf[CommandLength] > ' ')
+			{
+				aCommand[CommandLength] = aBuf[CommandLength];
+				CommandLength++;
+			}
+			aCommand[CommandLength] = '\0';
+			log_info("econ", "client_id=%d addr=<{%s}> command='%s' arguments=redacted", ClientId, m_NetConsole.ClientAddrString(ClientId).data(), aCommand);
 			m_UserClientId = ClientId;
 			Console()->ExecuteLine(aBuf, IConsole::CLIENT_ID_UNSPECIFIED);
 			m_UserClientId = -1;

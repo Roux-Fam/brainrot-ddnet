@@ -19,9 +19,9 @@
 class CCollision;
 class CTeamsCore;
 
-using FBrainTeeDoorSwitchFilter = bool (*)(unsigned char SwitchNumber, int ClientId, bool DefaultActive);
-void SetBrainTeeDoorSwitchFilter(FBrainTeeDoorSwitchFilter pfn);
-FBrainTeeDoorSwitchFilter GetBrainTeeDoorSwitchFilter();
+using FStealTeeDoorSwitchFilter = bool (*)(unsigned char SwitchNumber, int ClientId, bool DefaultActive);
+void SetStealTeeDoorSwitchFilter(FStealTeeDoorSwitchFilter pfn);
+FStealTeeDoorSwitchFilter GetStealTeeDoorSwitchFilter();
 
 class CTuneParam
 {

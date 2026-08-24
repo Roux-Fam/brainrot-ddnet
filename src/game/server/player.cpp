@@ -2,10 +2,10 @@
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
 #include "player.h"
 
-#include "braintee/braintee_account.h"
-#include "braintee/braintee_base.h"
+#include <game/server/stealtee/accounts/account.h>
+#include <game/server/stealtee/gameplay/base.h>
 #include "entities/character.h"
-#include "braintee/braintee_debug.h"
+#include <game/server/stealtee/core/debug.h>
 #include "gamecontext.h"
 #include "gamecontroller.h"
 #include "score.h"
@@ -157,7 +157,7 @@ void CPlayer::Reset()
 	}
 	else
 	{
-		BrainTeeDbg("CPlayer Reset: cid=%d Score() is null, skipping PlayerData reset", m_ClientId);
+		StealTeeDbg("CPlayer Reset: cid=%d Score() is null, skipping PlayerData reset", m_ClientId);
 	}
 
 	m_LastKickVote = 0;
@@ -369,11 +369,11 @@ void CPlayer::Snap(int SnappingClient)
 {
 	if(!Server()->ClientIngame(m_ClientId))
 		return;
-	if(m_ClientId != SnappingClient && GameServer()->BrainTeeManager()->Accounts()->IsVanished(m_ClientId))
+	if(m_ClientId != SnappingClient && GameServer()->StealTeeManager()->Accounts()->IsVanished(m_ClientId))
 	{
-		const SBrainTeeAccount *pViewerAcc = SnappingClient >= 0 ? GameServer()->BrainTeeManager()->Accounts()->GetByClient(SnappingClient) : nullptr;
+		const SStealTeeAccount *pViewerAcc = SnappingClient >= 0 ? GameServer()->StealTeeManager()->Accounts()->GetByClient(SnappingClient) : nullptr;
 		const bool ViewerIsStaff = SnappingClient >= 0 && (Server()->IsRconAuthed(SnappingClient) ||
-			(pViewerAcc && pViewerAcc->m_RconRole != EBrainTeeAccountRole::NONE));
+			(pViewerAcc && pViewerAcc->m_RconRole != EStealTeeAccountRole::NONE));
 		if(!ViewerIsStaff)
 			return;
 	}
@@ -381,7 +381,7 @@ void CPlayer::Snap(int SnappingClient)
 	int TranslatedId = m_ClientId;
 	if(!Server()->Translate(TranslatedId, SnappingClient))
 		return;
-	const bool ViewerHasAccount = SnappingClient >= 0 && GameServer()->BrainTeeManager()->Accounts()->GetByClient(SnappingClient) != nullptr;
+	const bool ViewerHasAccount = SnappingClient >= 0 && GameServer()->StealTeeManager()->Accounts()->GetByClient(SnappingClient) != nullptr;
 	const bool ViewerCanSeeRcon = ViewerHasAccount && Server()->IsRconAuthed(SnappingClient);
 
 	CNetObj_ClientInfo ClientInfo = {};
@@ -665,11 +665,11 @@ void CPlayer::KillCharacter(int Weapon, bool SendKillMsg)
 {
 	m_UseBaseRespawnDelay = false;
 	m_BaseRespawnDelayUntilTick = -1;
-	if(m_pCharacter && GameServer()->BrainTeeManager())
+	if(m_pCharacter && GameServer()->StealTeeManager())
 	{
-		CBrainTeeAccountManager *pAccounts = GameServer()->BrainTeeManager()->Accounts();
-		CBrainTeeBaseManager *pBases = GameServer()->BrainTeeManager()->Bases();
-		const SBrainTeeAccount *pAcc = pAccounts ? pAccounts->GetByClient(m_ClientId) : nullptr;
+		CStealTeeAccountManager *pAccounts = GameServer()->StealTeeManager()->Accounts();
+		CStealTeeBaseManager *pBases = GameServer()->StealTeeManager()->Bases();
+		const SStealTeeAccount *pAcc = pAccounts ? pAccounts->GetByClient(m_ClientId) : nullptr;
 		if(pAcc && pAcc->m_RespawnMode == 1 && pAcc->m_OwnsBase && pAcc->m_BaseId >= 0 && pBases)
 		{
 			const int BaseIdAtDeath = pBases->BaseIdAt(m_pCharacter->m_Pos);
@@ -786,16 +786,16 @@ void CPlayer::TryRespawn()
 {
 	vec2 SpawnPos;
 
-	BrainTeeDbg("TryRespawn: client %d team=%d spawning=%d", m_ClientId, m_Team, (int)m_Spawning);
+	StealTeeDbg("TryRespawn: client %d team=%d spawning=%d", m_ClientId, m_Team, (int)m_Spawning);
 	if(!GameServer()->m_pController->CanSpawn(m_Team, &SpawnPos, m_ClientId))
 	{
-		BrainTeeDbg("TryRespawn: client %d CanSpawn failed", m_ClientId);
+		StealTeeDbg("TryRespawn: client %d CanSpawn failed", m_ClientId);
 		return;
 	}
-	BrainTeeDbg("TryRespawn: client %d CanSpawn ok (%.0f, %.0f)", m_ClientId, SpawnPos.x, SpawnPos.y);
+	StealTeeDbg("TryRespawn: client %d CanSpawn ok (%.0f, %.0f)", m_ClientId, SpawnPos.x, SpawnPos.y);
 
-	if(GameServer()->BrainTeeManager())
-		GameServer()->BrainTeeManager()->JailSpawnForClient(m_ClientId, SpawnPos);
+	if(GameServer()->StealTeeManager())
+		GameServer()->StealTeeManager()->JailSpawnForClient(m_ClientId, SpawnPos);
 
 	if(m_UseBaseRespawnDelay)
 	{
@@ -810,12 +810,12 @@ void CPlayer::TryRespawn()
 	m_Spawning = false;
 	m_UseBaseRespawnDelay = false;
 	m_BaseRespawnDelayUntilTick = -1;
-	BrainTeeDbg("TryRespawn: client %d allocating character", m_ClientId);
+	StealTeeDbg("TryRespawn: client %d allocating character", m_ClientId);
 	m_pCharacter = new(m_ClientId) CCharacter(&GameServer()->m_World, GameServer()->GetLastPlayerInput(m_ClientId));
 	m_ViewPos = SpawnPos;
-	BrainTeeDbg("TryRespawn: client %d calling Spawn", m_ClientId);
+	StealTeeDbg("TryRespawn: client %d calling Spawn", m_ClientId);
 	m_pCharacter->Spawn(this, SpawnPos);
-	BrainTeeDbg("TryRespawn: client %d spawned at (%.0f, %.0f)", m_ClientId, SpawnPos.x, SpawnPos.y);
+	StealTeeDbg("TryRespawn: client %d spawned at (%.0f, %.0f)", m_ClientId, SpawnPos.x, SpawnPos.y);
 	GameServer()->CreatePlayerSpawn(SpawnPos, GameServer()->m_pController->GetMaskForPlayerWorldEvent(m_ClientId));
 
 	if(g_Config.m_SvTeam == SV_TEAM_FORCED_SOLO)
@@ -1046,9 +1046,9 @@ void CPlayer::ProcessScoreResult(CScorePlayerResult &Result)
 			{
 				GameServer()->Score()->PlayerData(m_ClientId)->Set(Result.m_Data.m_Info.m_Time.value(), Result.m_Data.m_Info.m_aTimeCp);
 				std::optional<int> DisplayScore = -1;
-				if(GameServer()->BrainTeeManager() && GameServer()->BrainTeeManager()->Registry().IsLoaded())
+				if(GameServer()->StealTeeManager() && GameServer()->StealTeeManager()->Registry().IsLoaded())
 				{
-					const SBrainTeeAccount *pAcc = GameServer()->BrainTeeManager()->Accounts()->GetByClient(m_ClientId);
+					const SStealTeeAccount *pAcc = GameServer()->StealTeeManager()->Accounts()->GetByClient(m_ClientId);
 					DisplayScore = pAcc ? pAcc->m_Balance : -1;
 				}
 				Server()->SetClientScore(m_ClientId, DisplayScore);

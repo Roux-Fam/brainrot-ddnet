@@ -19,10 +19,10 @@
 #include <generated/server_data.h>
 
 #include <game/mapitems.h>
-#include <game/server/braintee/braintee_debug.h>
-#include <game/server/braintee/braintee_manager.h>
-#include <game/server/braintee/braintee_entity.h>
-#include <game/server/braintee/braintee_tiles.h>
+#include <game/server/stealtee/core/debug.h>
+#include <game/server/stealtee/core/stealtee.h>
+#include <game/server/stealtee/gameplay/entity.h>
+#include <game/server/stealtee/gameplay/tiles.h>
 #include <game/server/gamecontext.h>
 #include <game/server/gamecontroller.h>
 #include <game/server/player.h>
@@ -89,7 +89,7 @@ class CGorgoneWave : public CEntity
 	{
 		if(!pTarget || !pTarget->IsAlive() || pTarget == pOwnerChr)
 			return false;
-		if(pOwnerChr && GameServer()->BrainTeeManager()->Accounts()->IsVanished(pOwnerChr->GetPlayer()->GetCid()))
+		if(pOwnerChr && GameServer()->StealTeeManager()->Accounts()->IsVanished(pOwnerChr->GetPlayer()->GetCid()))
 			return false;
 
 		if(pTarget->m_FreezeTime > 0 || pTarget->Core()->m_DeepFrozen || pTarget->Core()->m_LiveFrozen || pTarget->Core()->m_IsInFreeze)
@@ -190,10 +190,10 @@ class CBurbulatorBall : public CEntity
 	vec2 m_LastBouncePos = vec2(1e9f, 1e9f);
 	bool IntersectsClosedDoor(vec2 From, vec2 To, vec2 *pColPos, vec2 *pBeforePos)
 	{
-		CBrainTeeBaseManager *pBases = GameServer()->BrainTeeManager()->Bases();
+		CStealTeeBaseManager *pBases = GameServer()->StealTeeManager()->Bases();
 		for(int BaseId = 0; BaseId < pBases->NumBases(); BaseId++)
 		{
-			const SBrainTeeBase *pBase = pBases->GetBase(BaseId);
+			const SStealTeeBase *pBase = pBases->GetBase(BaseId);
 			if(!pBase || !pBase->m_HasDoor || !pBases->IsDoorClosed(BaseId))
 				continue;
 			const float DoorX = pBase->m_DoorTop.x;
@@ -217,11 +217,11 @@ class CBurbulatorBall : public CEntity
 	{
 		const vec2 Size = CCharacterCore::PhysicalSizeVec2();
 		const int VictimId = m_aVictims[VictimIndex];
-		const SBrainTeeAccount *pVictimAcc = GameServer()->BrainTeeManager()->Accounts()->GetByClient(VictimId);
+		const SStealTeeAccount *pVictimAcc = GameServer()->StealTeeManager()->Accounts()->GetByClient(VictimId);
 		auto IsAllowed = [&](vec2 Candidate) {
 			if(GameServer()->Collision()->TestBox(Candidate, Size))
 				return false;
-			CBrainTeeBaseManager *pBases = GameServer()->BrainTeeManager()->Bases();
+			CStealTeeBaseManager *pBases = GameServer()->StealTeeManager()->Bases();
 			const int BaseId = pBases->BaseIdAt(Candidate);
 			if(BaseId >= 0 && pBases->IsDoorClosed(BaseId) && (!pVictimAcc || !pBases->CanAccess(BaseId, pVictimAcc->m_aLogin)))
 				return false;
@@ -466,13 +466,13 @@ bool CCharacter::Spawn(CPlayer *pPlayer, vec2 Pos)
 	if(m_pPlayer->m_HasHeliCompanion)
 		EnsureHeliCompanion();
 
-	BrainTeeDbg("Spawn: client %d before OnCharacterSpawn", m_pPlayer->GetCid());
+	StealTeeDbg("Spawn: client %d before OnCharacterSpawn", m_pPlayer->GetCid());
 	GameServer()->m_pController->OnCharacterSpawn(this);
 
-	BrainTeeDbg("Spawn: client %d before DDRaceInit", m_pPlayer->GetCid());
+	StealTeeDbg("Spawn: client %d before DDRaceInit", m_pPlayer->GetCid());
 	DDRaceInit();
 
-	BrainTeeDbg("Spawn: client %d before SendZoneMsgs", m_pPlayer->GetCid());
+	StealTeeDbg("Spawn: client %d before SendZoneMsgs", m_pPlayer->GetCid());
 
 	m_TuneZone = TuneZone;
 	m_TuneZoneOld = -1; // no zone leave msg on spawn
@@ -1257,7 +1257,7 @@ CCharacter *CCharacter::FindSwapHammerTarget(vec2 Direction, bool RequireCastRan
 		const NETADDR *pTargetAddr = Server()->ClientAddr(pTarget->GetPlayer()->GetCid());
 		if(pSelfAddr && pTargetAddr && net_addr_comp_noport(pSelfAddr, pTargetAddr) == 0)
 			continue;
-		if(GameServer()->BrainTeeManager()->JailUntil(pTarget->GetPlayer()->GetCid()) > 0)
+		if(GameServer()->StealTeeManager()->JailUntil(pTarget->GetPlayer()->GetCid()) > 0)
 			continue;
 		if(!CanCollide(pTarget->GetPlayer()->GetCid()))
 			continue;
@@ -1307,7 +1307,7 @@ void CCharacter::SnapSwapHammerMarker(int SnappingClient)
 
 CCharacter *CCharacter::FindTelekinesisTarget(vec2 CursorPos)
 {
-	if(GameServer()->BrainTeeManager()->Accounts()->IsVanished(m_pPlayer->GetCid()))
+	if(GameServer()->StealTeeManager()->Accounts()->IsVanished(m_pPlayer->GetCid()))
 		return nullptr;
 
 	CEntity *apEnts[MAX_CLIENTS];
@@ -1348,7 +1348,7 @@ void CCharacter::ReleaseTelekinesisVictim()
 
 void CCharacter::HandleTelekinesisWeapon()
 {
-	if(GameServer()->BrainTeeManager()->Accounts()->IsVanished(m_pPlayer->GetCid()))
+	if(GameServer()->StealTeeManager()->Accounts()->IsVanished(m_pPlayer->GetCid()))
 	{
 		ReleaseTelekinesisVictim();
 		return;
@@ -1382,7 +1382,7 @@ void CCharacter::HandleTelekinesisWeapon()
 
 void CCharacter::FireWeapon()
 {
-	const bool IsVanished = GameServer()->BrainTeeManager()->Accounts()->IsVanished(m_pPlayer->GetCid());
+	const bool IsVanished = GameServer()->StealTeeManager()->Accounts()->IsVanished(m_pPlayer->GetCid());
 
 	if(m_ReloadTimer != 0)
 	{
@@ -1495,8 +1495,8 @@ void CCharacter::FireWeapon()
 				pBestTarget->m_SendCore.m_Pos = SelfSendCorePos;
 				pBestTarget->m_ReckoningCore.m_Pos = SelfReckoningCorePos;
 
-				GameServer()->BrainTeeManager()->RefreshBaseEffects(m_pPlayer->GetCid());
-				GameServer()->BrainTeeManager()->RefreshBaseEffects(pBestTarget->GetPlayer()->GetCid());
+				GameServer()->StealTeeManager()->RefreshBaseEffects(m_pPlayer->GetCid());
+				GameServer()->StealTeeManager()->RefreshBaseEffects(pBestTarget->GetPlayer()->GetCid());
 
 				GameServer()->CreateFinishEffect(m_Pos, TeamMask());
 				GameServer()->CreateFinishEffect(pBestTarget->m_Pos, pBestTarget->TeamMask());
@@ -1510,9 +1510,9 @@ void CCharacter::FireWeapon()
 
 		CEntity *apEnts[MAX_CLIENTS];
 		int Hits = 0;
-		if(GameServer()->BrainTeeManager()->OnRouletteHammerFire(this, CursorWorld))
+		if(GameServer()->StealTeeManager()->OnRouletteHammerFire(this, CursorWorld))
 			Hits++;
-		else if(GameServer()->BrainTeeManager()->TryDropMountedBrainTee(this))
+		else if(GameServer()->StealTeeManager()->TryDropMountedStealTee(this))
 			Hits++;
 		int Num = GameServer()->m_World.FindEntities(ProjStartPos, GetProximityRadius() * 0.5f, apEnts,
 			MAX_CLIENTS, CGameWorld::ENTTYPE_CHARACTER);
@@ -1532,7 +1532,7 @@ void CCharacter::FireWeapon()
 
 			bool Critical = false;
 			float Strength = GetTuning(m_TuneZone)->m_HammerStrength *
-				GameServer()->BrainTeeManager()->HammerHitMultiplier(m_pPlayer->GetCid(), &Critical);
+				GameServer()->StealTeeManager()->HammerHitMultiplier(m_pPlayer->GetCid(), &Critical);
 
 			vec2 HitPos = ProjStartPos;
 			if(length(pTarget->m_Pos - ProjStartPos) > 0.0f)
@@ -1557,52 +1557,52 @@ void CCharacter::FireWeapon()
 			Hits++;
 		}
 
-		CEntity *apBrainTees[MAX_CLIENTS];
+		CEntity *apStealTees[MAX_CLIENTS];
 		CEntity *apFound[MAX_CLIENTS];
-		int BrainTeeNum = 0;
+		int StealTeeNum = 0;
 		const float SearchRadius = GetProximityRadius() * 1.5f;
 
-		auto AddUniqueBrainTee = [&](CEntity *pEntity) {
-			if(!pEntity || BrainTeeNum >= MAX_CLIENTS)
+		auto AddUniqueStealTee = [&](CEntity *pEntity) {
+			if(!pEntity || StealTeeNum >= MAX_CLIENTS)
 				return;
-			for(int j = 0; j < BrainTeeNum; j++)
+			for(int j = 0; j < StealTeeNum; j++)
 			{
-				if(apBrainTees[j] == pEntity)
+				if(apStealTees[j] == pEntity)
 					return;
 			}
-			apBrainTees[BrainTeeNum++] = pEntity;
+			apStealTees[StealTeeNum++] = pEntity;
 		};
 
-		int Found = GameServer()->m_World.FindEntities(m_Pos, SearchRadius, apFound, MAX_CLIENTS, CGameWorld::ENTTYPE_BRAINTEE);
+		int Found = GameServer()->m_World.FindEntities(m_Pos, SearchRadius, apFound, MAX_CLIENTS, CGameWorld::ENTTYPE_STEALTEE);
 		for(int i = 0; i < Found; i++)
-			AddUniqueBrainTee(apFound[i]);
-		Found = GameServer()->m_World.FindEntities(ProjStartPos, SearchRadius, apFound, MAX_CLIENTS, CGameWorld::ENTTYPE_BRAINTEE);
+			AddUniqueStealTee(apFound[i]);
+		Found = GameServer()->m_World.FindEntities(ProjStartPos, SearchRadius, apFound, MAX_CLIENTS, CGameWorld::ENTTYPE_STEALTEE);
 		for(int i = 0; i < Found; i++)
-			AddUniqueBrainTee(apFound[i]);
+			AddUniqueStealTee(apFound[i]);
 
-		for(int i = 0; i < BrainTeeNum; ++i)
+		for(int i = 0; i < StealTeeNum; ++i)
 		{
-			auto *pBrainTee = static_cast<CBrainTeeEntity *>(apBrainTees[i]);
-			if(!pBrainTee->CanBeHitBy(m_pPlayer->GetCid()))
+			auto *pStealTee = static_cast<CStealTeeEntity *>(apStealTees[i]);
+			if(!pStealTee->CanBeHitBy(m_pPlayer->GetCid()))
 				continue;
 
-			const bool Based = pBrainTee->State() == CBrainTeeEntity::EState::BASED;
+			const bool Based = pStealTee->State() == CStealTeeEntity::EState::BASED;
 			const float MaxReach = Based ? GetProximityRadius() * 2.75f : GetProximityRadius() * 1.35f;
-			if(distance(pBrainTee->m_Pos, m_Pos) > MaxReach && distance(pBrainTee->m_Pos, ProjStartPos) > MaxReach)
+			if(distance(pStealTee->m_Pos, m_Pos) > MaxReach && distance(pStealTee->m_Pos, ProjStartPos) > MaxReach)
 				continue;
 
 			vec2 Dir;
-			if(length(pBrainTee->m_Pos - m_Pos) > 0.0f)
-				Dir = normalize(pBrainTee->m_Pos - m_Pos);
+			if(length(pStealTee->m_Pos - m_Pos) > 0.0f)
+				Dir = normalize(pStealTee->m_Pos - m_Pos);
 			else
 				Dir = vec2(0.f, -1.f);
 
 			bool Critical = false;
 			const float Strength = GetTuning(m_TuneZone)->m_HammerStrength *
-				GameServer()->BrainTeeManager()->HammerHitMultiplier(m_pPlayer->GetCid(), &Critical);
+				GameServer()->StealTeeManager()->HammerHitMultiplier(m_pPlayer->GetCid(), &Critical);
 			vec2 HitPos = ProjStartPos;
-			if(length(pBrainTee->m_Pos - ProjStartPos) > 0.0f)
-				HitPos = pBrainTee->m_Pos - normalize(pBrainTee->m_Pos - ProjStartPos) * GetProximityRadius() * 0.5f;
+			if(length(pStealTee->m_Pos - ProjStartPos) > 0.0f)
+				HitPos = pStealTee->m_Pos - normalize(pStealTee->m_Pos - ProjStartPos) * GetProximityRadius() * 0.5f;
 			if(!IsVanished && Critical)
 			{
 				GameServer()->CreateExplosionVisual(HitPos, TeamMask());
@@ -1611,34 +1611,34 @@ void CCharacter::FireWeapon()
 			else if(!IsVanished)
 				GameServer()->CreateHammerHit(HitPos, TeamMask());
 
-			const bool CanHammerMove = pBrainTee->State() == CBrainTeeEntity::EState::FREE ||
-				pBrainTee->State() == CBrainTeeEntity::EState::ABANDONED ||
-				(pBrainTee->State() == CBrainTeeEntity::EState::CLAIMED &&
-					pBrainTee->CarrierClientId() == m_pPlayer->GetCid());
+			const bool CanHammerMove = pStealTee->State() == CStealTeeEntity::EState::FREE ||
+				pStealTee->State() == CStealTeeEntity::EState::ABANDONED ||
+				(pStealTee->State() == CStealTeeEntity::EState::CLAIMED &&
+					pStealTee->CarrierClientId() == m_pPlayer->GetCid());
 			if(CanHammerMove)
 			{
-				vec2 Temp = pBrainTee->Core().m_Vel + normalize(Dir + vec2(0.f, -1.1f)) * 10.0f;
-				const vec2 Force = (vec2(0.f, -1.0f) + Temp - pBrainTee->Core().m_Vel) * Strength;
-				pBrainTee->Core().m_Vel += Force;
+				vec2 Temp = pStealTee->Core().m_Vel + normalize(Dir + vec2(0.f, -1.1f)) * 10.0f;
+				const vec2 Force = (vec2(0.f, -1.0f) + Temp - pStealTee->Core().m_Vel) * Strength;
+				pStealTee->Core().m_Vel += Force;
 			}
 
-			GameServer()->BrainTeeManager()->OnPlayerHammerHit(this, pBrainTee);
+			GameServer()->StealTeeManager()->OnPlayerHammerHit(this, pStealTee);
 			Hits++;
 		}
 
-		CBrainTeeBaseManager *pBases = GameServer()->BrainTeeManager()->Bases();
+		CStealTeeBaseManager *pBases = GameServer()->StealTeeManager()->Bases();
 		int ButtonBaseId = pBases->FindBaseIdAtButton(ProjStartPos);
 		if(ButtonBaseId < 0)
 			ButtonBaseId = pBases->FindBaseIdAtButton(m_Pos);
 		if(ButtonBaseId >= 0)
-			GameServer()->BrainTeeManager()->OnButtonHammerHit(this, ButtonBaseId);
+			GameServer()->StealTeeManager()->OnButtonHammerHit(this, ButtonBaseId);
 		else
 		{
 			int DoorBaseId = pBases->FindBaseIdAtDoor(ProjStartPos);
 			if(DoorBaseId < 0)
 				DoorBaseId = pBases->FindBaseIdAtDoor(m_Pos);
 			if(DoorBaseId >= 0)
-				GameServer()->BrainTeeManager()->OnDoorHammerHit(this, DoorBaseId);
+				GameServer()->StealTeeManager()->OnDoorHammerHit(this, DoorBaseId);
 		}
 
 		// if we Hit anything, we have to wait for the reload
@@ -2078,9 +2078,9 @@ void CCharacter::Tick()
 		const int HookedPlayer = m_Core.HookedPlayer();
 		if(HookedPlayer != -1)
 		{
-			if(CBrainTeeManager::IsVirtualClientId(HookedPlayer))
+			if(CStealTeeManager::IsVirtualClientId(HookedPlayer))
 			{
-				GameServer()->BrainTeeManager()->OnPlayerHooked(m_pPlayer->GetCid(), HookedPlayer);
+				GameServer()->StealTeeManager()->OnPlayerHooked(m_pPlayer->GetCid(), HookedPlayer);
 			}
 			else if(GameServer()->m_apPlayers[HookedPlayer] && GameServer()->m_apPlayers[HookedPlayer]->GetTeam() != TEAM_SPECTATORS)
 			{
@@ -2312,7 +2312,7 @@ void CCharacter::Die(int Killer, int Weapon, bool SendKillMsg)
 	m_Alive = false;
 	SetSolo(false);
 
-	GameServer()->BrainTeeManager()->OnPlayerDeath(m_pPlayer->GetCid());
+	GameServer()->StealTeeManager()->OnPlayerDeath(m_pPlayer->GetCid());
 
 	GameServer()->m_World.RemoveEntity(this);
 	GameServer()->m_World.m_Core.m_apCharacters[m_pPlayer->GetCid()] = nullptr;
@@ -2322,8 +2322,8 @@ void CCharacter::Die(int Killer, int Weapon, bool SendKillMsg)
 
 bool CCharacter::TakeDamage(vec2 Force, int Dmg, int From, int Weapon)
 {
-	if(GameServer()->BrainTeeManager()->Accounts()->IsVanished(m_pPlayer->GetCid()) ||
-		(From >= 0 && From < SERVER_MAX_CLIENTS && GameServer()->BrainTeeManager()->Accounts()->IsVanished(From)))
+	if(GameServer()->StealTeeManager()->Accounts()->IsVanished(m_pPlayer->GetCid()) ||
+		(From >= 0 && From < SERVER_MAX_CLIENTS && GameServer()->StealTeeManager()->Accounts()->IsVanished(From)))
 		return false;
 
 	if(Dmg)
@@ -2493,7 +2493,7 @@ bool CCharacter::CanSnapCharacter(int SnappingClient)
 	CPlayer *pSnapPlayer = GameServer()->m_apPlayers[SnappingClient];
 	if(!pSnapPlayer)
 		return false;
-	if(GameServer()->BrainTeeManager()->Accounts()->IsVanished(SnappingClient))
+	if(GameServer()->StealTeeManager()->Accounts()->IsVanished(SnappingClient))
 		return true;
 
 	if(pSnapPlayer->GetTeam() == TEAM_SPECTATORS || pSnapPlayer->IsPaused())
@@ -2540,11 +2540,11 @@ bool CCharacter::IsSnappingCharacterInView(int SnappingClientId)
 
 void CCharacter::Snap(int SnappingClient)
 {
-	if(m_pPlayer->GetCid() != SnappingClient && GameServer()->BrainTeeManager()->Accounts()->IsVanished(m_pPlayer->GetCid()))
+	if(m_pPlayer->GetCid() != SnappingClient && GameServer()->StealTeeManager()->Accounts()->IsVanished(m_pPlayer->GetCid()))
 	{
-		const SBrainTeeAccount *pViewerAcc = SnappingClient >= 0 ? GameServer()->BrainTeeManager()->Accounts()->GetByClient(SnappingClient) : nullptr;
+		const SStealTeeAccount *pViewerAcc = SnappingClient >= 0 ? GameServer()->StealTeeManager()->Accounts()->GetByClient(SnappingClient) : nullptr;
 		const bool ViewerIsStaff = SnappingClient >= 0 && (Server()->IsRconAuthed(SnappingClient) ||
-			(pViewerAcc && pViewerAcc->m_RconRole != EBrainTeeAccountRole::NONE));
+			(pViewerAcc && pViewerAcc->m_RconRole != EStealTeeAccountRole::NONE));
 		if(!ViewerIsStaff)
 			return;
 	}
@@ -2886,7 +2886,7 @@ bool CCharacter::IsSwitchActiveCb(unsigned char Number, void *pUser)
 	const bool InBounds = (size_t)Number < aSwitchers.size();
 	bool DefaultActive = InBounds && pThis->Team() != TEAM_SUPER && aSwitchers[Number].m_aStatus[pThis->Team()];
 
-	if(FBrainTeeDoorSwitchFilter pfn = GetBrainTeeDoorSwitchFilter())
+	if(FStealTeeDoorSwitchFilter pfn = GetStealTeeDoorSwitchFilter())
 	{
 		if(pThis->GetPlayer())
 			return pfn(Number, pThis->GetPlayer()->GetCid(), DefaultActive);
@@ -4244,11 +4244,11 @@ bool CCharacter::IsVacuumPathClear(vec2 From, vec2 To)
 
 bool CCharacter::IsVacuumRestrictedPos(vec2 Pos)
 {
-	CBrainTeeManager *pManager = GameServer()->BrainTeeManager();
+	CStealTeeManager *pManager = GameServer()->StealTeeManager();
 	if(!pManager || !pManager->Bases())
 		return false;
 
-	CBrainTeeBaseManager *pBases = pManager->Bases();
+	CStealTeeBaseManager *pBases = pManager->Bases();
 	if(pBases->FindBaseIdAtSell(Pos) >= 0)
 		return true;
 
@@ -4256,7 +4256,7 @@ bool CCharacter::IsVacuumRestrictedPos(vec2 Pos)
 	if(DoorBaseId < 0 || !pBases->IsDoorClosed(DoorBaseId))
 		return false;
 
-	const SBrainTeeAccount *pAccount = pManager->Accounts()->GetByClient(m_pPlayer->GetCid());
+	const SStealTeeAccount *pAccount = pManager->Accounts()->GetByClient(m_pPlayer->GetCid());
 	return !pAccount || !pBases->CanUseBase(DoorBaseId, pAccount->m_aLogin);
 }
 
@@ -4281,14 +4281,14 @@ bool CCharacter::ClipMovementAtClosedBaseDoor(vec2 From, vec2 *pTo, vec2 *pVel)
 	if(!pTo || !pVel || absolute(pTo->x - From.x) < 0.001f || m_Core.m_Super || Team() == TEAM_SUPER)
 		return false;
 
-	CBrainTeeManager *pManager = GameServer()->BrainTeeManager();
+	CStealTeeManager *pManager = GameServer()->StealTeeManager();
 	if(!pManager || !pManager->Bases() || !pManager->Accounts())
 		return false;
 	if(pManager->Accounts()->IsVanished(m_pPlayer->GetCid()))
 		return false;
 
-	CBrainTeeBaseManager *pBases = pManager->Bases();
-	const SBrainTeeAccount *pAccount = pManager->Accounts()->GetByClient(m_pPlayer->GetCid());
+	CStealTeeBaseManager *pBases = pManager->Bases();
+	const SStealTeeAccount *pAccount = pManager->Accounts()->GetByClient(m_pPlayer->GetCid());
 	const char *pLogin = pAccount ? pAccount->m_aLogin : nullptr;
 	const vec2 CharacterSize = CCharacterCore::PhysicalSizeVec2();
 	const float HalfWidth = CharacterSize.x * 0.5f;
@@ -4300,7 +4300,7 @@ bool CCharacter::ClipMovementAtClosedBaseDoor(vec2 From, vec2 *pTo, vec2 *pVel)
 	float BestBoundaryX = 0.0f;
 	for(int BaseId = 0; BaseId < pBases->NumBases(); BaseId++)
 	{
-		const SBrainTeeBase *pBase = pBases->GetBase(BaseId);
+		const SStealTeeBase *pBase = pBases->GetBase(BaseId);
 		if(!pBase || !pBase->m_HasDoor || !pBases->IsDoorClosed(BaseId))
 			continue;
 		if(pLogin && pBases->CanUseBase(BaseId, pLogin))
@@ -4630,7 +4630,7 @@ void CCharacter::ReleaseVacuumVictim(bool Launch)
 
 void CCharacter::HandleVacuumWeapon()
 {
-	if(GameServer()->BrainTeeManager()->Accounts()->IsVanished(m_pPlayer->GetCid()))
+	if(GameServer()->StealTeeManager()->Accounts()->IsVanished(m_pPlayer->GetCid()))
 	{
 		if(m_VacuumVictimId >= 0)
 			ReleaseVacuumVictim(false);

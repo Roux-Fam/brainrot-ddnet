@@ -1197,8 +1197,8 @@ set(EXPECTED_DATA
   autoexec_server.cfg
   background_noise.png
   blob.png
-  braintee/braintee.cfg.example
-  braintee/braintees.json
+  stealtee/stealtee.cfg.example
+  stealtee/stealtees.json
   censorlist.txt
   communityicons/none.png
   countryflags/AD.png
@@ -2491,8 +2491,8 @@ if(CLIENT)
     components/background.h
     components/binds.cpp
     components/binds.h
-    components/braintee_farmind.cpp
-    components/braintee_farmind.h
+    components/stealtee_farm_indicator.cpp
+    components/stealtee_farm_indicator.h
     components/broadcast.cpp
     components/broadcast.h
     components/camera.cpp
@@ -2953,38 +2953,38 @@ if(SERVER)
 
   set_src(GAME_SERVER GLOB_RECURSE src/game/server
     # tidy-alphabetical-start
-    braintee/braintee_account.cpp
-    braintee/braintee_account.h
-    braintee/braintee_antibot.cpp
-    braintee/braintee_antibot.h
-    braintee/braintee_base.cpp
-    braintee/braintee_base.h
-    braintee/braintee_definition.h
-    braintee/braintee_debug.h
-    braintee/braintee_discord_logger.cpp
-    braintee/braintee_discord_logger.h
-    braintee/braintee_entity.cpp
-    braintee/braintee_entity.h
-    braintee/braintee_lobby.cpp
-    braintee/braintee_lobby.h
-    braintee/braintee_manager.cpp
-    braintee/braintee_manager.h
-    braintee/braintee_mount.cpp
-    braintee/braintee_mount.h
-    braintee/braintee_rarity.cpp
-    braintee/braintee_rarity.h
-    braintee/braintee_registry.cpp
-    braintee/braintee_registry.h
-    braintee/braintee_roulette.cpp
-    braintee/braintee_roulette.h
-    braintee/braintee_spawner.cpp
-    braintee/braintee_spawner.h
-    braintee/braintee_tiles.cpp
-    braintee/braintee_tiles.h
-    braintee/braintee_votemenu.cpp
-    braintee/braintee_votemenu.h
-    braintee/braintee_weights.cpp
-    braintee/braintee_weights.h
+    stealtee/accounts/account.cpp
+    stealtee/accounts/account.h
+    stealtee/services/antibot.cpp
+    stealtee/services/antibot.h
+    stealtee/gameplay/base.cpp
+    stealtee/gameplay/base.h
+    stealtee/core/definition.h
+    stealtee/core/debug.h
+    stealtee/services/discord_logger.cpp
+    stealtee/services/discord_logger.h
+    stealtee/gameplay/entity.cpp
+    stealtee/gameplay/entity.h
+    stealtee/ui/lobby.cpp
+    stealtee/ui/lobby.h
+    stealtee/core/stealtee.cpp
+    stealtee/core/stealtee.h
+    stealtee/gameplay/mount.cpp
+    stealtee/gameplay/mount.h
+    stealtee/core/rarity.cpp
+    stealtee/core/rarity.h
+    stealtee/core/registry.cpp
+    stealtee/core/registry.h
+    stealtee/gameplay/roulette.cpp
+    stealtee/gameplay/roulette.h
+    stealtee/gameplay/spawner.cpp
+    stealtee/gameplay/spawner.h
+    stealtee/gameplay/tiles.cpp
+    stealtee/gameplay/tiles.h
+    stealtee/ui/vote_menu.cpp
+    stealtee/ui/vote_menu.h
+    stealtee/core/weights.cpp
+    stealtee/core/weights.h
     ddracechat.cpp
     ddracecommands.cpp
     entities/character.cpp
@@ -3259,21 +3259,21 @@ add_custom_command(OUTPUT ${PROJECT_BINARY_DIR}/src/generated/checksum.cpp
     scripts/checksum.py
 )
 
-file(MAKE_DIRECTORY ${PROJECT_BINARY_DIR}/data/braintee)
+file(MAKE_DIRECTORY ${PROJECT_BINARY_DIR}/data/stealtee)
 file(MAKE_DIRECTORY ${PROJECT_BINARY_DIR}/data/maps)
 add_custom_command(
-	OUTPUT ${PROJECT_BINARY_DIR}/data/braintee/braintee.cfg.example
+	OUTPUT ${PROJECT_BINARY_DIR}/data/stealtee/stealtee.cfg.example
 	COMMAND ${CMAKE_COMMAND} -E copy_if_different
-		${PROJECT_SOURCE_DIR}/data/braintee/braintee.cfg.example
-		${PROJECT_BINARY_DIR}/data/braintee/braintee.cfg.example
-	DEPENDS ${PROJECT_SOURCE_DIR}/data/braintee/braintee.cfg.example
+		${PROJECT_SOURCE_DIR}/data/stealtee/stealtee.cfg.example
+		${PROJECT_BINARY_DIR}/data/stealtee/stealtee.cfg.example
+	DEPENDS ${PROJECT_SOURCE_DIR}/data/stealtee/stealtee.cfg.example
 )
 add_custom_command(
-	OUTPUT ${PROJECT_BINARY_DIR}/data/braintee/braintees.json
+	OUTPUT ${PROJECT_BINARY_DIR}/data/stealtee/stealtees.json
 	COMMAND ${CMAKE_COMMAND} -E copy_if_different
-		${PROJECT_SOURCE_DIR}/data/braintee/braintees.json
-		${PROJECT_BINARY_DIR}/data/braintee/braintees.json
-	DEPENDS ${PROJECT_SOURCE_DIR}/data/braintee/braintees.json
+		${PROJECT_SOURCE_DIR}/data/stealtee/stealtees.json
+		${PROJECT_BINARY_DIR}/data/stealtee/stealtees.json
+	DEPENDS ${PROJECT_SOURCE_DIR}/data/stealtee/stealtees.json
 )
 add_custom_command(
 	OUTPUT ${PROJECT_BINARY_DIR}/data/maps/steal\ a\ braintee.map
@@ -3282,10 +3282,10 @@ add_custom_command(
 		${PROJECT_BINARY_DIR}/data/maps/steal\ a\ braintee.map
 	DEPENDS ${PROJECT_SOURCE_DIR}/maps/steal\ a\ braintee.map
 )
-add_custom_target(braintee_data_sync ALL
+add_custom_target(stealtee_data_sync ALL
 	DEPENDS
-		${PROJECT_BINARY_DIR}/data/braintee/braintee.cfg.example
-		${PROJECT_BINARY_DIR}/data/braintee/braintees.json
+		${PROJECT_BINARY_DIR}/data/stealtee/stealtee.cfg.example
+		${PROJECT_BINARY_DIR}/data/stealtee/stealtees.json
 		${PROJECT_BINARY_DIR}/data/maps/steal\ a\ braintee.map
 )
 

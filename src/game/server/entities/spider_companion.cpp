@@ -10,7 +10,7 @@
 
 #include <game/collision.h>
 #include <game/mapitems.h>
-#include <game/server/braintee/braintee_manager.h>
+#include <game/server/stealtee/core/stealtee.h>
 #include <game/server/gamecontext.h>
 
 #include <algorithm>
@@ -104,7 +104,7 @@ void CSpiderCompanion::StartCharge(CCharacter *pTarget)
 
 bool CSpiderCompanion::IsRocketOnCooldown() const
 {
-	if(const_cast<CSpiderCompanion *>(this)->GameServer()->BrainTeeManager()->AdminCustomWeaponCooldownDisabled(m_OwnerId))
+	if(const_cast<CSpiderCompanion *>(this)->GameServer()->StealTeeManager()->AdminCustomWeaponCooldownDisabled(m_OwnerId))
 		return false;
 	return m_RocketCooldownUntilTick >= 0 && const_cast<CSpiderCompanion *>(this)->Server()->Tick() < m_RocketCooldownUntilTick;
 }
@@ -169,7 +169,7 @@ void CSpiderCompanion::Tick()
 			vec2 Dir = length(Delta) > 0.001f ? normalize(Delta) : vec2((float)m_Facing, 0.0f);
 			new CHeliRocket(&GameServer()->m_World, m_OwnerId, pTarget->GetPlayer()->GetCid(), pTarget->m_SpawnTick, m_Pos, Dir * 10.0f);
 			GameServer()->CreateSound(m_Pos, SOUND_GRENADE_FIRE, CClientMask().set());
-			if(!GameServer()->BrainTeeManager()->AdminCustomWeaponCooldownDisabled(m_OwnerId))
+			if(!GameServer()->StealTeeManager()->AdminCustomWeaponCooldownDisabled(m_OwnerId))
 				m_RocketCooldownUntilTick = Server()->Tick() + SpiderCompanion::COOLDOWN_SECONDS * Server()->TickSpeed();
 			ClearAttackTarget();
 		}

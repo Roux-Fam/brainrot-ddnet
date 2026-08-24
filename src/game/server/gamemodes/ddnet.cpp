@@ -12,8 +12,8 @@
 
 #include <game/mapitems.h>
 #include <game/server/entities/character.h>
-#include <game/server/braintee/braintee_account.h>
-#include <game/server/braintee/braintee_debug.h>
+#include <game/server/stealtee/accounts/account.h>
+#include <game/server/stealtee/core/debug.h>
 #include <game/server/gamecontext.h>
 #include <game/server/player.h>
 #include <game/server/score.h>
@@ -130,7 +130,7 @@ void CGameControllerDDNet::SetArmorProgress(CCharacter *pCharacter, int Progress
 
 void CGameControllerDDNet::Snap(int SnappingClient)
 {
-	if(!GameServer()->BrainTeeManager()->Registry().IsLoaded())
+	if(!GameServer()->StealTeeManager()->Registry().IsLoaded())
 	{
 		IGameController::Snap(SnappingClient);
 		return;
@@ -196,9 +196,9 @@ void CGameControllerDDNet::Snap(int SnappingClient)
 
 int CGameControllerDDNet::SnapPlayerScore(int SnappingClient, CPlayer *pPlayer)
 {
-	if(GameServer()->BrainTeeManager()->Registry().IsLoaded())
+	if(GameServer()->StealTeeManager()->Registry().IsLoaded())
 	{
-		const SBrainTeeAccount *pAcc = GameServer()->BrainTeeManager()->Accounts()->GetByClient(pPlayer->GetCid());
+		const SStealTeeAccount *pAcc = GameServer()->StealTeeManager()->Accounts()->GetByClient(pPlayer->GetCid());
 		return pAcc ? (int)std::min<int64_t>(pAcc->m_Balance, std::numeric_limits<int>::max()) : -1;
 	}
 
@@ -250,17 +250,17 @@ IGameController::CFinishTime CGameControllerDDNet::SnapMapBestTime(int SnappingC
 void CGameControllerDDNet::OnPlayerConnect(CPlayer *pPlayer)
 {
 	int ClientId = pPlayer->GetCid();
-	BrainTeeDbg("DDNet OnPlayerConnect: client %d begin", ClientId);
+	StealTeeDbg("DDNet OnPlayerConnect: client %d begin", ClientId);
 	IGameController::OnPlayerConnect(pPlayer);
-	BrainTeeDbg("DDNet OnPlayerConnect: client %d after base connect", ClientId);
+	StealTeeDbg("DDNet OnPlayerConnect: client %d after base connect", ClientId);
 
 	CScore *pScore = Score();
-	BrainTeeDbg("DDNet OnPlayerConnect: client %d score_ptr=%p", ClientId, (void *)pScore);
+	StealTeeDbg("DDNet OnPlayerConnect: client %d score_ptr=%p", ClientId, (void *)pScore);
 	if(pScore)
 	{
-		// Temporary stabilization: skip threaded player score initialization for BrainTee join path.
+		// Temporary stabilization: skip threaded player score initialization for StealTee join path.
 		// The current crash happens during connect, and this keeps the server joinable while we isolate SQL/score interactions.
-		BrainTeeDbg("DDNet OnPlayerConnect: client %d skipping score init for stability", ClientId);
+		StealTeeDbg("DDNet OnPlayerConnect: client %d skipping score init for stability", ClientId);
 	}
 
 	if(!Server()->ClientPrevIngame(ClientId))
@@ -268,13 +268,13 @@ void CGameControllerDDNet::OnPlayerConnect(CPlayer *pPlayer)
 		char aBuf[512];
 		str_format(aBuf, sizeof(aBuf), "'%s' entered and joined the %s", Server()->ClientName(ClientId), GetTeamName(pPlayer->GetTeam()));
 		GameServer()->SendChat(-1, TEAM_ALL, aBuf, -1, CGameContext::FLAG_SIX);
-		BrainTeeDbg("DDNet OnPlayerConnect: client %d after join chat", ClientId);
+		StealTeeDbg("DDNet OnPlayerConnect: client %d after join chat", ClientId);
 
 		GameServer()->SendChatTarget(ClientId, "DDraceNetwork Mod. Version: " GAME_VERSION);
 		GameServer()->SendChatTarget(ClientId, "please visit DDNet.org or say /info and make sure to read our /rules");
-		BrainTeeDbg("DDNet OnPlayerConnect: client %d after welcome chat", ClientId);
+		StealTeeDbg("DDNet OnPlayerConnect: client %d after welcome chat", ClientId);
 	}
-	BrainTeeDbg("DDNet OnPlayerConnect: client %d done", ClientId);
+	StealTeeDbg("DDNet OnPlayerConnect: client %d done", ClientId);
 }
 
 void CGameControllerDDNet::OnPlayerDisconnect(CPlayer *pPlayer, const char *pReason)

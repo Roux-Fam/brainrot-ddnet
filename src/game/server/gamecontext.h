@@ -9,11 +9,11 @@
 
 #include <base/types.h>
 
-#include "braintee/braintee_antibot.h"
-#include "braintee/braintee_discord_logger.h"
-#include "braintee/braintee_lobby.h"
-#include "braintee/braintee_manager.h"
-#include "braintee/braintee_votemenu.h"
+#include <game/server/stealtee/services/antibot.h>
+#include <game/server/stealtee/services/discord_logger.h>
+#include <game/server/stealtee/ui/lobby.h>
+#include <game/server/stealtee/core/stealtee.h>
+#include <game/server/stealtee/ui/vote_menu.h>
 
 #include <engine/console.h>
 #include <engine/server.h>
@@ -253,13 +253,13 @@ public:
 	CNetObj_PlayerInput GetLastPlayerInput(int ClientId) const;
 
 	IGameController *m_pController;
-	CBrainTeeManager m_BrainTeeManager;
-	CBrainTeeLobby m_BrainTeeLobby;
-	CBrainTeeDiscordLogger m_BrainTeeDiscordLogger;
-	CBrainTeeAntiBot m_BrainTeeAntiBot;
-	bool m_BrainTeeShutdownPending = false;
+	CStealTeeManager m_StealTeeManager;
+	CStealTeeLobby m_StealTeeLobby;
+	CStealTeeDiscordLogger m_StealTeeDiscordLogger;
+	CStealTeeAntiBot m_StealTeeAntiBot;
+	bool m_StealTeeShutdownPending = false;
 	CGameWorld m_World;
-	CBrainTeeVoteMenu m_BrainTeeVoteMenu;
+	CStealTeeVoteMenu m_StealTeeVoteMenu;
 
 	// helper functions
 	CCharacter *GetPlayerChar(int ClientId);
@@ -312,7 +312,7 @@ public:
 	CVoteOptionServer *m_pVoteOptionFirst;
 	CVoteOptionServer *m_pVoteOptionLast;
 
-	friend class CBrainTeeVoteMenu;
+	friend class CStealTeeVoteMenu;
 
 	// helper functions
 	void CreateDamageInd(vec2 Pos, float AngleMod, int Amount, CClientMask Mask = CClientMask().set());
@@ -546,7 +546,7 @@ private:
 	static void ConWhispers(IConsole::IResult *pResult, void *pUserData);
 	static void ConMapInfo(IConsole::IResult *pResult, void *pUserData);
 	static void ConTimeout(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeTimeout(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeTimeout(IConsole::IResult *pResult, void *pUserData);
 	static void ConPractice(IConsole::IResult *pResult, void *pUserData);
 	static void ConUnPractice(IConsole::IResult *pResult, void *pUserData);
 	static void ConPracticeCmdList(IConsole::IResult *pResult, void *pUserData);
@@ -634,40 +634,40 @@ private:
 	static void ConUninvite(IConsole::IResult *pResult, void *pUserData);
 
 	static void ConReloadCensorlist(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeSpawn(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeReload(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeSpawnId(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeHardSpawn(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeAdminSpawn(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeClearMap(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeRouletteStatus(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeRouletteCancel(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeRouletteForceResult(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeGiveMoney(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeSetMoney(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeGiveRubles(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeSetRubles(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeGiveDoorTokens(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeGiveModerator(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeStatus(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeAntiBotStatus(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeAntiBotUnbanIp(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeSetBase(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeRole(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeAccountDelete(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeAccountFactoryReset(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeAccountClearBase(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeAccountGiveVip(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeAccountInfo(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeAccountEdit(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeAccountForceChangePassword(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeAccountForceChangePin(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeGiveOnBase(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeServerLuck(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeAdminAbuseLuckyServer(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeJail(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeUnjail(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeVanish(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeSpawn(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeReload(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeSpawnId(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeHardSpawn(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeAdminSpawn(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeClearMap(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeRouletteStatus(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeRouletteCancel(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeRouletteForceResult(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeGiveMoney(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeSetMoney(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeGiveRubles(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeSetRubles(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeGiveDoorTokens(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeGiveModerator(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeStatus(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeAntiBotStatus(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeAntiBotUnbanIp(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeSetBase(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeRole(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeAccountDelete(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeAccountFactoryReset(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeAccountClearBase(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeAccountGiveVip(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeAccountInfo(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeAccountEdit(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeAccountForceChangePassword(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeAccountForceChangePin(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeGiveOnBase(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeServerLuck(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeAdminAbuseLuckyServer(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeJail(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeUnjail(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeVanish(IConsole::IResult *pResult, void *pUserData);
 	static void ConEffect1(IConsole::IResult *pResult, void *pUserData);
 	static void ConEffect2(IConsole::IResult *pResult, void *pUserData);
 	static void ConEffect3(IConsole::IResult *pResult, void *pUserData);
@@ -675,22 +675,22 @@ private:
 	void TickRconEffects();
 	void CreateRconPlayerParticles(int Effect);
 
-	static void ConBrainTeeRegister(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeLogin(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeePin(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeChangePassword(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeLogout(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeBet(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeePay(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeMoney(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeTopCash(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeTopIncome(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeTeamAdd(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeTeamAccept(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeTeamDecline(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeTeamDel(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeTeamLeave(IConsole::IResult *pResult, void *pUserData);
-	static void ConBrainTeeHome(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeRegister(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeLogin(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeePin(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeChangePassword(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeLogout(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeBet(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeePay(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeMoney(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeTopCash(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeTopIncome(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeTeamAdd(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeTeamAccept(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeTeamDecline(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeTeamDel(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeTeamLeave(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeHome(IConsole::IResult *pResult, void *pUserData);
 
 	CCharacter *GetPracticeCharacter(IConsole::IResult *pResult);
 
@@ -744,9 +744,9 @@ private:
 public:
 	CLayers *Layers() { return &m_Layers; }
 	CScore *Score() { return m_pScore; }
-	CBrainTeeManager *BrainTeeManager() { return &m_BrainTeeManager; }
-	CBrainTeeLobby *BrainTeeLobby() { return &m_BrainTeeLobby; }
-	CBrainTeeDiscordLogger *BrainTeeDiscordLogger() { return &m_BrainTeeDiscordLogger; }
+	CStealTeeManager *StealTeeManager() { return &m_StealTeeManager; }
+	CStealTeeLobby *StealTeeLobby() { return &m_StealTeeLobby; }
+	CStealTeeDiscordLogger *StealTeeDiscordLogger() { return &m_StealTeeDiscordLogger; }
 	void ClearVotes(int ClientId);
 
 	enum

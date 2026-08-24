@@ -3,7 +3,7 @@
 #include "laser.h"
 
 #include "character.h"
-#include <game/server/braintee/braintee_entity.h>
+#include <game/server/stealtee/gameplay/entity.h>
 
 #include <engine/shared/config.h>
 #include <engine/shared/protocol.h>
@@ -46,10 +46,10 @@ bool CLaser::HitCharacter(vec2 From, vec2 To)
 	static const vec2 StackedLaserShotgunBugSpeed = vec2(-2147483648.0f, -2147483648.0f);
 	SyncInteractState();
 	vec2 At;
-	vec2 BrainTeeAt;
+	vec2 StealTeeAt;
 	CCharacter *pOwnerChar = GameServer()->GetPlayerChar(m_Owner);
 	CCharacter *pHit;
-	CBrainTeeEntity *pHitBrainTee = nullptr;
+	CStealTeeEntity *pHitStealTee = nullptr;
 	bool pDontHitSelf = g_Config.m_SvOldLaser || (m_Bounces == 0 && !m_WasTele);
 
 	if(pOwnerChar ? (!pOwnerChar->LaserHitDisabled() && m_Type == WEAPON_LASER) || (!pOwnerChar->ShotgunHitDisabled() && m_Type == WEAPON_SHOTGUN) : g_Config.m_SvHit)
@@ -59,21 +59,21 @@ bool CLaser::HitCharacter(vec2 From, vec2 To)
 
 	if(m_Type == WEAPON_SHOTGUN)
 	{
-		pHitBrainTee = static_cast<CBrainTeeEntity *>(GameWorld()->IntersectEntity(m_Pos, To, 0.f, CGameWorld::ENTTYPE_BRAINTEE, BrainTeeAt));
-		if(pHitBrainTee && (!pHitBrainTee->CanBeHitBy(m_Owner) || !pHitBrainTee->CanReceiveWeaponImpulse()))
-			pHitBrainTee = nullptr;
+		pHitStealTee = static_cast<CStealTeeEntity *>(GameWorld()->IntersectEntity(m_Pos, To, 0.f, CGameWorld::ENTTYPE_STEALTEE, StealTeeAt));
+		if(pHitStealTee && (!pHitStealTee->CanBeHitBy(m_Owner) || !pHitStealTee->CanReceiveWeaponImpulse()))
+			pHitStealTee = nullptr;
 	}
 
 	if(pHit && !m_InteractState.CanHit(GameServer(), pHit->GetPlayer()->GetCid()))
 		pHit = nullptr;
 
-	if(pHit && pHitBrainTee && distance(m_Pos, BrainTeeAt) < distance(m_Pos, At))
+	if(pHit && pHitStealTee && distance(m_Pos, StealTeeAt) < distance(m_Pos, At))
 		pHit = nullptr;
 
-	if(!pHit && !pHitBrainTee)
+	if(!pHit && !pHitStealTee)
 		return false;
 	m_From = From;
-	m_Pos = pHit ? At : BrainTeeAt;
+	m_Pos = pHit ? At : StealTeeAt;
 	m_Energy = -1;
 	if(m_Type == WEAPON_SHOTGUN)
 	{
@@ -99,9 +99,9 @@ bool CLaser::HitCharacter(vec2 From, vec2 To)
 				pHit->ApplyMoveRestrictions();
 		}
 		else if(!g_Config.m_SvOldLaser)
-			pHitBrainTee->ApplyShotgunImpulse(m_PrevPos, Strength);
+			pHitStealTee->ApplyShotgunImpulse(m_PrevPos, Strength);
 		else if(pOwnerChar)
-			pHitBrainTee->ApplyShotgunImpulse(pOwnerChar->Core()->m_Pos, Strength);
+			pHitStealTee->ApplyShotgunImpulse(pOwnerChar->Core()->m_Pos, Strength);
 	}
 	else if(m_Type == WEAPON_LASER)
 	{

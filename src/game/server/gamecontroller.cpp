@@ -2,8 +2,8 @@
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
 #include "gamecontroller.h"
 
-#include "braintee/braintee_account.h"
-#include "braintee/braintee_tiles.h"
+#include <game/server/stealtee/accounts/account.h>
+#include <game/server/stealtee/gameplay/tiles.h>
 #include "entities/character.h"
 #include "entities/door.h"
 #include "entities/dragger.h"
@@ -173,12 +173,12 @@ bool IGameController::CanSpawn(int Team, vec2 *pOutPos, int ClientId)
 	if(Team == TEAM_SPECTATORS)
 		return false;
 
-	if(GameServer()->BrainTeeManager())
+	if(GameServer()->StealTeeManager())
 	{
-		const SBrainTeeAccount *pAcc = GameServer()->BrainTeeManager()->Accounts()->GetByClient(ClientId);
+		const SStealTeeAccount *pAcc = GameServer()->StealTeeManager()->Accounts()->GetByClient(ClientId);
 		if(pAcc && pAcc->m_RespawnMode == 1 && pAcc->m_OwnsBase && pAcc->m_BaseId >= 0)
 		{
-			const vec2 HomePos = GameServer()->BrainTeeManager()->Bases()->HomeSpawnPos(pAcc->m_BaseId);
+			const vec2 HomePos = GameServer()->StealTeeManager()->Bases()->HomeSpawnPos(pAcc->m_BaseId);
 			if(HomePos.x != 0.0f || HomePos.y != 0.0f)
 			{
 				*pOutPos = HomePos;
@@ -403,9 +403,9 @@ bool IGameController::OnEntity(int Index, int x, int y, int Layer, int Flags, bo
 	{
 		new CGun(&GameServer()->m_World, Pos, false, false, Layer, Number);
 	}
-	else if(BrainTeeTiles::IsSpawnEntity(Index))
+	else if(StealTeeTiles::IsSpawnEntity(Index))
 	{
-		GameServer()->BrainTeeManager()->OnSpawnTile(Index, Pos);
+		GameServer()->StealTeeManager()->OnSpawnTile(Index, Pos);
 		return true;
 	}
 
@@ -620,7 +620,7 @@ void IGameController::Snap(int SnappingClient)
 {
 	CNetObj_GameInfo GameInfo = {};
 	int SnappedGameFlags = GameFlags_ClampToSix(m_GameFlags);
-	if(GameServer()->BrainTeeManager() && GameServer()->BrainTeeManager()->Registry().IsLoaded())
+	if(GameServer()->StealTeeManager() && GameServer()->StealTeeManager()->Registry().IsLoaded())
 		SnappedGameFlags &= ~protocol7::GAMEFLAG_RACE;
 
 	GameInfo.m_GameFlags = SnappedGameFlags;

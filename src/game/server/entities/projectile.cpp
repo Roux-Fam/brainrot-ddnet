@@ -3,7 +3,7 @@
 #include "projectile.h"
 
 #include "character.h"
-#include <game/server/braintee/braintee_entity.h>
+#include <game/server/stealtee/gameplay/entity.h>
 
 #include <engine/shared/config.h>
 
@@ -100,8 +100,8 @@ void CProjectile::Tick()
 		pOwnerChar = GameServer()->GetPlayerChar(m_Owner);
 
 	CCharacter *pTargetChr = nullptr;
-	CBrainTeeEntity *pTargetBrainTee = nullptr;
-	vec2 BrainTeeAt;
+	CStealTeeEntity *pTargetStealTee = nullptr;
+	vec2 StealTeeAt;
 	const vec2 IntersectTo = Collide ? ColPos : CurPos;
 	vec2 CharacterAt = IntersectTo;
 
@@ -113,10 +113,10 @@ void CProjectile::Tick()
 
 	if(m_Type == WEAPON_GRENADE && (pOwnerChar ? !pOwnerChar->GrenadeHitDisabled() : g_Config.m_SvHit))
 	{
-		pTargetBrainTee = static_cast<CBrainTeeEntity *>(GameServer()->m_World.IntersectEntity(PrevPos, IntersectTo, m_Freeze ? 1.0f : 6.0f, CGameWorld::ENTTYPE_BRAINTEE, BrainTeeAt));
-		if(pTargetBrainTee && (!pTargetBrainTee->CanBeHitBy(m_Owner) || !pTargetBrainTee->CanReceiveWeaponImpulse()))
-			pTargetBrainTee = nullptr;
-		if(pTargetChr && pTargetBrainTee && distance(PrevPos, BrainTeeAt) < distance(PrevPos, CharacterAt))
+		pTargetStealTee = static_cast<CStealTeeEntity *>(GameServer()->m_World.IntersectEntity(PrevPos, IntersectTo, m_Freeze ? 1.0f : 6.0f, CGameWorld::ENTTYPE_STEALTEE, StealTeeAt));
+		if(pTargetStealTee && (!pTargetStealTee->CanBeHitBy(m_Owner) || !pTargetStealTee->CanReceiveWeaponImpulse()))
+			pTargetStealTee = nullptr;
+		if(pTargetChr && pTargetStealTee && distance(PrevPos, StealTeeAt) < distance(PrevPos, CharacterAt))
 			pTargetChr = nullptr;
 	}
 
@@ -144,10 +144,10 @@ void CProjectile::Tick()
 		return;
 	}
 
-	if(((pTargetChr && (pOwnerChar ? !pOwnerChar->GrenadeHitDisabled() : g_Config.m_SvHit || m_Owner == -1 || pTargetChr == pOwnerChar)) || pTargetBrainTee || Collide || GameLayerClipped(CurPos)) && !IsWeaponCollide)
+	if(((pTargetChr && (pOwnerChar ? !pOwnerChar->GrenadeHitDisabled() : g_Config.m_SvHit || m_Owner == -1 || pTargetChr == pOwnerChar)) || pTargetStealTee || Collide || GameLayerClipped(CurPos)) && !IsWeaponCollide)
 	{
-		if(pTargetBrainTee)
-			ColPos = BrainTeeAt;
+		if(pTargetStealTee)
+			ColPos = StealTeeAt;
 		if(m_Explosive /*??*/ && (!pTargetChr || (pTargetChr && (!m_Freeze || (m_Type == WEAPON_SHOTGUN && Collide)))))
 		{
 			int Number = 1;

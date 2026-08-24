@@ -25,10 +25,10 @@ class CTeamsCore
 {
 	int m_aTeam[MAX_CLIENTS];
 	bool m_aIsSolo[MAX_CLIENTS];
-	// BrainTee ownership: for a braintee client id -> owner client id (or -1),
+	// StealTee ownership: for a braintee client id -> owner client id (or -1),
 	// for a player client id -> the braintee client id they own (or -1).
-	int m_aBrainTeeOwner[MAX_CLIENTS];
-	int m_aOwnedBrainTee[MAX_CLIENTS];
+	int m_aStealTeeOwner[MAX_CLIENTS];
+	int m_aOwnedStealTee[MAX_CLIENTS];
 
 public:
 	bool m_IsDDRace16;
@@ -41,9 +41,9 @@ public:
 	bool CanCollide(int ClientId1, int ClientId2) const;
 	bool CanHook(int HookerId, int TargetId) const;
 
-	void SetBrainTeeOwner(int BrainTeeId, int OwnerClientId);
-	int BrainTeeOwner(int BrainTeeId) const;
-	int OwnedBrainTee(int OwnerClientId) const;
+	void SetStealTeeOwner(int StealTeeId, int OwnerClientId);
+	int StealTeeOwner(int StealTeeId) const;
+	int OwnedStealTee(int OwnerClientId) const;
 
 	int Team(int ClientId) const;
 	void Team(int ClientId, int Team);
