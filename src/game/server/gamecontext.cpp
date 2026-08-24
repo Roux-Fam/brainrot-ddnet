@@ -4723,11 +4723,8 @@ void CGameContext::ConStealTeeAccountForceChangePassword(IConsole::IResult *pRes
 		return;
 	}
 
-	const int TargetId = pAccounts->FindClientByLogin(Login.c_str());
-	if(TargetId >= 0)
-		pSelf->Server()->Kick(TargetId, "Account password was reset by administrator");
 	char aMessage[192];
-	str_format(aMessage, sizeof(aMessage), "password changed and sessions invalidated for account '%s'", Login.c_str());
+	str_format(aMessage, sizeof(aMessage), "password changed for account '%s'", Login.c_str());
 	pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee_security", aMessage);
 }
 
@@ -5462,7 +5459,7 @@ void CGameContext::OnConsoleInit()
 	Console()->Register("acc_vip", "s[login] i[days]", CFGFLAG_SERVER, ConStealTeeAccountGiveVip, this, "Grant account VIP days");
 	Console()->Register("acc_info", "r[login or player name]", CFGFLAG_SERVER, ConStealTeeAccountInfo, this, "Show account information");
 	Console()->Register("acc_set", "s[login] s[field] s[value]", CFGFLAG_SERVER, ConStealTeeAccountEdit, this, "Set an editable account field");
-	Console()->Register("acc_pass", "s[login] s[new password]", CFGFLAG_SERVER | CFGFLAG_NONTEEHISTORIC, ConStealTeeAccountForceChangePassword, this, "Replace password and close account sessions");
+	Console()->Register("acc_pass", "s[login] s[new password]", CFGFLAG_SERVER | CFGFLAG_NONTEEHISTORIC, ConStealTeeAccountForceChangePassword, this, "Replace the account password without closing sessions");
 	Console()->Register("acc_pin", "s[login] s[4 digit pin]", CFGFLAG_SERVER | CFGFLAG_NONTEEHISTORIC, ConStealTeeAccountForceChangePin, this, "Replace the account PIN");
 	Console()->Register("acc_tee_add", "s[login] s[tee_id] ?s[mutation]", CFGFLAG_SERVER, ConStealTeeGiveOnBase, this, "Add a Tee to an account base");
 	Console()->Register("srv_luck", "i[multiplier] i[minutes]", CFGFLAG_SERVER, ConStealTeeServerLuck, this, "Set this server luck multiplier");

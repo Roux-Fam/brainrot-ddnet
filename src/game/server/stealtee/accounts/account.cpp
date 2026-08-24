@@ -2427,22 +2427,12 @@ bool CStealTeeAccountManager::ForceChangePassword(const char *pLogin, const char
 	}
 	sqlite3_stmt *pStmt = nullptr;
 	bool Success = sqlite3_prepare_v2(m_pDatabase,
-		"UPDATE accounts SET password_hash=?1,auth_ip='',timeout_code='' WHERE login=?2", -1, &pStmt, nullptr) == SQLITE_OK;
+		"UPDATE accounts SET password_hash=?1 WHERE login=?2", -1, &pStmt, nullptr) == SQLITE_OK;
 	if(Success)
 	{
 		sqlite3_bind_text(pStmt, 1, aPasswordHash, -1, SQLITE_TRANSIENT);
 		sqlite3_bind_text(pStmt, 2, aLogin, -1, SQLITE_TRANSIENT);
 		Success = sqlite3_step(pStmt) == SQLITE_DONE && sqlite3_changes(m_pDatabase) == 1;
-	}
-	if(pStmt)
-		sqlite3_finalize(pStmt);
-	pStmt = nullptr;
-	if(Success)
-		Success = sqlite3_prepare_v2(m_pDatabase, "DELETE FROM account_sessions WHERE login=?1", -1, &pStmt, nullptr) == SQLITE_OK;
-	if(Success)
-	{
-		sqlite3_bind_text(pStmt, 1, aLogin, -1, SQLITE_TRANSIENT);
-		Success = sqlite3_step(pStmt) == SQLITE_DONE;
 	}
 	if(pStmt)
 		sqlite3_finalize(pStmt);
@@ -2458,16 +2448,10 @@ bool CStealTeeAccountManager::ForceChangePassword(const char *pLogin, const char
 
 	SStealTeeAccount &Acc = AccountIt->second;
 	str_copy(Acc.m_aPasswordHash, aPasswordHash);
-	Acc.m_aAuthIp[0] = '\0';
-	Acc.m_aTimeoutCode[0] = '\0';
 	auto BaselineIt = m_LastSavedAccounts.find(AccountIt->first);
 	if(BaselineIt != m_LastSavedAccounts.end())
-	{
 		str_copy(BaselineIt->second.m_aPasswordHash, aPasswordHash);
-		BaselineIt->second.m_aAuthIp[0] = '\0';
-		BaselineIt->second.m_aTimeoutCode[0] = '\0';
-	}
-	log_warn("braintee_security", "administrator forcibly changed password for account '%s' and invalidated sessions", aLogin);
+	log_warn("braintee_security", "administrator changed password for account '%s'", aLogin);
 	return true;
 }
 
