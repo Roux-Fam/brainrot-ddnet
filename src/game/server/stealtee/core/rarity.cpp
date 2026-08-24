@@ -17,7 +17,7 @@ const char *StealTeeRarityToString(EStealTeeRarity Rarity)
 	case EStealTeeRarity::EPIC: return "Epic";
 	case EStealTeeRarity::LEGENDARY: return "Legendary";
 	case EStealTeeRarity::MYTHIC: return "Mythic";
-	case EStealTeeRarity::BRAINROT_GOD: return "Brainrot God";
+	case EStealTeeRarity::ELITE: return "Elite";
 	case EStealTeeRarity::SECRET: return "Secret";
 	case EStealTeeRarity::OG: return "OG";
 	default: return "Common";
@@ -34,7 +34,7 @@ const char *StealTeeRarityShort(EStealTeeRarity Rarity)
 	case EStealTeeRarity::EPIC: return "Ep";
 	case EStealTeeRarity::LEGENDARY: return "Lg";
 	case EStealTeeRarity::MYTHIC: return "My";
-	case EStealTeeRarity::BRAINROT_GOD: return "Gd";
+	case EStealTeeRarity::ELITE: return "El";
 	case EStealTeeRarity::SECRET: return "Sc";
 	case EStealTeeRarity::OG: return "OG";
 	default: return "Cm";
@@ -113,8 +113,8 @@ bool StealTeeRarityFromString(const char *pStr, EStealTeeRarity &RarityOut)
 		RarityOut = EStealTeeRarity::LEGENDARY;
 	else if(str_comp_nocase(pStr, "Mythic") == 0)
 		RarityOut = EStealTeeRarity::MYTHIC;
-	else if(str_comp_nocase(pStr, "Brainrot God") == 0)
-		RarityOut = EStealTeeRarity::BRAINROT_GOD;
+	else if(str_comp_nocase(pStr, "Elite") == 0)
+		RarityOut = EStealTeeRarity::ELITE;
 	else if(str_comp_nocase(pStr, "Secret") == 0)
 		RarityOut = EStealTeeRarity::SECRET;
 	else if(str_comp_nocase(pStr, "OG") == 0)

@@ -32,9 +32,7 @@ class CStealTeeManager
 	static constexpr int VIRTUAL_CLIENT_ID_FIRST = SERVER_MAX_CLIENTS;
 	static constexpr int VIRTUAL_CLIENT_ID_COUNT = MAX_CLIENTS - SERVER_MAX_CLIENTS;
 	static constexpr int SPAWN_INTERVAL_SECONDS = 5;
-	static constexpr int HARD_SPAWN_INTERVAL_SECONDS = 60;
-	static constexpr int HARD_SPAWN_ROLL_DENOMINATOR = 2500;
-	static constexpr int GUARANTEED_GOD_SPAWN_SECONDS = 60 * 60;
+	static constexpr int GUARANTEED_ELITE_SPAWN_SECONDS = 60 * 60;
 	static constexpr int FREE_DESPAWN_SECONDS = 60;
 	static constexpr int LOGOUT_DELAY_SECONDS = 10;
 	static constexpr int TUTORIAL_GUIDE_CLIENT_ID = MAX_CLIENTS - 1;
@@ -79,8 +77,7 @@ class CStealTeeManager
 	int m_MapTileHeight = 0;
 	bool m_aVirtualClientIdsUsed[VIRTUAL_CLIENT_ID_COUNT] = {};
 	int m_LastIncomeTick = 0;
-	int m_LastGlobalHardRollTick = 0;
-	int m_LastGuaranteedGodSpawnTick = 0;
+	int m_LastGuaranteedEliteSpawnTick = 0;
 	int m_LastPersistTick = 0;
 	int m_LastDupeDetectionTick = 0;
 	std::unordered_map<std::string, int> m_DupeLogUntilTick;
@@ -150,8 +147,7 @@ class CStealTeeManager
 	void RegisterMapSpawns();
 	void ProcessSpawns();
 	void ProcessGlobalServerLuck();
-	void ProcessGlobalHardSpawn();
-	void ProcessGuaranteedGodSpawn();
+	void ProcessGuaranteedEliteSpawn();
 
 	CStealTeeEntity *FindByVirtualClientId(int VirtualClientId) const;
 	CStealTeeEntity *FindBasedAt(int BaseId, int SlotIndex) const;
@@ -201,7 +197,6 @@ public:
 	void OnGameTile(int TileIndex, vec2 Pos);
 	void SpawnAt(StealTeeTiles::ESpawnerType Type, vec2 Pos);
 	bool SpawnById(const char *pId, vec2 Pos, bool Broadcast = false);
-	bool SpawnHard(vec2 Pos);
 	bool GiveMoney(int ClientId, int Amount);
 	int MaxUpgradeLevel() const;
 	int MaxHammerUpgradeLevel() const;
@@ -284,7 +279,7 @@ public:
 	int64_t JailUntil(int ClientId);
 	int ServerLuckMultiplier() const;
 	int64_t ServerLuckUntil() const;
-	int GuaranteedGodSpawnSecondsLeft() const;
+	int GuaranteedEliteSpawnSecondsLeft() const;
 	int ServerLuckRublesCost(int Multiplier) const;
 	bool ToggleBaseShotgunEnabled(int ClientId, std::string &ErrorOut);
 	bool ToggleBaseGrenadeEnabled(int ClientId, std::string &ErrorOut);

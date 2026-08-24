@@ -85,13 +85,19 @@ bool CStealTeeRegistry::ParseDefinition(const json_value *pObject, SStealTeeDefi
 	if(pIncome && pIncome->type == json_integer)
 		DefOut.m_IncomePerSecond = std::max<int64_t>(0, json_int64_get(pIncome));
 
+	const json_value *pExperience = json_object_get(pObject, "experience_per_second");
+	if(!pExperience || pExperience->type != json_integer)
+		return false;
+	DefOut.m_ExperiencePerSecond = std::clamp((int)json_int_get(pExperience), 0, 1000000);
+
 	const json_value *pSpawnChance = json_object_get(pObject, "spawn_chance_percent");
 	if(pSpawnChance && pSpawnChance->type == json_integer)
 		DefOut.m_SpawnChancePercent = std::clamp((int)json_int_get(pSpawnChance), 0, 100);
 
-	const json_value *pHardSpawn = json_object_get(pObject, "hard_spawn");
-	if(pHardSpawn && (pHardSpawn->type == json_boolean || pHardSpawn->type == json_integer))
-		DefOut.m_HardSpawn = json_boolean_get(pHardSpawn);
+	const json_value *pSpawnTier = json_object_get(pObject, "spawn_tier");
+	if(!pSpawnTier || pSpawnTier->type != json_integer)
+		return false;
+	DefOut.m_SpawnTier = std::clamp((int)json_int_get(pSpawnTier), 1, 3);
 
 	return true;
 }

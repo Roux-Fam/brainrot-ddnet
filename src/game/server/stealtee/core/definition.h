@@ -29,8 +29,9 @@ struct SStealTeeDefinition
 	EStealTeeRarity m_Rarity = EStealTeeRarity::COMMON;
 	int64_t m_Cost = 0;
 	int64_t m_IncomePerSecond = 0;
+	int m_ExperiencePerSecond = 0;
 	int m_SpawnChancePercent = 100;
-	bool m_HardSpawn = false;
+	int m_SpawnTier = 1;
 	uint64_t m_ExtraDataHash = 0;
 
 	static int64_t MultiplyClamped(int64_t Value, int Multiplier)
@@ -63,6 +64,18 @@ struct SStealTeeDefinition
 		case EStealTeeMutation::FIRE: return MultiplyClamped(m_IncomePerSecond, 3);
 		case EStealTeeMutation::NONE:
 		default: return m_IncomePerSecond;
+		}
+	}
+
+	int EffectiveExperience(EStealTeeMutation Mutation) const
+	{
+		switch(Mutation)
+		{
+		case EStealTeeMutation::RAINBOW: return m_ExperiencePerSecond * 5;
+		case EStealTeeMutation::RADIATION: return m_ExperiencePerSecond * 3;
+		case EStealTeeMutation::FIRE: return m_ExperiencePerSecond * 2;
+		case EStealTeeMutation::NONE:
+		default: return m_ExperiencePerSecond;
 		}
 	}
 };

@@ -517,6 +517,7 @@ bool CStealTeeAccountManager::LoadAccountFromDatabase(const char *pLogin, bool U
 		else if(str_comp(pName, "rubles") == 0) Acc.m_Rubles = (int)Value;
 		else if(str_comp(pName, "vip_until") == 0) Acc.m_VipUntil = Value;
 		else if(str_comp(pName, "offline_income_since") == 0) Acc.m_OfflineIncomeSince = Value;
+		else if(str_comp(pName, "experience") == 0) Acc.m_Experience = (int)std::max<int64_t>(0, Value);
 		else if(str_comp(pName, "vip_prefix_enabled") == 0) Acc.m_VipPrefixEnabled = Value != 0;
 		else if(str_comp(pName, "rebirths") == 0) Acc.m_Rebirths = std::max(0, (int)Value);
 		else if(str_comp(pName, "base_id") == 0) Acc.m_BaseId = (int)Value;
@@ -1172,7 +1173,7 @@ bool CStealTeeAccountManager::SaveToDisk() const
 
 bool CStealTeeAccountManager::AccountPersistedEqual(const SStealTeeAccount &A, const SStealTeeAccount &B) const
 {
-	if(str_comp(A.m_aPasswordHash, B.m_aPasswordHash) != 0 || A.m_Balance != B.m_Balance || A.m_Rubles != B.m_Rubles ||
+	if(str_comp(A.m_aPasswordHash, B.m_aPasswordHash) != 0 || A.m_Balance != B.m_Balance || A.m_Experience != B.m_Experience || A.m_Rubles != B.m_Rubles ||
 		A.m_VipUntil != B.m_VipUntil || A.m_OfflineIncomeSince != B.m_OfflineIncomeSince || A.m_VipPrefixEnabled != B.m_VipPrefixEnabled || A.m_Rebirths != B.m_Rebirths || A.m_BaseId != B.m_BaseId ||
 		A.m_OwnsBase != B.m_OwnsBase || A.m_BaseTimerUpgradeLevel != B.m_BaseTimerUpgradeLevel ||
 		A.m_HammerStrengthUpgradeLevel != B.m_HammerStrengthUpgradeLevel || A.m_HammerCritChanceUpgradeLevel != B.m_HammerCritChanceUpgradeLevel ||
@@ -1217,7 +1218,7 @@ static bool SavedStealTeesEqual(const std::vector<SStealTeeSavedSlot> &A, const 
 
 static void MergeConcurrentAccountChanges(const SStealTeeAccount &Base, const SStealTeeAccount &Local, SStealTeeAccount &Remote)
 {
-	// Balance, DDubles and door tokens are already updated atomically by their
+	// Balance, experience, DDubles and door tokens are already updated atomically by their
 	// dedicated methods. Only merge them when an older composite operation changed
 	// the local snapshot (for example rebirth or transfer).
 	if(Local.m_Balance != Base.m_Balance)
@@ -1431,7 +1432,7 @@ bool CStealTeeAccountManager::SaveAccountToDatabase(const SStealTeeAccount &Loca
 			return sqlite3_step(pStmt) == SQLITE_DONE;
 		};
 #define SAVE_ACCOUNT_VALUE(Name, Field) Success = Success && Value(Name, Acc.Field)
-		SAVE_ACCOUNT_VALUE("balance", m_Balance); SAVE_ACCOUNT_VALUE("rubles", m_Rubles); SAVE_ACCOUNT_VALUE("vip_until", m_VipUntil); SAVE_ACCOUNT_VALUE("offline_income_since", m_OfflineIncomeSince); SAVE_ACCOUNT_VALUE("vip_prefix_enabled", m_VipPrefixEnabled); SAVE_ACCOUNT_VALUE("rebirths", m_Rebirths);
+		SAVE_ACCOUNT_VALUE("balance", m_Balance); SAVE_ACCOUNT_VALUE("experience", m_Experience); SAVE_ACCOUNT_VALUE("rubles", m_Rubles); SAVE_ACCOUNT_VALUE("vip_until", m_VipUntil); SAVE_ACCOUNT_VALUE("offline_income_since", m_OfflineIncomeSince); SAVE_ACCOUNT_VALUE("vip_prefix_enabled", m_VipPrefixEnabled); SAVE_ACCOUNT_VALUE("rebirths", m_Rebirths);
 		SAVE_ACCOUNT_VALUE("base_id", m_BaseId); SAVE_ACCOUNT_VALUE("owns_base", m_OwnsBase); SAVE_ACCOUNT_VALUE("base_timer_upgrade", m_BaseTimerUpgradeLevel);
 		SAVE_ACCOUNT_VALUE("hammer_strength_upgrade", m_HammerStrengthUpgradeLevel); SAVE_ACCOUNT_VALUE("hammer_crit_chance_upgrade", m_HammerCritChanceUpgradeLevel); SAVE_ACCOUNT_VALUE("hammer_crit_power_upgrade", m_HammerCritPowerUpgradeLevel);
 		SAVE_ACCOUNT_VALUE("hammer_strength_until", m_HammerStrengthUntil); SAVE_ACCOUNT_VALUE("hammer_crit_chance_until", m_HammerCritChanceUntil); SAVE_ACCOUNT_VALUE("hammer_crit_power_until", m_HammerCritPowerUntil); SAVE_ACCOUNT_VALUE("hammer_mode", m_HammerMode);
@@ -2823,6 +2824,17 @@ bool CStealTeeAccountManager::AddBalance(const char *pLogin, int64_t Amount)
 	SStealTeeAccount *pAcc = GetByLogin(pLogin); int64_t NewValue = 0;
 	if(!pAcc || !ChangeBalanceValue(pLogin, Amount, false, false, NewValue)) return false;
 	pAcc->m_Balance = NewValue; m_LastSavedAccounts[pLogin].m_Balance = NewValue; return true;
+}
+
+bool CStealTeeAccountManager::AddExperience(const char *pLogin, int Amount)
+{
+	SStealTeeAccount *pAcc = GetByLogin(pLogin);
+	int NewValue = 0;
+	if(!pAcc || !ChangeAccountValue(pLogin, "experience", Amount, false, false, true, NewValue))
+		return false;
+	pAcc->m_Experience = NewValue;
+	m_LastSavedAccounts[pLogin].m_Experience = NewValue;
+	return true;
 }
 
 bool CStealTeeAccountManager::SetBalance(const char *pLogin, int64_t Amount)

@@ -95,6 +95,7 @@ public:
 	const SStealTeeDefinition &Definition() const { return m_Definition; }
 	int DefinitionIndex() const { return m_DefinitionIndex; }
 	int64_t EffectiveIncome() const { return m_Definition.EffectiveIncome(m_Mutation); }
+	int EffectiveExperience() const { return m_Definition.EffectiveExperience(m_Mutation); }
 	int64_t EffectiveCost() const { return m_Definition.EffectiveCost(m_Mutation); }
 	int VirtualClientId() const { return m_VirtualClientId; }
 	CCharacterCore &Core() { return m_Core; }

@@ -38,6 +38,21 @@ kept intentionally until a deployment migration is available:
 New definition files should use `data/stealtee/stealtees.json` and the
 `stealtees` array.
 
+## Spawn tiers
+
+Every Tee definition has an explicit `spawn_tier`. The three pools do not mix:
+
+- tile `160` spawns tier 1 regular Tees;
+- tile `241` spawns tier 2 valuable Tees;
+- tile `242` spawns tier 3 top Tees.
+
+Definitions also provide `experience_per_second`. Purchased Tees generate that
+XP for their online owner once per second; mutation multipliers apply to XP as
+well as money. XP is persisted in the shared account value store.
+
+The bundled catalog now contains only Tee characters. The former brainrot
+character catalog is no longer part of the game data.
+
 ## Audit notes
 
 Resolved during the structural refactor:

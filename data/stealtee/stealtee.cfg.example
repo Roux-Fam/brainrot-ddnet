@@ -10,16 +10,17 @@ sv_braintee_file "stealtee/stealtees.json"
 #   "rarity_weights": { "<Rarity>": <weight>, ... },
 #   "stealtees": [
 #     {
-#       "id":                "tung_tung_sahur",
-#       "name":              "Tung Tung Tung Sahur",
+#       "id":                "blue_kitty",
+#       "name":              "Blue Kitty",
 #       "skin":              "default",
 #       "color_body":        16711680,
 #       "color_feet":        255,
 #       "rarity":            "Mythic",
 #       "cost":              50000,
 #       "income_per_second":     120,
+#       "experience_per_second":  10,
 #       "spawn_chance_percent":  30,
-#       "hard_spawn":            true
+#       "spawn_tier":            2
 #     }
 #   ]
 # }
@@ -34,15 +35,15 @@ sv_braintee_file "stealtee/stealtees.json"
 # 169  TILE_STEALTEE_DOOR_TOP       - door top marker (same X column as 153)
 # 153  TILE_STEALTEE_DOOR_BOTTOM    - door bottom marker (up to 7 tiles between top and bottom)
 # 154  TILE_STEALTEE_BUTTON         - open door for 30 seconds (members only)
-# 155  TILE_STEALTEE_SLOT           - brainrot slot
-# 156  TILE_STEALTEE_SELL           - sell brainrot (70% of cost)
-# 157  TILE_STEALTEE_RICH_HOOK      - hooking braintees here requires enough money
+# 155  TILE_STEALTEE_SLOT           - Tee slot
+# 156  TILE_STEALTEE_SELL           - sell Tee (70% of cost)
+# 157  TILE_STEALTEE_RICH_HOOK      - hooking Tees here requires enough money
 # 170  TILE_STEALTEE_BLOCKER        - permanent blocker for all players
-# 160  TILE_STEALTEE_SPAWNER        - normal spawner (every 6s)
-# 161  TILE_STEALTEE_HARD_SPAWNER   - rare hard_spawn pool + broadcast
-# 162  TILE_STEALTEE_ADMIN_SPAWNER  - rcon-only marker
+# 160  TILE_STEALTEE_SPAWNER_TIER_1 - regular Tees
+# 241  TILE_STEALTEE_SPAWNER_TIER_2 - better Tees
+# 242  TILE_STEALTEE_SPAWNER_TIER_3 - best Tees
 #
-# Entities 39-41 mirror spawner types 160-162.
+# Entities 39-41 mirror spawner tiers 1-3 for legacy maps.
 #
 # ---------------------------------------------------------------------------
 # Player chat commands
@@ -60,7 +61,7 @@ sv_braintee_file "stealtee/stealtees.json"
 # braintee_reload
 # braintee_spawn [x] [y]
 # braintee_spawn_id <id> [x] [y]
-# braintee_hard_spawn [x] [y]
+# stealtee_spawn_tier3 [x] [y]
 # braintee_admin_spawn <id> [x] [y]
 # braintee_give_money <client> <amount>
 # braintee_set_base <client> <base_id>

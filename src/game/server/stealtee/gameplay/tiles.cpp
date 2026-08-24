@@ -64,8 +64,8 @@ bool IsStealTeeTile(int TileIndex)
 	return IsBaseTile(TileIndex) || IsSlotTile(TileIndex) || IsDoorTopTile(TileIndex) ||
 	       IsDoorBottomTile(TileIndex) || IsButtonTile(TileIndex) || IsSellTile(TileIndex) ||
 	       IsRichHookTile(TileIndex) || IsBlockerTile(TileIndex) || IsJailTile(TileIndex) || IsRouletteTile(TileIndex) ||
-	       TileIndex == TILE_STEALTEE_SPAWNER || TileIndex == TILE_STEALTEE_HARD_SPAWNER ||
-	       TileIndex == TILE_STEALTEE_ADMIN_SPAWNER;
+	       TileIndex == TILE_STEALTEE_SPAWNER_TIER_1 || TileIndex == TILE_STEALTEE_SPAWNER_TIER_2 ||
+	       TileIndex == TILE_STEALTEE_SPAWNER_TIER_3;
 }
 
 bool IsBaseRelatedTile(int TileIndex)
@@ -82,29 +82,29 @@ bool IsSpawnEntity(int EntityIndex)
 
 bool IsSpawnGameTile(int TileIndex)
 {
-	return TileIndex == TILE_STEALTEE_SPAWNER || TileIndex == TILE_STEALTEE_HARD_SPAWNER ||
-	       TileIndex == TILE_STEALTEE_ADMIN_SPAWNER;
+	return TileIndex == TILE_STEALTEE_SPAWNER_TIER_1 || TileIndex == TILE_STEALTEE_SPAWNER_TIER_2 ||
+	       TileIndex == TILE_STEALTEE_SPAWNER_TIER_3;
 }
 
 ESpawnerType SpawnerTypeFromEntity(int EntityIndex)
 {
 	if(EntityIndex == ENTITY_STEALTEE_SPAWNER)
-		return SPAWNER_NORMAL;
+		return SPAWNER_TIER_1;
 	if(EntityIndex == ENTITY_STEALTEE_HARD_SPAWNER)
-		return SPAWNER_HARD;
+		return SPAWNER_TIER_2;
 	if(EntityIndex == ENTITY_STEALTEE_ADMIN_SPAWNER)
-		return SPAWNER_ADMIN;
+		return SPAWNER_TIER_3;
 	return SPAWNER_NONE;
 }
 
 ESpawnerType SpawnerTypeFromGameTile(int TileIndex)
 {
-	if(TileIndex == TILE_STEALTEE_SPAWNER)
-		return SPAWNER_NORMAL;
-	if(TileIndex == TILE_STEALTEE_HARD_SPAWNER)
-		return SPAWNER_HARD;
-	if(TileIndex == TILE_STEALTEE_ADMIN_SPAWNER)
-		return SPAWNER_ADMIN;
+	if(TileIndex == TILE_STEALTEE_SPAWNER_TIER_1)
+		return SPAWNER_TIER_1;
+	if(TileIndex == TILE_STEALTEE_SPAWNER_TIER_2)
+		return SPAWNER_TIER_2;
+	if(TileIndex == TILE_STEALTEE_SPAWNER_TIER_3)
+		return SPAWNER_TIER_3;
 	return SPAWNER_NONE;
 }
 
@@ -126,12 +126,12 @@ ETileRole TileRoleFromIndex(int TileIndex)
 		return TILE_ROLE_RICH_HOOK;
 	if(IsBlockerTile(TileIndex))
 		return TILE_ROLE_BLOCKER;
-	if(TileIndex == TILE_STEALTEE_SPAWNER)
-		return TILE_ROLE_SPAWNER;
-	if(TileIndex == TILE_STEALTEE_HARD_SPAWNER)
-		return TILE_ROLE_HARD_SPAWNER;
-	if(TileIndex == TILE_STEALTEE_ADMIN_SPAWNER)
-		return TILE_ROLE_ADMIN_SPAWNER;
+	if(TileIndex == TILE_STEALTEE_SPAWNER_TIER_1)
+		return TILE_ROLE_SPAWNER_TIER_1;
+	if(TileIndex == TILE_STEALTEE_SPAWNER_TIER_2)
+		return TILE_ROLE_SPAWNER_TIER_2;
+	if(TileIndex == TILE_STEALTEE_SPAWNER_TIER_3)
+		return TILE_ROLE_SPAWNER_TIER_3;
 	return TILE_ROLE_NONE;
 }
 }

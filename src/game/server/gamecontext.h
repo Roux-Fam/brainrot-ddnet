@@ -637,7 +637,7 @@ private:
 	static void ConStealTeeSpawn(IConsole::IResult *pResult, void *pUserData);
 	static void ConStealTeeReload(IConsole::IResult *pResult, void *pUserData);
 	static void ConStealTeeSpawnId(IConsole::IResult *pResult, void *pUserData);
-	static void ConStealTeeHardSpawn(IConsole::IResult *pResult, void *pUserData);
+	static void ConStealTeeTier3Spawn(IConsole::IResult *pResult, void *pUserData);
 	static void ConStealTeeAdminSpawn(IConsole::IResult *pResult, void *pUserData);
 	static void ConStealTeeClearMap(IConsole::IResult *pResult, void *pUserData);
 	static void ConStealTeeRouletteStatus(IConsole::IResult *pResult, void *pUserData);

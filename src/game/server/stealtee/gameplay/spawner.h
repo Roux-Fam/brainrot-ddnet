@@ -16,8 +16,7 @@ public:
 	void Init(const CStealTeeRegistry *pRegistry, CPrng *pPrng);
 	void SetLuckMultiplier(int Multiplier);
 
-	bool PickDefinition(SStealTeeDefinition &DefOut, EStealTeeMutation &MutationOut) const;
-	bool PickHardDefinition(SStealTeeDefinition &DefOut, EStealTeeMutation &MutationOut) const;
+	bool PickDefinitionForTier(int Tier, SStealTeeDefinition &DefOut, EStealTeeMutation &MutationOut) const;
 	bool PickById(const char *pId, SStealTeeDefinition &DefOut) const;
 };
 

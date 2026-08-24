@@ -11,7 +11,7 @@ enum class EStealTeeRarity
 	EPIC,
 	LEGENDARY,
 	MYTHIC,
-	BRAINROT_GOD,
+	ELITE,
 	SECRET,
 	OG,
 	NUM

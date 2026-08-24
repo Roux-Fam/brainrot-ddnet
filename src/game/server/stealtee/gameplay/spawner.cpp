@@ -57,7 +57,7 @@ static int ApplyLuckWeight(int Weight, EStealTeeRarity Rarity, int LuckMultiplie
 	return (int)std::clamp(Boosted, 1.0, 2000000000.0);
 }
 
-bool CStealTeeSpawner::PickDefinition(SStealTeeDefinition &DefOut, EStealTeeMutation &MutationOut) const
+bool CStealTeeSpawner::PickDefinitionForTier(int Tier, SStealTeeDefinition &DefOut, EStealTeeMutation &MutationOut) const
 {
 	if(!m_pRegistry || !m_pRegistry->IsLoaded() || !m_pPrng)
 		return false;
@@ -71,53 +71,9 @@ bool CStealTeeSpawner::PickDefinition(SStealTeeDefinition &DefOut, EStealTeeMuta
 	for(int i = 0; i < (int)Definitions.size(); i++)
 	{
 		const SStealTeeDefinition &Def = Definitions[i];
-		if(Def.m_SpawnChancePercent <= 0)
+		if(Def.m_SpawnTier != Tier || Def.m_SpawnChancePercent <= 0)
 			continue;
 
-		const int Weight = ApplyLuckWeight(Def.m_SpawnChancePercent * m_pRegistry->Weights().GetWeight(Def.m_Rarity), Def.m_Rarity, m_LuckMultiplier);
-		if(Weight <= 0)
-			continue;
-		TotalWeight += Weight;
-		Candidates.push_back(i);
-		CandidateWeights.push_back(Weight);
-	}
-
-	if(Candidates.empty() || TotalWeight <= 0)
-		return false;
-
-	int Roll = (int)(m_pPrng->RandomBits() % (unsigned)TotalWeight);
-	for(size_t i = 0; i < Candidates.size(); i++)
-	{
-		const SStealTeeDefinition &Def = Definitions[Candidates[i]];
-		Roll -= CandidateWeights[i];
-		if(Roll < 0)
-		{
-			DefOut = Def;
-			MutationOut = PickMutation(m_pPrng);
-			return true;
-		}
-	}
-
-	DefOut = Definitions[Candidates.back()];
-	MutationOut = PickMutation(m_pPrng);
-	return true;
-}
-
-bool CStealTeeSpawner::PickHardDefinition(SStealTeeDefinition &DefOut, EStealTeeMutation &MutationOut) const
-{
-	if(!m_pRegistry || !m_pRegistry->IsLoaded() || !m_pPrng)
-		return false;
-
-	const auto &Definitions = m_pRegistry->Definitions();
-	std::vector<int> Candidates;
-	std::vector<int> CandidateWeights;
-	int TotalWeight = 0;
-
-	for(int i = 0; i < (int)Definitions.size(); i++)
-	{
-		const SStealTeeDefinition &Def = Definitions[i];
-		if(!Def.m_HardSpawn || Def.m_SpawnChancePercent <= 0)
-			continue;
 		const int Weight = ApplyLuckWeight(Def.m_SpawnChancePercent * m_pRegistry->Weights().GetWeight(Def.m_Rarity), Def.m_Rarity, m_LuckMultiplier);
 		if(Weight <= 0)
 			continue;

@@ -4256,7 +4256,7 @@ void CGameContext::ConStealTeeSpawn(IConsole::IResult *pResult, void *pUserData)
 	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
 	vec2 Pos = GetStealTeeSpawnPos(pSelf, pResult, 0);
 	const int Before = pSelf->StealTeeManager()->NumEntities();
-	pSelf->StealTeeManager()->SpawnAt(StealTeeTiles::SPAWNER_NORMAL, Pos);
+	pSelf->StealTeeManager()->SpawnAt(StealTeeTiles::SPAWNER_TIER_1, Pos);
 	if(pSelf->StealTeeManager()->NumEntities() > Before)
 		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "spawned braintee");
 }
@@ -4275,12 +4275,12 @@ void CGameContext::ConStealTeeSpawnId(IConsole::IResult *pResult, void *pUserDat
 		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "spawned braintee");
 }
 
-void CGameContext::ConStealTeeHardSpawn(IConsole::IResult *pResult, void *pUserData)
+void CGameContext::ConStealTeeTier3Spawn(IConsole::IResult *pResult, void *pUserData)
 {
 	CGameContext *pSelf = static_cast<CGameContext *>(pUserData);
 	vec2 Pos = GetStealTeeSpawnPos(pSelf, pResult, 0);
-	if(pSelf->StealTeeManager()->SpawnHard(Pos))
-		pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "braintee", "hard spawn triggered");
+	pSelf->StealTeeManager()->SpawnAt(StealTeeTiles::SPAWNER_TIER_3, Pos);
+	pSelf->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "stealtee", "tier 3 spawn triggered");
 }
 
 void CGameContext::ConStealTeeAdminSpawn(IConsole::IResult *pResult, void *pUserData)
@@ -5140,7 +5140,7 @@ void CGameContext::ConStealTeeMoney(IConsole::IResult *pResult, void *pUserData)
 	char aBuf[160];
 	str_format(aBuf, sizeof(aBuf), "Аккаунт: %s", pAcc->m_aLogin);
 	pSelf->SendChatTarget(ClientId, aBuf);
-	str_format(aBuf, sizeof(aBuf), "Монеты: %lld | DDubles: %d", (long long)pAcc->m_Balance, pAcc->m_Rubles);
+	str_format(aBuf, sizeof(aBuf), "Монеты: %lld | XP: %d | DDubles: %d", (long long)pAcc->m_Balance, pAcc->m_Experience, pAcc->m_Rubles);
 	pSelf->SendChatTarget(ClientId, aBuf);
 	str_format(aBuf, sizeof(aBuf), "Перерождения: %d | StealTee на базе: %d", pAcc->m_Rebirths, (int)pAcc->m_SavedBaseStealTees.size());
 	pSelf->SendChatTarget(ClientId, aBuf);
@@ -5493,7 +5493,7 @@ void CGameContext::OnConsoleInit()
 	Console()->Register("effect3", "", CFGFLAG_SERVER, ConEffect3, this, "Toggle disco particles for everyone");
 	Console()->Register("braintee_spawn", "?f[x] ?f[y]", CFGFLAG_SERVER | CMDFLAG_TEST, ConStealTeeSpawn, this, "Spawn a random braintee");
 	Console()->Register("braintee_spawn_id", "r[id] ?f[x] ?f[y]", CFGFLAG_SERVER | CMDFLAG_TEST, ConStealTeeSpawnId, this, "Spawn braintee by id");
-	Console()->Register("braintee_hard_spawn", "?f[x] ?f[y]", CFGFLAG_SERVER | CMDFLAG_TEST, ConStealTeeHardSpawn, this, "Hard spawner roll at position");
+	Console()->Register("stealtee_spawn_tier3", "?f[x] ?f[y]", CFGFLAG_SERVER | CMDFLAG_TEST, ConStealTeeTier3Spawn, this, "Spawn a tier 3 Tee at position");
 	Console()->Register("braintee_admin_spawn", "r[id] ?f[x] ?f[y]", CFGFLAG_SERVER | CMDFLAG_TEST, ConStealTeeAdminSpawn, this, "Admin spawner spawn by id");
 	Console()->Register("braintee_clear_map", "", CFGFLAG_SERVER, ConStealTeeClearMap, this, "Remove loose StealTees from the map");
 	Console()->Register("braintee_roulette_status", "", CFGFLAG_SERVER, ConStealTeeRouletteStatus, this, "Show RUS-3 roulette state");

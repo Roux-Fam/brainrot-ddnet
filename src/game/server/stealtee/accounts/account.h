@@ -35,6 +35,7 @@ struct SStealTeeAccount
 	char m_aLogin[64] = "";
 	char m_aPasswordHash[128] = "";
 	int64_t m_Balance = 0;
+	int m_Experience = 0;
 	int m_Rubles = 0;
 	int64_t m_VipUntil = 0;
 	int64_t m_OfflineIncomeSince = 0;
@@ -173,6 +174,7 @@ public:
 	bool IsLoggedIn(int ClientId) const;
 	int64_t Balance(int ClientId) const;
 	bool AddBalance(const char *pLogin, int64_t Amount);
+	bool AddExperience(const char *pLogin, int Amount);
 	bool SetBalance(const char *pLogin, int64_t Amount);
 	bool SpendBalance(const char *pLogin, int64_t Amount);
 	bool PerformRebirth(const char *pLogin, int Cost, int MaxRebirths, std::string &ErrorOut);

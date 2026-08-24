@@ -265,7 +265,7 @@ static const char *StealTeeRarityNameRu(EStealTeeRarity Rarity)
 	case EStealTeeRarity::EPIC: return "Эпическая";
 	case EStealTeeRarity::LEGENDARY: return "Легендарная";
 	case EStealTeeRarity::MYTHIC: return "Мифическая";
-	case EStealTeeRarity::BRAINROT_GOD: return "Brainrot God";
+	case EStealTeeRarity::ELITE: return "Elite";
 	case EStealTeeRarity::SECRET: return "Секретная";
 	case EStealTeeRarity::OG: return "OG";
 	case EStealTeeRarity::NUM:
@@ -393,8 +393,7 @@ void CStealTeeManager::Reset()
 		m_aLogoutEndTick[ClientId] = 0;
 		m_aLogoutLastSeconds[ClientId] = -1;
 	}
-	m_LastGlobalHardRollTick = 0;
-	m_LastGuaranteedGodSpawnTick = m_pGameContext ? m_pGameContext->Server()->Tick() : 0;
+	m_LastGuaranteedEliteSpawnTick = m_pGameContext ? m_pGameContext->Server()->Tick() : 0;
 	m_LastDupeDetectionTick = 0;
 	m_DupeLogUntilTick.clear();
 	m_CompleteBaseInventories.clear();
@@ -616,8 +615,7 @@ void CStealTeeManager::RegisterMapSpawns()
 		const vec2 Pos(X * 32.0f + 16.0f, Y * 32.0f + 16.0f);
 
 		RegisterSpawnPoint(Type, Pos);
-		if(Type == StealTeeTiles::SPAWNER_NORMAL)
-			SpawnAt(Type, Pos);
+		SpawnAt(Type, Pos);
 	}
 	ReconcileVirtualClientIds();
 }
@@ -863,9 +861,6 @@ void CStealTeeManager::ProcessSpawns()
 
 	for(SSpawnPoint &Point : m_vSpawnPoints)
 	{
-		if(Point.m_Type != StealTeeTiles::SPAWNER_NORMAL)
-			continue;
-
 		if(!Point.m_SpawnedOnce)
 			continue;
 
@@ -875,37 +870,6 @@ void CStealTeeManager::ProcessSpawns()
 			Point.m_LastSpawnTick = CurrentTick;
 		}
 	}
-}
-
-void CStealTeeManager::ProcessGlobalHardSpawn()
-{
-	if(!m_pGameContext || !m_Registry.IsLoaded())
-		return;
-
-	CPrng *pPrng = m_pGameContext->m_World.m_Core.m_pPrng;
-	if(!pPrng)
-		return;
-
-	std::vector<int> HardIndices;
-	for(int i = 0; i < (int)m_vSpawnPoints.size(); i++)
-	{
-		if(m_vSpawnPoints[i].m_Type == StealTeeTiles::SPAWNER_HARD)
-			HardIndices.push_back(i);
-	}
-	if(HardIndices.empty())
-		return;
-
-	const int CurrentTick = m_pGameContext->Server()->Tick();
-	const int HardIntervalTicks = HARD_SPAWN_INTERVAL_SECONDS * m_pGameContext->Server()->TickSpeed();
-	if(m_LastGlobalHardRollTick > 0 && CurrentTick - m_LastGlobalHardRollTick < HardIntervalTicks)
-		return;
-	m_LastGlobalHardRollTick = CurrentTick;
-
-	if((int)(pPrng->RandomBits() % HARD_SPAWN_ROLL_DENOMINATOR) != 0)
-		return;
-
-	const int Pick = (int)(pPrng->RandomBits() % (unsigned)HardIndices.size());
-	SpawnHard(m_vSpawnPoints[HardIndices[Pick]].m_Pos);
 }
 
 int CStealTeeManager::FindDefinitionIndex(const SStealTeeDefinition &Def) const
@@ -956,21 +920,14 @@ void CStealTeeManager::SpawnAt(StealTeeTiles::ESpawnerType Type, vec2 Pos)
 
 	SStealTeeDefinition Def;
 	EStealTeeMutation Mutation = EStealTeeMutation::NONE;
-	if(Type == StealTeeTiles::SPAWNER_HARD)
+	const int Tier = Type == StealTeeTiles::SPAWNER_TIER_3 ? 3 : Type == StealTeeTiles::SPAWNER_TIER_2 ? 2 : 1;
+	if(!m_Spawner.PickDefinitionForTier(Tier, Def, Mutation))
 	{
-		if(!m_Spawner.PickHardDefinition(Def, Mutation))
-			return;
-		SpawnDefinitionAt(Def, Pos, Mutation, true);
+		log_warn("stealtee", "no tier %d Tee definition at (%.0f, %.0f)", Tier, Pos.x, Pos.y);
 		return;
 	}
 
-	if(!m_Spawner.PickDefinition(Def, Mutation))
-	{
-		log_warn("braintee", "no braintee definition at (%.0f, %.0f)", Pos.x, Pos.y);
-		return;
-	}
-
-	SpawnDefinitionAt(Def, Pos, Mutation, false);
+	SpawnDefinitionAt(Def, Pos, Mutation, Tier >= 3);
 }
 
 bool CStealTeeManager::SpawnById(const char *pId, vec2 Pos, bool Broadcast)
@@ -985,27 +942,13 @@ bool CStealTeeManager::SpawnById(const char *pId, vec2 Pos, bool Broadcast)
 	return SpawnDefinitionAt(Def, Pos, EStealTeeMutation::NONE, Broadcast);
 }
 
-bool CStealTeeManager::SpawnHard(vec2 Pos)
-{
-	if(!m_Registry.IsLoaded())
-		return false;
-
-	SStealTeeDefinition Def;
-	EStealTeeMutation Mutation = EStealTeeMutation::NONE;
-	if(!m_Spawner.PickHardDefinition(Def, Mutation))
-		return false;
-
-	return SpawnDefinitionAt(Def, Pos, Mutation, true);
-}
-
 void CStealTeeManager::OnSpawnTile(int EntityIndex, vec2 Pos)
 {
 	const StealTeeTiles::ESpawnerType Type = StealTeeTiles::SpawnerTypeFromEntity(EntityIndex);
 	if(Type != StealTeeTiles::SPAWNER_NONE)
 	{
 		RegisterSpawnPoint(Type, Pos);
-		if(Type == StealTeeTiles::SPAWNER_NORMAL)
-			SpawnAt(Type, Pos);
+		SpawnAt(Type, Pos);
 	}
 }
 
@@ -1015,8 +958,7 @@ void CStealTeeManager::OnGameTile(int TileIndex, vec2 Pos)
 	if(Type != StealTeeTiles::SPAWNER_NONE)
 	{
 		RegisterSpawnPoint(Type, Pos);
-		if(Type == StealTeeTiles::SPAWNER_NORMAL)
-			SpawnAt(Type, Pos);
+		SpawnAt(Type, Pos);
 	}
 }
 
@@ -1153,6 +1095,7 @@ void CStealTeeManager::ProcessIncome()
 	if(m_LastIncomeTick > 0 && CurrentTick - m_LastIncomeTick < TickSpeed)
 		return;
 	m_LastIncomeTick = CurrentTick;
+	std::unordered_map<std::string, int> ExperienceByOwner;
 
 	for(CStealTeeEntity *pEntity : m_vpEntities)
 	{
@@ -1174,6 +1117,13 @@ void CStealTeeManager::ProcessIncome()
 			StealTeeMultiplyClamped(pEntity->EffectiveIncome(), 10 + Rebirths),
 			VipMultiplier);
 		pEntity->AddStoredIncomeTenths(IncomeTenths);
+		ExperienceByOwner[pEntity->OwnerLogin()] += pEntity->EffectiveExperience();
+	}
+
+	for(const auto &[Login, Experience] : ExperienceByOwner)
+	{
+		if(Experience > 0)
+			m_Accounts.AddExperience(Login.c_str(), Experience);
 	}
 }
 
@@ -1877,43 +1827,43 @@ bool CStealTeeManager::PlaceCarriedAt(int ClientId, int BaseId, int SlotIndex)
 	return true;
 }
 
-void CStealTeeManager::ProcessGuaranteedGodSpawn()
+void CStealTeeManager::ProcessGuaranteedEliteSpawn()
 {
 	if(!m_pGameContext || !m_Registry.IsLoaded() || m_vSpawnPoints.empty())
 		return;
 
 	const int CurrentTick = m_pGameContext->Server()->Tick();
-	const int IntervalTicks = GUARANTEED_GOD_SPAWN_SECONDS * m_pGameContext->Server()->TickSpeed();
-	if(CurrentTick - m_LastGuaranteedGodSpawnTick < IntervalTicks)
+	const int IntervalTicks = GUARANTEED_ELITE_SPAWN_SECONDS * m_pGameContext->Server()->TickSpeed();
+	if(CurrentTick - m_LastGuaranteedEliteSpawnTick < IntervalTicks)
 		return;
 
 	CPrng *pPrng = m_pGameContext->m_World.m_Core.m_pPrng;
 	if(!pPrng)
 		return;
 
-	std::vector<const SStealTeeDefinition *> vpGods;
+	std::vector<const SStealTeeDefinition *> vpEliteTees;
 	for(const SStealTeeDefinition &Def : m_Registry.Definitions())
 	{
-		if(Def.m_Rarity == EStealTeeRarity::BRAINROT_GOD)
-			vpGods.push_back(&Def);
+		if(Def.m_Rarity == EStealTeeRarity::ELITE)
+			vpEliteTees.push_back(&Def);
 	}
-	if(vpGods.empty())
+	if(vpEliteTees.empty())
 		return;
 
 	std::vector<int> vFreeSpawns;
 	for(int i = 0; i < (int)m_vSpawnPoints.size(); i++)
 	{
-		if(!HasSpawnAt(m_vSpawnPoints[i].m_Pos))
+		if(m_vSpawnPoints[i].m_Type == StealTeeTiles::SPAWNER_TIER_3 && !HasSpawnAt(m_vSpawnPoints[i].m_Pos))
 			vFreeSpawns.push_back(i);
 	}
 	if(vFreeSpawns.empty())
 		return;
 
-	const SStealTeeDefinition &Def = *vpGods[pPrng->RandomBits() % vpGods.size()];
+	const SStealTeeDefinition &Def = *vpEliteTees[pPrng->RandomBits() % vpEliteTees.size()];
 	const int SpawnIndex = vFreeSpawns[pPrng->RandomBits() % vFreeSpawns.size()];
 	if(SpawnDefinitionAt(Def, m_vSpawnPoints[SpawnIndex].m_Pos, EStealTeeMutation::NONE, true))
 	{
-		m_LastGuaranteedGodSpawnTick = CurrentTick;
+		m_LastGuaranteedEliteSpawnTick = CurrentTick;
 		m_pGameContext->CreateSoundGlobal(SOUND_CTF_RETURN);
 	}
 }
@@ -3746,13 +3696,13 @@ bool CStealTeeManager::BuyServerLuckWithRubles(int ClientId, int Multiplier, std
 	return true;
 }
 
-int CStealTeeManager::GuaranteedGodSpawnSecondsLeft() const
+int CStealTeeManager::GuaranteedEliteSpawnSecondsLeft() const
 {
 	if(!m_pGameContext)
-		return GUARANTEED_GOD_SPAWN_SECONDS;
+		return GUARANTEED_ELITE_SPAWN_SECONDS;
 	const int TickSpeed = std::max(1, m_pGameContext->Server()->TickSpeed());
-	const int ElapsedTicks = m_pGameContext->Server()->Tick() - m_LastGuaranteedGodSpawnTick;
-	const int RemainingTicks = std::max(0, GUARANTEED_GOD_SPAWN_SECONDS * TickSpeed - ElapsedTicks);
+	const int ElapsedTicks = m_pGameContext->Server()->Tick() - m_LastGuaranteedEliteSpawnTick;
+	const int RemainingTicks = std::max(0, GUARANTEED_ELITE_SPAWN_SECONDS * TickSpeed - ElapsedTicks);
 	return (RemainingTicks + TickSpeed - 1) / TickSpeed;
 }
 
@@ -5466,8 +5416,7 @@ void CStealTeeManager::Tick()
 	ProcessHookDenials();
 	ProcessBaseClaims();
 	ProcessSpawns();
-	ProcessGlobalHardSpawn();
-	ProcessGuaranteedGodSpawn();
+	ProcessGuaranteedEliteSpawn();
 	ProcessIncome();
 	ProcessSellTiles();
 	ProcessBaseWeaponLoadouts();

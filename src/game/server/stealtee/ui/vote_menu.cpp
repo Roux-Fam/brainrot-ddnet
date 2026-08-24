@@ -408,9 +408,9 @@ void CStealTeeVoteMenu::PrepareServerInfo(int ClientId)
 	char aBuf[VOTE_DESC_LENGTH];
 
 	AddVoteSubheader("Инфо сервера");
-	char aGodLeft[32];
-	FormatRemainingTime(time_timestamp() + pManager->GuaranteedGodSpawnSecondsLeft(), aGodLeft, sizeof(aGodLeft));
-	str_format(aBuf, sizeof(aBuf), "Brainrot God через: %s", aGodLeft);
+	char aEliteLeft[32];
+	FormatRemainingTime(time_timestamp() + pManager->GuaranteedEliteSpawnSecondsLeft(), aEliteLeft, sizeof(aEliteLeft));
+	str_format(aBuf, sizeof(aBuf), "Elite Tee через: %s", aEliteLeft);
 	AddVoteText(aBuf);
 	AddVoteSeparator();
 	const int Luck = pManager->ServerLuckMultiplier();
