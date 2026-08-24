@@ -16,6 +16,25 @@
 namespace
 {
 constexpr int REQUEST_RETRY_LIMIT = 3;
+
+bool IsAllowedDiscordWebhook(const char *pUrl)
+{
+	static constexpr const char *pPrefix = "https://discord.com/api/webhooks/";
+	const char *pCurrent = str_startswith(pUrl, pPrefix);
+	if(!pCurrent)
+		return false;
+	const char *pIdStart = pCurrent;
+	while(*pCurrent >= '0' && *pCurrent <= '9')
+		pCurrent++;
+	if(pCurrent == pIdStart || *pCurrent != '/')
+		return false;
+	pCurrent++;
+	const char *pTokenStart = pCurrent;
+	while((*pCurrent >= 'a' && *pCurrent <= 'z') || (*pCurrent >= 'A' && *pCurrent <= 'Z') ||
+		(*pCurrent >= '0' && *pCurrent <= '9') || *pCurrent == '-' || *pCurrent == '_')
+		pCurrent++;
+	return pCurrent - pTokenStart >= 20 && *pCurrent == '\0';
+}
 }
 
 const char *CBrainTeeDiscordLogger::Webhook(EChannel Channel) const
@@ -141,6 +160,14 @@ void CBrainTeeDiscordLogger::StartRequest(EChannel Channel)
 	const char *pWebhook = Webhook(Channel);
 	if(!m_pHttp || !pWebhook[0] || State.m_InFlightMessage.empty())
 		return;
+	if(!IsAllowedDiscordWebhook(pWebhook))
+	{
+		log_warn("braintee-discord", "refusing invalid webhook URL for channel=%s", Username(Channel));
+		State.m_InFlightMessage.clear();
+		State.m_RetryCount = 0;
+		State.m_NextAttemptTick = m_pGameContext->Server()->Tick() + 60LL * std::max(1, m_pGameContext->Server()->TickSpeed());
+		return;
+	}
 
 	CJsonStringWriter Writer;
 	Writer.BeginObject();

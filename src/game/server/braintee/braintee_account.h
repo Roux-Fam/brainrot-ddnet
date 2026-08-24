@@ -105,14 +105,20 @@ class CBrainTeeAccountManager
 	std::unordered_map<int, std::vector<SBrainTeeTeamInvite>> m_PendingInvites;
 	std::unordered_map<std::string, SBrainTeeAccount> m_LastSavedAccounts;
 	std::unordered_map<int, std::string> m_ClientSessionTokens;
+	std::unordered_map<int, int64_t> m_ClientLoginAttemptTimes;
 	IStorage *m_pStorage = nullptr;
 	sqlite3 *m_pDatabase = nullptr;
 	int64_t m_LastSessionHeartbeat = 0;
 	int64_t m_LastAccountRefresh = 0;
 	int64_t m_LastDatabaseBackup = 0;
+	int64_t m_LastPublicPasswordKdf = 0;
 	char m_aServerSessionId[64] = "";
 
-	void HashPassword(const char *pPassword, char *pOut, int OutSize) const;
+	bool HashPassword(const char *pPassword, char *pOut, int OutSize) const;
+	bool VerifyPassword(const char *pPassword, const char *pStoredHash) const;
+	bool HashPin(const char *pPin, char *pOut, int OutSize) const;
+	bool VerifyPin(const char *pPin, const char *pStoredHash) const;
+	void UpgradePasswordHash(const char *pLogin, const char *pPassword);
 	bool SaveToDisk();
 	bool LoadLegacyJson();
 	bool OpenDatabase();
@@ -148,7 +154,10 @@ public:
 
 	bool Register(const char *pLogin, const char *pPassword, std::string &ErrorOut);
 	bool Login(int ClientId, const char *pLogin, const char *pPassword, std::string &ErrorOut);
-	bool ChangePassword(int ClientId, const char *pOldPassword, const char *pNewPassword, std::string &ErrorOut);
+	bool SetPin(int ClientId, const char *pPin, std::string &ErrorOut);
+	bool ChangePassword(int ClientId, const char *pOldPassword, const char *pNewPassword, const char *pPin, std::string &ErrorOut);
+	bool ForceChangePassword(const char *pLogin, const char *pNewPassword, std::string &ErrorOut);
+	bool ForceChangePin(const char *pLogin, const char *pNewPin, std::string &ErrorOut);
 	bool TryAutoLogin(int ClientId, const NETADDR *pAddr, const char *pTimeoutCode);
 	bool UpdateSessionCredentials(int ClientId, const NETADDR *pAddr, const char *pTimeoutCode);
 	void ProcessDuplicateSessions(class IServer *pServer);

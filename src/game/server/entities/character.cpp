@@ -2132,7 +2132,10 @@ void CCharacter::TickDeferred()
 	if(VacuumControlled)
 		m_Core.m_Vel = vec2(0.0f, 0.0f);
 	else
+	{
 		m_Core.Move();
+		ClipMovementAtClosedBaseDoor(StartPos, &m_Core.m_Pos, &m_Core.m_Vel);
+	}
 	bool StuckAfterMove = Collision()->TestBox(m_Core.m_Pos, CCharacterCore::PhysicalSizeVec2());
 	m_Core.Quantize();
 	bool StuckAfterQuant = Collision()->TestBox(m_Core.m_Pos, CCharacterCore::PhysicalSizeVec2());
@@ -4273,6 +4276,78 @@ bool CCharacter::IsVacuumStepAllowed(vec2 From, vec2 To)
 	return true;
 }
 
+bool CCharacter::ClipMovementAtClosedBaseDoor(vec2 From, vec2 *pTo, vec2 *pVel)
+{
+	if(!pTo || !pVel || absolute(pTo->x - From.x) < 0.001f || m_Core.m_Super || Team() == TEAM_SUPER)
+		return false;
+
+	CBrainTeeManager *pManager = GameServer()->BrainTeeManager();
+	if(!pManager || !pManager->Bases() || !pManager->Accounts())
+		return false;
+	if(pManager->Accounts()->IsVanished(m_pPlayer->GetCid()))
+		return false;
+
+	CBrainTeeBaseManager *pBases = pManager->Bases();
+	const SBrainTeeAccount *pAccount = pManager->Accounts()->GetByClient(m_pPlayer->GetCid());
+	const char *pLogin = pAccount ? pAccount->m_aLogin : nullptr;
+	const vec2 CharacterSize = CCharacterCore::PhysicalSizeVec2();
+	const float HalfWidth = CharacterSize.x * 0.5f;
+	const float HalfHeight = CharacterSize.y * 0.5f;
+	const float DeltaX = pTo->x - From.x;
+	const float DeltaY = pTo->y - From.y;
+
+	float BestTime = 2.0f;
+	float BestBoundaryX = 0.0f;
+	for(int BaseId = 0; BaseId < pBases->NumBases(); BaseId++)
+	{
+		const SBrainTeeBase *pBase = pBases->GetBase(BaseId);
+		if(!pBase || !pBase->m_HasDoor || !pBases->IsDoorClosed(BaseId))
+			continue;
+		if(pLogin && pBases->CanUseBase(BaseId, pLogin))
+			continue;
+
+		const float DoorX = pBase->m_DoorColumnX * 32.0f + 16.0f;
+		float BoundaryX;
+		float HitTime;
+		if(DeltaX > 0.0f)
+		{
+			if(From.x >= DoorX)
+				continue;
+			BoundaryX = DoorX - HalfWidth;
+			if(pTo->x <= BoundaryX)
+				continue;
+			HitTime = From.x < BoundaryX ? (BoundaryX - From.x) / DeltaX : 0.0f;
+		}
+		else
+		{
+			if(From.x <= DoorX)
+				continue;
+			BoundaryX = DoorX + HalfWidth;
+			if(pTo->x >= BoundaryX)
+				continue;
+			HitTime = From.x > BoundaryX ? (BoundaryX - From.x) / DeltaX : 0.0f;
+		}
+
+		HitTime = std::clamp(HitTime, 0.0f, 1.0f);
+		const float HitY = From.y + DeltaY * HitTime;
+		if(HitY + HalfHeight < pBase->m_DoorBlockMinY || HitY - HalfHeight > pBase->m_DoorBlockMaxY)
+			continue;
+		if(HitTime < BestTime)
+		{
+			BestTime = HitTime;
+			BestBoundaryX = BoundaryX;
+		}
+	}
+
+	if(BestTime > 1.0f)
+		return false;
+
+	pTo->x = BestBoundaryX;
+	pVel->x = 0.0f;
+	m_Core.m_Colliding = DeltaX > 0.0f ? 1 : 2;
+	return true;
+}
+
 bool CCharacter::VacuumMoveTowards(vec2 Target, float MaxStep)
 {
 	vec2 ToTarget = Target - m_Pos;
@@ -4287,7 +4362,7 @@ bool CCharacter::VacuumMoveTowards(vec2 Target, float MaxStep)
 	Collision()->MoveBox(&NewPos, &Vel, CCharacterCore::PhysicalSizeVec2(),
 		vec2(pTuning->m_GroundElasticityX, pTuning->m_GroundElasticityY), &Grounded);
 
-	if(!IsVacuumPosFree(NewPos))
+	if(!IsVacuumPosFree(NewPos) || !IsVacuumStepAllowed(m_Pos, NewPos))
 		return false;
 
 	m_Pos = NewPos;

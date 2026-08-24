@@ -651,6 +651,7 @@ private:
 	static void ConBrainTeeGiveModerator(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeStatus(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeAntiBotStatus(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeAntiBotUnbanIp(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeSetBase(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeRole(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeAccountDelete(IConsole::IResult *pResult, void *pUserData);
@@ -659,6 +660,8 @@ private:
 	static void ConBrainTeeAccountGiveVip(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeAccountInfo(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeAccountEdit(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeAccountForceChangePassword(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeeAccountForceChangePin(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeGiveOnBase(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeServerLuck(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeAdminAbuseLuckyServer(IConsole::IResult *pResult, void *pUserData);
@@ -674,6 +677,7 @@ private:
 
 	static void ConBrainTeeRegister(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeLogin(IConsole::IResult *pResult, void *pUserData);
+	static void ConBrainTeePin(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeChangePassword(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeLogout(IConsole::IResult *pResult, void *pUserData);
 	static void ConBrainTeeBet(IConsole::IResult *pResult, void *pUserData);

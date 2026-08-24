@@ -2583,7 +2583,26 @@ void CServer::OnNetMsgRconCmd(int ClientId, const char *pCmd)
 	{
 		if(GameServer()->PlayerExists(ClientId))
 		{
-			log_info("server", "ClientId=%d key='%s' rcon='%s'", ClientId, GetAuthName(ClientId), pCmd);
+			// RCON commands frequently contain passwords, PINs and webhook tokens.
+			// Keep an audit trail of the command name without persisting arguments.
+			const char *pCommand = str_startswith(pCmd, "mc;");
+			if(!pCommand)
+				pCommand = pCmd;
+			while(*pCommand == ' ' || *pCommand == '\t')
+				pCommand++;
+			char aCommand[64];
+			int CommandLength = 0;
+			while(CommandLength < (int)sizeof(aCommand) - 1)
+			{
+				const unsigned char Character = pCommand[CommandLength];
+				if(!((Character >= 'a' && Character <= 'z') || (Character >= 'A' && Character <= 'Z') ||
+					(Character >= '0' && Character <= '9') || Character == '_' || Character == '-' || Character == '+'))
+					break;
+				aCommand[CommandLength] = Character;
+				CommandLength++;
+			}
+			aCommand[CommandLength] = '\0';
+			log_info("server", "ClientId=%d key='%s' rcon_command='%s' arguments=redacted", ClientId, GetAuthName(ClientId), aCommand);
 			m_RconClientId = ClientId;
 			m_RconAuthLevel = GetAuthedState(ClientId);
 			{
@@ -3725,9 +3744,7 @@ int CServer::Run()
 
 	if(m_AuthManager.IsGenerated())
 	{
-		log_info("server", "+-------------------------+");
-		log_info("server", "| rcon password: '%s' |", Config()->m_SvRconPassword);
-		log_info("server", "+-------------------------+");
+		log_warn("server", "an ephemeral RCON password was generated; its value is intentionally not written to logs");
 	}
 
 	// start game
@@ -4147,25 +4164,62 @@ bool CServer::CanClientUseCommandCallback(int ClientId, const IConsole::ICommand
 
 bool CServer::CanClientUseCommand(int ClientId, const IConsole::ICommandInfo *pCommand) const
 {
+	// Config files, map settings and server/vote execution use negative
+	// internal client IDs and are trusted by the engine.
+	if(ClientId < 0)
+		return true;
 	if(pCommand->Flags() & CFGFLAG_CHAT)
 		return true;
 	if(pCommand->Flags() & CMDFLAG_PRACTICE)
 		return true;
 	if(!IsRconAuthed(ClientId))
 		return false;
-	if(s_aAccountAuthLevel[ClientId] == AUTHED_MOD &&
-		m_AuthManager.KeyLevel(m_aClients[ClientId].m_AuthKey) < AUTHED_MOD)
+	const int AccountAuthLevel = s_aAccountAuthLevel[ClientId];
+	const int KeyAuthLevel = m_AuthManager.KeyLevel(m_aClients[ClientId].m_AuthKey);
+	if(AccountAuthLevel != AUTHED_NO && KeyAuthLevel < AccountAuthLevel)
 	{
 		static const char *const s_apModeratorCommands[] = {
 			"ban", "unban", "kick", "status",
 			"mute", "muteid", "muteip", "unmute", "unmuteid", "unmuteip", "mutes",
 			"jail", "unjail", "vanish"};
-		for(const char *pAllowed : s_apModeratorCommands)
-		{
-			if(str_comp_nocase(pCommand->Name(), pAllowed) == 0)
-				return true;
-		}
-		return false;
+		auto IsAllowed = [pCommand](const char *const *ppCommands, size_t NumCommands) {
+			for(size_t i = 0; i < NumCommands; i++)
+			{
+				if(str_comp_nocase(pCommand->Name(), ppCommands[i]) == 0)
+					return true;
+			}
+			return false;
+		};
+		if(IsAllowed(s_apModeratorCommands, std::size(s_apModeratorCommands)))
+			return true;
+		if(AccountAuthLevel != AUTHED_ADMIN)
+			return false;
+
+		// Account roles are convenient game-administration identities, not RCON
+		// keys. Keep filesystem, process, auth and arbitrary config commands out
+		// of this list. Full RCON access requires a real RCON key.
+		static const char *const s_apHeadAdminCommands[] = {
+			"server_alert", "mod_alert", "broadcast", "adminabuse_broadcast", "say", "set_team", "set_team_all", "kill_pl",
+			"effect1", "effect2", "effect3",
+			"braintee_spawn", "braintee_spawn_id", "braintee_hard_spawn", "braintee_admin_spawn", "braintee_clear_map",
+			"braintee_roulette_status", "braintee_roulette_cancel", "roulette_podkrutka_round",
+			"braintee_money_give", "braintee_give_money", "braintee_set_money", "braintee_give_rubles", "braintee_set_rubles",
+			"braintee_set_rub", "braintee_give_door_tokens", "braintee_give_moderator", "braintee_role",
+			"braintee_antibot_status", "braintee_antibot_unbanip", "braintee_set_base",
+			"braintee_account_delete", "braintee_account_zavodskiy_settings", "braintee_account_clearbase",
+			"braintee_account_givevip", "braintee_account_info", "braintee_account_edit",
+			"braintee_account_forcechangepassword", "braintee_account_forcechangepin",
+			"braintee_givebraintee_onbase", "braintee_give_onbase", "braintee_server_luck", "braintee_adminabuse_lucky_server",
+			"braintee_reload", "heli_companion", "unheli_companion", "force_vote", "vote", "votes",
+			"tele", "totele", "totelecp", "move", "move_raw", "left", "right", "up", "down",
+			"addweapon", "removeweapon", "shotgun", "grenade", "laser", "rifle",
+			"vacuum", "unvacuum", "telekinesis", "untelekinesis", "gorgone", "ungorgone", "swaphammer", "unswaphammer",
+			"jetpack", "setjumps", "weapons", "unshotgun", "ungrenade", "unlaser", "unrifle", "unjetpack", "unweapons",
+			"ninja", "unninja", "super", "unsuper", "invincible", "infinite_jump", "uninfinite_jump", "endless_hook",
+			"unendless_hook", "setswitch", "solo", "unsolo", "freeze", "unfreeze", "deep", "undeep", "livefreeze", "unlivefreeze",
+			"force_pause", "force_unpause", "set_team_ddr", "uninvite", "moderate", "vote_no",
+			"vote_mute", "vote_muteid", "vote_muteip", "vote_unmute", "vote_unmuteid", "vote_unmuteip", "vote_mutes"};
+		return IsAllowed(s_apHeadAdminCommands, std::size(s_apHeadAdminCommands));
 	}
 	return pCommand->GetAccessLevel() >= ConsoleAccessLevel(ClientId);
 }

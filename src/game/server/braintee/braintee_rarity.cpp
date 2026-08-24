@@ -19,6 +19,7 @@ const char *BrainTeeRarityToString(EBrainTeeRarity Rarity)
 	case EBrainTeeRarity::MYTHIC: return "Mythic";
 	case EBrainTeeRarity::BRAINROT_GOD: return "Brainrot God";
 	case EBrainTeeRarity::SECRET: return "Secret";
+	case EBrainTeeRarity::OG: return "OG";
 	default: return "Common";
 	}
 }
@@ -35,6 +36,7 @@ const char *BrainTeeRarityShort(EBrainTeeRarity Rarity)
 	case EBrainTeeRarity::MYTHIC: return "My";
 	case EBrainTeeRarity::BRAINROT_GOD: return "Gd";
 	case EBrainTeeRarity::SECRET: return "Sc";
+	case EBrainTeeRarity::OG: return "OG";
 	default: return "Cm";
 	}
 }
@@ -115,6 +117,8 @@ bool BrainTeeRarityFromString(const char *pStr, EBrainTeeRarity &RarityOut)
 		RarityOut = EBrainTeeRarity::BRAINROT_GOD;
 	else if(str_comp_nocase(pStr, "Secret") == 0)
 		RarityOut = EBrainTeeRarity::SECRET;
+	else if(str_comp_nocase(pStr, "OG") == 0)
+		RarityOut = EBrainTeeRarity::OG;
 	else
 		return false;
 

@@ -346,6 +346,7 @@ public:
 	bool IsVacuumPathClear(vec2 From, vec2 To);
 	bool IsVacuumRestrictedPos(vec2 Pos);
 	bool IsVacuumStepAllowed(vec2 From, vec2 To);
+	bool ClipMovementAtClosedBaseDoor(vec2 From, vec2 *pTo, vec2 *pVel);
 	bool VacuumMoveTowards(vec2 Target, float MaxStep);
 	void FixVacuumTileStuck();
 	bool TryVacuumPlace(vec2 NewPos);

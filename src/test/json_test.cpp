@@ -20,3 +20,14 @@ TEST(Json, Escape)
 	EXPECT_STREQ(EscapeJson(aSix, sizeof(aSix), "\x01"), "");
 	EXPECT_STREQ(EscapeJson(aSix, sizeof(aSix), "aaaaaa"), "aaaaa");
 }
+
+TEST(Json, Int64)
+{
+	static constexpr char s_aJson[] = "{\"value\":5324480000}";
+	json_value *pJson = JsonParse(s_aJson, sizeof(s_aJson) - 1);
+	ASSERT_NE(pJson, nullptr);
+	const json_value *pValue = json_object_get(pJson, "value");
+	ASSERT_EQ(pValue->type, json_integer);
+	EXPECT_EQ(json_int64_get(pValue), 5324480000LL);
+	json_value_free(pJson);
+}

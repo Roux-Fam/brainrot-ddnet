@@ -12,14 +12,25 @@
 #include <sqlite3.h>
 
 #include <base/hash.h>
+#include <base/hash_ctxt.h>
 #include <base/fs.h>
 #include <base/io.h>
 #include <base/log.h>
+#include <base/mem.h>
+#include <base/secure.h>
 #include <base/str.h>
 #include <base/time.h>
 
+#if defined(CONF_OPENSSL)
+#include <openssl/evp.h>
+#endif
+
 #include <algorithm>
 #include <limits>
+
+#if defined(CONF_FAMILY_UNIX)
+#include <sys/stat.h>
+#endif
 
 static const char *ACCOUNT_FILE = "braintee_accounts.json";
 static const char *ACCOUNT_DATABASE_FILE = "braintee_accounts.sqlite3";
@@ -30,6 +41,9 @@ static constexpr int64_t BRAINTEE_DATABASE_BACKUP_INTERVAL_SECONDS = 30 * 60;
 static constexpr int BRAINTEE_START_BALANCE = 250;
 static constexpr int BRAINTEE_BASE_WEAPON_USES_PER_PURCHASE = 50;
 static constexpr int64_t BRAINTEE_VIP_DURATION_SECONDS = 30 * 24 * 60 * 60;
+static constexpr int BRAINTEE_PBKDF2_ITERATIONS = 60000;
+static constexpr int BRAINTEE_SECRET_SALT_BYTES = 16;
+static constexpr const char *BRAINTEE_PBKDF2_PREFIX = "pbkdf2-sha256$";
 
 static int64_t AddBalanceClamped(int64_t Balance, int64_t Amount)
 {
@@ -185,12 +199,206 @@ CBrainTeeAccountManager::~CBrainTeeAccountManager()
 		sqlite3_close(m_pDatabase);
 }
 
-void CBrainTeeAccountManager::HashPassword(const char *pPassword, char *pOut, int OutSize) const
+#if !defined(CONF_OPENSSL)
+static SHA256_DIGEST BrainTeeHmacSha256(const void *pKey, size_t KeySize, const void *pData, size_t DataSize)
+{
+	unsigned char aKeyBlock[64];
+	mem_zero(aKeyBlock, sizeof(aKeyBlock));
+	if(KeySize > sizeof(aKeyBlock))
+	{
+		const SHA256_DIGEST KeyDigest = sha256(pKey, KeySize);
+		mem_copy(aKeyBlock, KeyDigest.data, sizeof(KeyDigest.data));
+	}
+	else if(KeySize > 0)
+		mem_copy(aKeyBlock, pKey, KeySize);
+
+	unsigned char aInnerPad[64];
+	unsigned char aOuterPad[64];
+	for(size_t i = 0; i < sizeof(aKeyBlock); i++)
+	{
+		aInnerPad[i] = aKeyBlock[i] ^ 0x36;
+		aOuterPad[i] = aKeyBlock[i] ^ 0x5c;
+	}
+
+	SHA256_CTX Context;
+	sha256_init(&Context);
+	sha256_update(&Context, aInnerPad, sizeof(aInnerPad));
+	sha256_update(&Context, pData, DataSize);
+	const SHA256_DIGEST InnerDigest = sha256_finish(&Context);
+
+	sha256_init(&Context);
+	sha256_update(&Context, aOuterPad, sizeof(aOuterPad));
+	sha256_update(&Context, InnerDigest.data, sizeof(InnerDigest.data));
+	return sha256_finish(&Context);
+}
+#endif
+
+static bool BrainTeePbkdf2Sha256(const char *pSecret, const unsigned char aSalt[BRAINTEE_SECRET_SALT_BYTES], int Iterations, SHA256_DIGEST &Result)
+{
+#if defined(CONF_OPENSSL)
+	return PKCS5_PBKDF2_HMAC(pSecret, str_length(pSecret), aSalt, BRAINTEE_SECRET_SALT_BYTES, Iterations, EVP_sha256(), sizeof(Result.data), Result.data) == 1;
+#else
+	unsigned char aSaltBlock[BRAINTEE_SECRET_SALT_BYTES + 4];
+	mem_copy(aSaltBlock, aSalt, BRAINTEE_SECRET_SALT_BYTES);
+	aSaltBlock[BRAINTEE_SECRET_SALT_BYTES] = 0;
+	aSaltBlock[BRAINTEE_SECRET_SALT_BYTES + 1] = 0;
+	aSaltBlock[BRAINTEE_SECRET_SALT_BYTES + 2] = 0;
+	aSaltBlock[BRAINTEE_SECRET_SALT_BYTES + 3] = 1;
+
+	const size_t SecretLength = str_length(pSecret);
+	SHA256_DIGEST Iteration = BrainTeeHmacSha256(pSecret, SecretLength, aSaltBlock, sizeof(aSaltBlock));
+	Result = Iteration;
+	for(int i = 1; i < Iterations; i++)
+	{
+		Iteration = BrainTeeHmacSha256(pSecret, SecretLength, Iteration.data, sizeof(Iteration.data));
+		for(size_t Byte = 0; Byte < sizeof(Result.data); Byte++)
+			Result.data[Byte] ^= Iteration.data[Byte];
+	}
+	return true;
+#endif
+}
+
+static bool BrainTeeConstantTimeEqual(const unsigned char *pLeft, const unsigned char *pRight, size_t Size)
+{
+	unsigned char Difference = 0;
+	for(size_t i = 0; i < Size; i++)
+		Difference |= pLeft[i] ^ pRight[i];
+	return Difference == 0;
+}
+
+static void BrainTeeLegacyHash(const char *pSecret, const char *pSuffix, char *pOut, int OutSize)
 {
 	char aBuf[128];
-	str_format(aBuf, sizeof(aBuf), "%sbraintee_salt", pPassword);
+	str_format(aBuf, sizeof(aBuf), "%s%s", pSecret, pSuffix);
 	const SHA256_DIGEST Digest = sha256(aBuf, str_length(aBuf));
 	sha256_str(Digest, pOut, OutSize);
+}
+
+static bool BrainTeeHashSecret(const char *pSecret, char *pOut, int OutSize)
+{
+	if(!pSecret || OutSize < 119)
+		return false;
+	unsigned char aSalt[BRAINTEE_SECRET_SALT_BYTES];
+	secure_random_fill(aSalt, sizeof(aSalt));
+	char aSaltBase64[32];
+	str_base64(aSaltBase64, sizeof(aSaltBase64), aSalt, sizeof(aSalt));
+	SHA256_DIGEST Digest;
+	if(!BrainTeePbkdf2Sha256(pSecret, aSalt, BRAINTEE_PBKDF2_ITERATIONS, Digest))
+		return false;
+	char aDigest[SHA256_MAXSTRSIZE];
+	sha256_str(Digest, aDigest, sizeof(aDigest));
+	str_format(pOut, OutSize, "%s%d$%s$%s", BRAINTEE_PBKDF2_PREFIX, BRAINTEE_PBKDF2_ITERATIONS, aSaltBase64, aDigest);
+	return str_length(pOut) < OutSize;
+}
+
+static bool BrainTeeVerifySecret(const char *pSecret, const char *pStoredHash, const char *pLegacySuffix)
+{
+	if(!pSecret || !pStoredHash || !pStoredHash[0])
+		return false;
+	const char *pIterations = str_startswith(pStoredHash, BRAINTEE_PBKDF2_PREFIX);
+	if(!pIterations)
+	{
+		char aLegacyHash[SHA256_MAXSTRSIZE];
+		BrainTeeLegacyHash(pSecret, pLegacySuffix, aLegacyHash, sizeof(aLegacyHash));
+		SHA256_DIGEST Expected;
+		SHA256_DIGEST Actual;
+		return sha256_from_str(&Expected, pStoredHash) == 0 && sha256_from_str(&Actual, aLegacyHash) == 0 &&
+			BrainTeeConstantTimeEqual(Expected.data, Actual.data, sizeof(Expected.data));
+	}
+
+	const char *pSaltSeparator = str_find(pIterations, "$"), *pDigestSeparator = nullptr;
+	if(!pSaltSeparator)
+		return false;
+	pDigestSeparator = str_find(pSaltSeparator + 1, "$");
+	if(!pDigestSeparator || str_find(pDigestSeparator + 1, "$"))
+		return false;
+
+	int Iterations = 0;
+	for(const char *pCurrent = pIterations; pCurrent < pSaltSeparator; pCurrent++)
+	{
+		if(*pCurrent < '0' || *pCurrent > '9' || Iterations > 100000)
+			return false;
+		Iterations = Iterations * 10 + (*pCurrent - '0');
+	}
+	if(Iterations < 10000 || Iterations > 1000000)
+		return false;
+
+	const size_t SaltLength = pDigestSeparator - (pSaltSeparator + 1);
+	if(SaltLength != 24 || str_length(pDigestSeparator + 1) != SHA256_MAXSTRSIZE - 1)
+		return false;
+	char aSaltBase64[25];
+	mem_copy(aSaltBase64, pSaltSeparator + 1, SaltLength);
+	aSaltBase64[SaltLength] = '\0';
+	// The base64 decoder validates against the unpadded 18-byte upper bound
+	// before accounting for == padding, so decode into that full bound.
+	unsigned char aDecodedSalt[18];
+	if(str_base64_decode(aDecodedSalt, sizeof(aDecodedSalt), aSaltBase64) != BRAINTEE_SECRET_SALT_BYTES)
+		return false;
+
+	SHA256_DIGEST StoredDigest;
+	if(sha256_from_str(&StoredDigest, pDigestSeparator + 1) != 0)
+		return false;
+	SHA256_DIGEST ActualDigest;
+	if(!BrainTeePbkdf2Sha256(pSecret, aDecodedSalt, Iterations, ActualDigest))
+		return false;
+	return BrainTeeConstantTimeEqual(StoredDigest.data, ActualDigest.data, sizeof(StoredDigest.data));
+}
+
+bool CBrainTeeAccountManager::HashPassword(const char *pPassword, char *pOut, int OutSize) const
+{
+	return BrainTeeHashSecret(pPassword, pOut, OutSize);
+}
+
+bool CBrainTeeAccountManager::VerifyPassword(const char *pPassword, const char *pStoredHash) const
+{
+	return BrainTeeVerifySecret(pPassword, pStoredHash, "braintee_salt");
+}
+
+bool CBrainTeeAccountManager::HashPin(const char *pPin, char *pOut, int OutSize) const
+{
+	return BrainTeeHashSecret(pPin, pOut, OutSize);
+}
+
+bool CBrainTeeAccountManager::VerifyPin(const char *pPin, const char *pStoredHash) const
+{
+	return BrainTeeVerifySecret(pPin, pStoredHash, "braintee_pin_salt");
+}
+
+static bool IsValidAccountLogin(const char *pLogin, bool Strict)
+{
+	if(!pLogin)
+		return false;
+	const int Length = str_length(pLogin);
+	if(Length < 3 || Length >= (int)sizeof(((SBrainTeeAccount *)nullptr)->m_aLogin) || !str_utf8_check(pLogin))
+		return false;
+	if(pLogin[0] == ' ' || pLogin[0] == '.' || pLogin[Length - 1] == ' ' || pLogin[Length - 1] == '.')
+		return false;
+	if(str_find(pLogin, "..") || str_find(pLogin, "/") || str_find(pLogin, "\\"))
+		return false;
+
+	const char *pCurrent = pLogin;
+	while(*pCurrent)
+	{
+		const int Codepoint = str_utf8_decode(&pCurrent);
+		if(Codepoint <= 0 || Codepoint < 0x20 || (Codepoint >= 0x7f && Codepoint <= 0x9f) || (str_utf8_isspace(Codepoint) && Codepoint != ' '))
+			return false;
+		if(Strict && Codepoint < 0x80 && !((Codepoint >= 'a' && Codepoint <= 'z') || (Codepoint >= 'A' && Codepoint <= 'Z') ||
+			(Codepoint >= '0' && Codepoint <= '9') || Codepoint == '_' || Codepoint == '-' || Codepoint == '.' || Codepoint == ' '))
+			return false;
+	}
+	return true;
+}
+
+static bool IsValidAccountPin(const char *pPin)
+{
+	if(!pPin || str_length(pPin) != 4)
+		return false;
+	for(int i = 0; i < 4; i++)
+	{
+		if(pPin[i] < '0' || pPin[i] > '9')
+			return false;
+	}
+	return true;
 }
 
 static bool BrainTeeSqlExec(sqlite3 *pDb, const char *pSql, const char *pContext)
@@ -222,6 +430,10 @@ bool CBrainTeeAccountManager::OpenDatabase()
 		m_pDatabase = nullptr;
 		return false;
 	}
+#if defined(CONF_FAMILY_UNIX)
+	if(chmod(aPath, S_IRUSR | S_IWUSR) != 0)
+		log_warn("braintee_security", "could not restrict account database permissions");
+#endif
 	sqlite3_busy_timeout(m_pDatabase, 5000);
 	return BrainTeeSqlExec(m_pDatabase, "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;", "database pragmas");
 }
@@ -233,6 +445,10 @@ bool CBrainTeeAccountManager::CreateDatabaseSchema()
 		" login TEXT PRIMARY KEY COLLATE NOCASE, password_hash TEXT NOT NULL,"
 		" auth_ip TEXT NOT NULL DEFAULT '', timeout_code TEXT NOT NULL DEFAULT '',"
 		" team_leader_login TEXT NOT NULL DEFAULT '', rcon_role TEXT NOT NULL DEFAULT 'none'"
+		");"
+		"CREATE TABLE IF NOT EXISTS account_pins ("
+		" login TEXT PRIMARY KEY COLLATE NOCASE, pin_hash TEXT NOT NULL,"
+		" FOREIGN KEY(login) REFERENCES accounts(login) ON DELETE CASCADE"
 		");"
 		"CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);"
 		"CREATE TABLE IF NOT EXISTS account_values ("
@@ -516,7 +732,7 @@ bool CBrainTeeAccountManager::LoadLegacyJson()
 
 			const json_value *pBalance = json_object_get(pObj, "balance");
 			if(pBalance && pBalance->type == json_integer)
-				Acc.m_Balance = std::max<int64_t>(0, json_int_get(pBalance));
+				Acc.m_Balance = std::max<int64_t>(0, json_int64_get(pBalance));
 
 			const json_value *pRubles = json_object_get(pObj, "rubles");
 			if(pRubles && pRubles->type == json_integer)
@@ -524,7 +740,7 @@ bool CBrainTeeAccountManager::LoadLegacyJson()
 
 			const json_value *pVipUntil = json_object_get(pObj, "vip_until");
 			if(pVipUntil && pVipUntil->type == json_integer)
-				Acc.m_VipUntil = std::max<int64_t>(0, (int64_t)json_int_get(pVipUntil));
+				Acc.m_VipUntil = std::max<int64_t>(0, json_int64_get(pVipUntil));
 			else
 			{
 				const json_value *pVip = json_object_get(pObj, "vip");
@@ -573,15 +789,15 @@ bool CBrainTeeAccountManager::LoadLegacyJson()
 
 			const json_value *pHammerStrengthUntil = json_object_get(pObj, "hammer_strength_until");
 			if(pHammerStrengthUntil && pHammerStrengthUntil->type == json_integer)
-				Acc.m_HammerStrengthUntil = (int64_t)json_int_get(pHammerStrengthUntil);
+				Acc.m_HammerStrengthUntil = json_int64_get(pHammerStrengthUntil);
 
 			const json_value *pHammerCritChanceUntil = json_object_get(pObj, "hammer_crit_chance_until");
 			if(pHammerCritChanceUntil && pHammerCritChanceUntil->type == json_integer)
-				Acc.m_HammerCritChanceUntil = (int64_t)json_int_get(pHammerCritChanceUntil);
+				Acc.m_HammerCritChanceUntil = json_int64_get(pHammerCritChanceUntil);
 
 			const json_value *pHammerCritPowerUntil = json_object_get(pObj, "hammer_crit_power_until");
 			if(pHammerCritPowerUntil && pHammerCritPowerUntil->type == json_integer)
-				Acc.m_HammerCritPowerUntil = (int64_t)json_int_get(pHammerCritPowerUntil);
+				Acc.m_HammerCritPowerUntil = json_int64_get(pHammerCritPowerUntil);
 
 			const json_value *pHammerLevelsV2 = json_object_get(pObj, "hammer_levels_v2");
 			if(!pHammerLevelsV2 || !JsonBool(pHammerLevelsV2))
@@ -610,7 +826,7 @@ bool CBrainTeeAccountManager::LoadLegacyJson()
 
 			const json_value *pBaseInvisibleUntil = json_object_get(pObj, "base_invisible_until");
 			if(pBaseInvisibleUntil && pBaseInvisibleUntil->type == json_integer)
-				Acc.m_BaseInvisibleUntil = std::max<int64_t>(0, json_int_get(pBaseInvisibleUntil));
+				Acc.m_BaseInvisibleUntil = std::max<int64_t>(0, json_int64_get(pBaseInvisibleUntil));
 
 			const json_value *pBaseShotgunUses = json_object_get(pObj, "base_shotgun_uses");
 			if(pBaseShotgunUses && pBaseShotgunUses->type == json_integer)
@@ -638,21 +854,21 @@ bool CBrainTeeAccountManager::LoadLegacyJson()
 			const json_value *pBaseGrenadeUntil = json_object_get(pObj, "base_grenade_until");
 			const json_value *pBaseLaserUntil = json_object_get(pObj, "base_laser_until");
 			if(pBaseShotgunUntil && pBaseShotgunUntil->type == json_integer)
-				Acc.m_BaseShotgunUntil = std::max<int64_t>(0, json_int_get(pBaseShotgunUntil));
+				Acc.m_BaseShotgunUntil = std::max<int64_t>(0, json_int64_get(pBaseShotgunUntil));
 			else if(Acc.m_BaseShotgunUses > 0)
 			{
 				Acc.m_BaseShotgunUntil = time_timestamp() + 12 * 60 * 60;
 				MigratedBaseWeapons = true;
 			}
 			if(pBaseGrenadeUntil && pBaseGrenadeUntil->type == json_integer)
-				Acc.m_BaseGrenadeUntil = std::max<int64_t>(0, json_int_get(pBaseGrenadeUntil));
+				Acc.m_BaseGrenadeUntil = std::max<int64_t>(0, json_int64_get(pBaseGrenadeUntil));
 			else if(Acc.m_BaseGrenadeUses > 0)
 			{
 				Acc.m_BaseGrenadeUntil = time_timestamp() + 12 * 60 * 60;
 				MigratedBaseWeapons = true;
 			}
 			if(pBaseLaserUntil && pBaseLaserUntil->type == json_integer)
-				Acc.m_BaseLaserUntil = std::max<int64_t>(0, json_int_get(pBaseLaserUntil));
+				Acc.m_BaseLaserUntil = std::max<int64_t>(0, json_int64_get(pBaseLaserUntil));
 			else if(Acc.m_BaseLaserUses > 0)
 			{
 				Acc.m_BaseLaserUntil = time_timestamp() + 12 * 60 * 60;
@@ -673,22 +889,22 @@ bool CBrainTeeAccountManager::LoadLegacyJson()
 
 			const json_value *pWeaponVacuumUntil = json_object_get(pObj, "weapon_vacuum_until");
 			if(pWeaponVacuumUntil && pWeaponVacuumUntil->type == json_integer)
-				Acc.m_WeaponVacuumUntil = (int64_t)json_int_get(pWeaponVacuumUntil);
+				Acc.m_WeaponVacuumUntil = json_int64_get(pWeaponVacuumUntil);
 
 			const json_value *pWeaponSwapperUntil = json_object_get(pObj, "weapon_swapper_until");
 			if(pWeaponSwapperUntil && pWeaponSwapperUntil->type == json_integer)
-				Acc.m_WeaponSwapperUntil = (int64_t)json_int_get(pWeaponSwapperUntil);
+				Acc.m_WeaponSwapperUntil = json_int64_get(pWeaponSwapperUntil);
 
 			const json_value *pWeaponHeliUntil = json_object_get(pObj, "weapon_heli_until");
 			if(pWeaponHeliUntil && pWeaponHeliUntil->type == json_integer)
-				Acc.m_WeaponHeliUntil = (int64_t)json_int_get(pWeaponHeliUntil);
+				Acc.m_WeaponHeliUntil = json_int64_get(pWeaponHeliUntil);
 
 			const json_value *pWeaponGorgoneUntil = json_object_get(pObj, "weapon_gorgone_until");
 			if(pWeaponGorgoneUntil && pWeaponGorgoneUntil->type == json_integer)
-				Acc.m_WeaponGorgoneUntil = (int64_t)json_int_get(pWeaponGorgoneUntil);
+				Acc.m_WeaponGorgoneUntil = json_int64_get(pWeaponGorgoneUntil);
 			const json_value *pWeaponTelekinesisUntil = json_object_get(pObj, "weapon_telekinesis_until");
 			if(pWeaponTelekinesisUntil && pWeaponTelekinesisUntil->type == json_integer)
-				Acc.m_WeaponTelekinesisUntil = (int64_t)json_int_get(pWeaponTelekinesisUntil);
+				Acc.m_WeaponTelekinesisUntil = json_int64_get(pWeaponTelekinesisUntil);
 
 			const json_value *pWeaponVacuumEnabled = json_object_get(pObj, "weapon_vacuum_enabled");
 			if(pWeaponVacuumEnabled && (pWeaponVacuumEnabled->type == json_boolean || pWeaponVacuumEnabled->type == json_integer))
@@ -807,7 +1023,7 @@ bool CBrainTeeAccountManager::LoadLegacyJson()
 
 					const json_value *pStored = json_object_get(pSlot, "stored");
 					if(pStored && pStored->type == json_integer)
-						Saved.m_StoredBalance = NormalizeStoredBalance(json_int_get(pStored));
+						Saved.m_StoredBalance = NormalizeStoredBalance(json_int64_get(pStored));
 
 					if(Saved.m_aDefinitionId[0] && Saved.m_SlotIndex >= 0 && Acc.m_SavedBaseBrainTees.size() < 256)
 						Acc.m_SavedBaseBrainTees.push_back(Saved);
@@ -1758,18 +1974,62 @@ void CBrainTeeAccountManager::ProcessDatabaseBackups()
 		m_LastDatabaseBackup = Now;
 }
 
+void CBrainTeeAccountManager::UpgradePasswordHash(const char *pLogin, const char *pPassword)
+{
+	SBrainTeeAccount *pAccount = GetByLogin(pLogin);
+	if(!m_pDatabase || !pAccount || str_startswith(pAccount->m_aPasswordHash, BRAINTEE_PBKDF2_PREFIX))
+		return;
+
+	char aOldHash[sizeof(pAccount->m_aPasswordHash)];
+	char aNewHash[sizeof(pAccount->m_aPasswordHash)];
+	str_copy(aOldHash, pAccount->m_aPasswordHash);
+	if(!HashPassword(pPassword, aNewHash, sizeof(aNewHash)))
+		return;
+
+	sqlite3_stmt *pStmt = nullptr;
+	bool Success = sqlite3_prepare_v2(m_pDatabase,
+		"UPDATE accounts SET password_hash=?1 WHERE login=?2 AND password_hash=?3", -1, &pStmt, nullptr) == SQLITE_OK;
+	if(Success)
+	{
+		sqlite3_bind_text(pStmt, 1, aNewHash, -1, SQLITE_TRANSIENT);
+		sqlite3_bind_text(pStmt, 2, pAccount->m_aLogin, -1, SQLITE_TRANSIENT);
+		sqlite3_bind_text(pStmt, 3, aOldHash, -1, SQLITE_TRANSIENT);
+		Success = sqlite3_step(pStmt) == SQLITE_DONE && sqlite3_changes(m_pDatabase) == 1;
+	}
+	if(pStmt)
+		sqlite3_finalize(pStmt);
+	if(!Success)
+	{
+		log_warn("braintee_security", "could not upgrade password hash for account '%s'", pAccount->m_aLogin);
+		return;
+	}
+
+	str_copy(pAccount->m_aPasswordHash, aNewHash);
+	auto BaselineIt = m_LastSavedAccounts.find(pAccount->m_aLogin);
+	if(BaselineIt != m_LastSavedAccounts.end())
+		str_copy(BaselineIt->second.m_aPasswordHash, aNewHash);
+	log_info("braintee_security", "upgraded password hash for account '%s'", pAccount->m_aLogin);
+}
+
 bool CBrainTeeAccountManager::Register(const char *pLogin, const char *pPassword, std::string &ErrorOut)
 {
-	if(!pLogin || str_length(pLogin) < 3)
+	if(!IsValidAccountLogin(pLogin, true))
 	{
-		ErrorOut = "Login must be at least 3 characters";
+		ErrorOut = "Login must be 3-63 characters and contain only letters, numbers, spaces, '.', '_' or '-'";
 		return false;
 	}
-	if(!pPassword || str_length(pPassword) < 4)
+	if(!pPassword || str_length(pPassword) < 4 || str_length(pPassword) > 100)
 	{
-		ErrorOut = "Password must be at least 4 characters";
+		ErrorOut = "Password must contain 4-100 characters";
 		return false;
 	}
+	const int64_t Now = time_get();
+	if(m_LastPublicPasswordKdf && Now - m_LastPublicPasswordKdf < time_freq() / 10)
+	{
+		ErrorOut = "Account service is busy. Please try again";
+		return false;
+	}
+	m_LastPublicPasswordKdf = Now;
 	LoadAccountFromDatabase(pLogin);
 	if(m_Accounts.find(pLogin) != m_Accounts.end())
 	{
@@ -1779,7 +2039,11 @@ bool CBrainTeeAccountManager::Register(const char *pLogin, const char *pPassword
 
 	SBrainTeeAccount Acc;
 	str_copy(Acc.m_aLogin, pLogin);
-	HashPassword(pPassword, Acc.m_aPasswordHash, sizeof(Acc.m_aPasswordHash));
+	if(!HashPassword(pPassword, Acc.m_aPasswordHash, sizeof(Acc.m_aPasswordHash)))
+	{
+		ErrorOut = "Could not securely hash password";
+		return false;
+	}
 	Acc.m_Balance = BRAINTEE_START_BALANCE;
 	Acc.m_BaseId = -1;
 	Acc.m_RespawnMode = 0;
@@ -1830,6 +2094,25 @@ bool CBrainTeeAccountManager::Login(int ClientId, const char *pLogin, const char
 		ErrorOut = "You are already logged in. Use /logout first";
 		return false;
 	}
+	const int64_t Now = time_get();
+	auto LastAttempt = m_ClientLoginAttemptTimes.find(ClientId);
+	if(LastAttempt != m_ClientLoginAttemptTimes.end() && Now - LastAttempt->second < time_freq())
+	{
+		ErrorOut = "Please wait before trying to log in again";
+		return false;
+	}
+	m_ClientLoginAttemptTimes[ClientId] = Now;
+	if(!IsValidAccountLogin(pLogin, false) || !pPassword || str_length(pPassword) < 4 || str_length(pPassword) > 100)
+	{
+		ErrorOut = "Invalid login or password";
+		return false;
+	}
+	if(m_LastPublicPasswordKdf && Now - m_LastPublicPasswordKdf < time_freq() / 10)
+	{
+		ErrorOut = "Account service is busy. Please try again";
+		return false;
+	}
+	m_LastPublicPasswordKdf = Now;
 	if(!m_pDatabase || !LoadAccountFromDatabase(pLogin))
 	{
 		ErrorOut = "Account not found or database is unavailable";
@@ -1844,13 +2127,12 @@ bool CBrainTeeAccountManager::Login(int ClientId, const char *pLogin, const char
 		return false;
 	}
 
-	char aHash[128];
-	HashPassword(pPassword, aHash, sizeof(aHash));
-	if(str_comp(It->second.m_aPasswordHash, aHash) != 0)
+	if(!VerifyPassword(pPassword, It->second.m_aPasswordHash))
 	{
 		ErrorOut = "Wrong password";
 		return false;
 	}
+	const bool NeedsPasswordHashUpgrade = !str_startswith(It->second.m_aPasswordHash, BRAINTEE_PBKDF2_PREFIX);
 
 	if(It->second.m_SessionClientId >= 0 && It->second.m_SessionClientId != ClientId && IsActiveSession(*this, It->second))
 	{
@@ -1862,13 +2144,15 @@ bool CBrainTeeAccountManager::Login(int ClientId, const char *pLogin, const char
 		It->second.m_SessionClientId = -1;
 	if(!ClaimDatabaseSession(It->second.m_aLogin, ClientId, ErrorOut))
 		return false;
+	if(NeedsPasswordHashUpgrade)
+		UpgradePasswordHash(It->second.m_aLogin, pPassword);
 
 	It->second.m_SessionClientId = ClientId;
 	m_ClientLogins[ClientId] = It->second.m_aLogin;
 	return true;
 }
 
-bool CBrainTeeAccountManager::ChangePassword(int ClientId, const char *pOldPassword, const char *pNewPassword, std::string &ErrorOut)
+bool CBrainTeeAccountManager::SetPin(int ClientId, const char *pPin, std::string &ErrorOut)
 {
 	SBrainTeeAccount *pAcc = GetByClient(ClientId);
 	if(!pAcc)
@@ -1876,7 +2160,80 @@ bool CBrainTeeAccountManager::ChangePassword(int ClientId, const char *pOldPassw
 		ErrorOut = "Сначала войдите в аккаунт";
 		return false;
 	}
-	if(!pOldPassword || !pOldPassword[0])
+	if(!IsValidAccountPin(pPin))
+	{
+		ErrorOut = "PIN должен состоять ровно из 4 цифр";
+		return false;
+	}
+	if(!m_pDatabase)
+	{
+		ErrorOut = "База аккаунтов временно недоступна";
+		return false;
+	}
+
+	char aLogin[sizeof(pAcc->m_aLogin)];
+	char aPinHash[128];
+	str_copy(aLogin, pAcc->m_aLogin);
+	if(!HashPin(pPin, aPinHash, sizeof(aPinHash)))
+	{
+		ErrorOut = "Не удалось безопасно сохранить PIN";
+		return false;
+	}
+	if(!BrainTeeSqlExec(m_pDatabase, "BEGIN IMMEDIATE", "begin pin setup"))
+	{
+		ErrorOut = "Не удалось установить PIN";
+		return false;
+	}
+	if(!ValidateDatabaseSessionForWrite(aLogin))
+	{
+		BrainTeeSqlExec(m_pDatabase, "ROLLBACK", "rollback pin setup without session");
+		ErrorOut = "Сессия аккаунта устарела. Войдите заново";
+		return false;
+	}
+
+	sqlite3_stmt *pStmt = nullptr;
+	bool Success = sqlite3_prepare_v2(m_pDatabase,
+		"INSERT OR IGNORE INTO account_pins(login,pin_hash) VALUES(?1,?2)", -1, &pStmt, nullptr) == SQLITE_OK;
+	bool AlreadySet = false;
+	if(Success)
+	{
+		sqlite3_bind_text(pStmt, 1, aLogin, -1, SQLITE_TRANSIENT);
+		sqlite3_bind_text(pStmt, 2, aPinHash, -1, SQLITE_TRANSIENT);
+		Success = sqlite3_step(pStmt) == SQLITE_DONE;
+		AlreadySet = Success && sqlite3_changes(m_pDatabase) == 0;
+	}
+	if(pStmt)
+		sqlite3_finalize(pStmt);
+
+	if(AlreadySet)
+	{
+		BrainTeeSqlExec(m_pDatabase, "ROLLBACK", "rollback duplicate pin setup");
+		ErrorOut = "PIN уже установлен. Изменить его может только администратор";
+		return false;
+	}
+	if(Success)
+		Success = BrainTeeSqlExec(m_pDatabase, "COMMIT", "commit pin setup");
+	else
+		BrainTeeSqlExec(m_pDatabase, "ROLLBACK", "rollback failed pin setup");
+	if(!Success)
+	{
+		ErrorOut = "Не удалось установить PIN";
+		return false;
+	}
+
+	log_info("braintee_security", "account '%s' configured a PIN", aLogin);
+	return true;
+}
+
+bool CBrainTeeAccountManager::ChangePassword(int ClientId, const char *pOldPassword, const char *pNewPassword, const char *pPin, std::string &ErrorOut)
+{
+	SBrainTeeAccount *pAcc = GetByClient(ClientId);
+	if(!pAcc)
+	{
+		ErrorOut = "Сначала войдите в аккаунт";
+		return false;
+	}
+	if(!pOldPassword || !pOldPassword[0] || str_length(pOldPassword) > 100)
 	{
 		ErrorOut = "Введите текущий пароль";
 		return false;
@@ -1891,6 +2248,11 @@ bool CBrainTeeAccountManager::ChangePassword(int ClientId, const char *pOldPassw
 		ErrorOut = "Новый пароль слишком длинный";
 		return false;
 	}
+	if(!IsValidAccountPin(pPin))
+	{
+		ErrorOut = "Введите PIN из 4 цифр";
+		return false;
+	}
 	if(!m_pDatabase)
 	{
 		ErrorOut = "База аккаунтов временно недоступна";
@@ -1898,14 +2260,16 @@ bool CBrainTeeAccountManager::ChangePassword(int ClientId, const char *pOldPassw
 	}
 
 	char aLogin[sizeof(pAcc->m_aLogin)];
-	char aOldHash[sizeof(pAcc->m_aPasswordHash)];
 	char aNewHash[sizeof(pAcc->m_aPasswordHash)];
 	str_copy(aLogin, pAcc->m_aLogin);
-	HashPassword(pOldPassword, aOldHash, sizeof(aOldHash));
-	HashPassword(pNewPassword, aNewHash, sizeof(aNewHash));
-	if(str_comp(aOldHash, aNewHash) == 0)
+	if(str_comp(pOldPassword, pNewPassword) == 0)
 	{
 		ErrorOut = "Новый пароль должен отличаться от текущего";
+		return false;
+	}
+	if(!HashPassword(pNewPassword, aNewHash, sizeof(aNewHash)))
+	{
+		ErrorOut = "Не удалось безопасно сохранить новый пароль";
 		return false;
 	}
 
@@ -1923,8 +2287,13 @@ bool CBrainTeeAccountManager::ChangePassword(int ClientId, const char *pOldPassw
 
 	sqlite3_stmt *pStmt = nullptr;
 	bool Success = sqlite3_prepare_v2(m_pDatabase,
-		"SELECT password_hash FROM accounts WHERE login=?1", -1, &pStmt, nullptr) == SQLITE_OK;
+		"SELECT a.password_hash,COALESCE(p.pin_hash,'') FROM accounts a "
+		"LEFT JOIN account_pins p ON p.login=a.login WHERE a.login=?1", -1, &pStmt, nullptr) == SQLITE_OK;
 	bool WrongPassword = false;
+	bool MissingPin = false;
+	bool WrongPin = false;
+	char aStoredHash[sizeof(pAcc->m_aPasswordHash)] = "";
+	char aStoredPinHash[128] = "";
 	if(Success)
 	{
 		sqlite3_bind_text(pStmt, 1, aLogin, -1, SQLITE_TRANSIENT);
@@ -1932,26 +2301,63 @@ bool CBrainTeeAccountManager::ChangePassword(int ClientId, const char *pOldPassw
 		if(Success)
 		{
 			const char *pStoredHash = (const char *)sqlite3_column_text(pStmt, 0);
-			WrongPassword = !pStoredHash || str_comp(pStoredHash, aOldHash) != 0;
+			const char *pStoredPinHash = (const char *)sqlite3_column_text(pStmt, 1);
+			if(pStoredHash)
+				str_copy(aStoredHash, pStoredHash);
+			if(pStoredPinHash)
+				str_copy(aStoredPinHash, pStoredPinHash);
+			WrongPassword = !VerifyPassword(pOldPassword, aStoredHash);
+			MissingPin = !pStoredPinHash || !pStoredPinHash[0];
+			WrongPin = !MissingPin && !VerifyPin(pPin, aStoredPinHash);
 		}
 	}
 	if(pStmt)
 		sqlite3_finalize(pStmt);
 	pStmt = nullptr;
 
-	if(Success && !WrongPassword)
+	if(Success && !WrongPassword && !MissingPin && !WrongPin)
 		Success = sqlite3_prepare_v2(m_pDatabase,
 			"UPDATE accounts SET password_hash=?1 WHERE login=?2 AND password_hash=?3", -1, &pStmt, nullptr) == SQLITE_OK;
-	if(Success && !WrongPassword)
+	if(Success && !WrongPassword && !MissingPin && !WrongPin)
 	{
 		sqlite3_bind_text(pStmt, 1, aNewHash, -1, SQLITE_TRANSIENT);
 		sqlite3_bind_text(pStmt, 2, aLogin, -1, SQLITE_TRANSIENT);
-		sqlite3_bind_text(pStmt, 3, aOldHash, -1, SQLITE_TRANSIENT);
+		sqlite3_bind_text(pStmt, 3, aStoredHash, -1, SQLITE_TRANSIENT);
 		Success = sqlite3_step(pStmt) == SQLITE_DONE && sqlite3_changes(m_pDatabase) == 1;
 	}
 	if(pStmt)
 		sqlite3_finalize(pStmt);
+	pStmt = nullptr;
 
+	if(Success && !WrongPassword && !MissingPin && !WrongPin && !str_startswith(aStoredPinHash, BRAINTEE_PBKDF2_PREFIX))
+	{
+		char aNewPinHash[128];
+		Success = HashPin(pPin, aNewPinHash, sizeof(aNewPinHash)) && sqlite3_prepare_v2(m_pDatabase,
+			"UPDATE account_pins SET pin_hash=?1 WHERE login=?2 AND pin_hash=?3", -1, &pStmt, nullptr) == SQLITE_OK;
+		if(Success)
+		{
+			sqlite3_bind_text(pStmt, 1, aNewPinHash, -1, SQLITE_TRANSIENT);
+			sqlite3_bind_text(pStmt, 2, aLogin, -1, SQLITE_TRANSIENT);
+			sqlite3_bind_text(pStmt, 3, aStoredPinHash, -1, SQLITE_TRANSIENT);
+			Success = sqlite3_step(pStmt) == SQLITE_DONE && sqlite3_changes(m_pDatabase) == 1;
+		}
+		if(pStmt)
+			sqlite3_finalize(pStmt);
+		pStmt = nullptr;
+	}
+
+	if(MissingPin)
+	{
+		BrainTeeSqlExec(m_pDatabase, "ROLLBACK", "rollback password change without pin");
+		ErrorOut = "Сначала установите PIN командой /pin <4 цифры>";
+		return false;
+	}
+	if(WrongPin)
+	{
+		BrainTeeSqlExec(m_pDatabase, "ROLLBACK", "rollback password change with wrong pin");
+		ErrorOut = "Неверный PIN";
+		return false;
+	}
 	if(WrongPassword)
 	{
 		BrainTeeSqlExec(m_pDatabase, "ROLLBACK", "rollback password change with wrong password");
@@ -1974,6 +2380,155 @@ bool CBrainTeeAccountManager::ChangePassword(int ClientId, const char *pOldPassw
 	auto BaselineIt = m_LastSavedAccounts.find(aLogin);
 	if(BaselineIt != m_LastSavedAccounts.end())
 		str_copy(BaselineIt->second.m_aPasswordHash, aNewHash);
+	log_info("braintee_security", "account '%s' changed its password with PIN confirmation", aLogin);
+	return true;
+}
+
+bool CBrainTeeAccountManager::ForceChangePassword(const char *pLogin, const char *pNewPassword, std::string &ErrorOut)
+{
+	if(!IsValidAccountLogin(pLogin, false))
+	{
+		ErrorOut = "Введите логин аккаунта";
+		return false;
+	}
+	if(!pNewPassword || str_length(pNewPassword) < 4 || str_length(pNewPassword) > 100)
+	{
+		ErrorOut = "Пароль должен содержать от 4 до 100 символов";
+		return false;
+	}
+	if(!m_pDatabase || !LoadAccountFromDatabase(pLogin))
+	{
+		ErrorOut = "Аккаунт не найден или база недоступна";
+		return false;
+	}
+
+	auto AccountIt = std::find_if(m_Accounts.begin(), m_Accounts.end(), [&](const auto &Entry) {
+		return str_comp_nocase(Entry.first.c_str(), pLogin) == 0;
+	});
+	if(AccountIt == m_Accounts.end())
+	{
+		ErrorOut = "Аккаунт не найден";
+		return false;
+	}
+	char aLogin[sizeof(AccountIt->second.m_aLogin)];
+	char aPasswordHash[sizeof(AccountIt->second.m_aPasswordHash)];
+	str_copy(aLogin, AccountIt->second.m_aLogin);
+	if(!HashPassword(pNewPassword, aPasswordHash, sizeof(aPasswordHash)))
+	{
+		ErrorOut = "Не удалось безопасно сохранить пароль";
+		return false;
+	}
+
+	if(!BrainTeeSqlExec(m_pDatabase, "BEGIN IMMEDIATE", "begin forced password change"))
+	{
+		ErrorOut = "Не удалось изменить пароль";
+		return false;
+	}
+	sqlite3_stmt *pStmt = nullptr;
+	bool Success = sqlite3_prepare_v2(m_pDatabase,
+		"UPDATE accounts SET password_hash=?1,auth_ip='',timeout_code='' WHERE login=?2", -1, &pStmt, nullptr) == SQLITE_OK;
+	if(Success)
+	{
+		sqlite3_bind_text(pStmt, 1, aPasswordHash, -1, SQLITE_TRANSIENT);
+		sqlite3_bind_text(pStmt, 2, aLogin, -1, SQLITE_TRANSIENT);
+		Success = sqlite3_step(pStmt) == SQLITE_DONE && sqlite3_changes(m_pDatabase) == 1;
+	}
+	if(pStmt)
+		sqlite3_finalize(pStmt);
+	pStmt = nullptr;
+	if(Success)
+		Success = sqlite3_prepare_v2(m_pDatabase, "DELETE FROM account_sessions WHERE login=?1", -1, &pStmt, nullptr) == SQLITE_OK;
+	if(Success)
+	{
+		sqlite3_bind_text(pStmt, 1, aLogin, -1, SQLITE_TRANSIENT);
+		Success = sqlite3_step(pStmt) == SQLITE_DONE;
+	}
+	if(pStmt)
+		sqlite3_finalize(pStmt);
+	if(Success)
+		Success = BrainTeeSqlExec(m_pDatabase, "COMMIT", "commit forced password change");
+	else
+		BrainTeeSqlExec(m_pDatabase, "ROLLBACK", "rollback forced password change");
+	if(!Success)
+	{
+		ErrorOut = "Не удалось изменить пароль";
+		return false;
+	}
+
+	SBrainTeeAccount &Acc = AccountIt->second;
+	str_copy(Acc.m_aPasswordHash, aPasswordHash);
+	Acc.m_aAuthIp[0] = '\0';
+	Acc.m_aTimeoutCode[0] = '\0';
+	auto BaselineIt = m_LastSavedAccounts.find(AccountIt->first);
+	if(BaselineIt != m_LastSavedAccounts.end())
+	{
+		str_copy(BaselineIt->second.m_aPasswordHash, aPasswordHash);
+		BaselineIt->second.m_aAuthIp[0] = '\0';
+		BaselineIt->second.m_aTimeoutCode[0] = '\0';
+	}
+	log_warn("braintee_security", "administrator forcibly changed password for account '%s' and invalidated sessions", aLogin);
+	return true;
+}
+
+bool CBrainTeeAccountManager::ForceChangePin(const char *pLogin, const char *pNewPin, std::string &ErrorOut)
+{
+	if(!IsValidAccountLogin(pLogin, false))
+	{
+		ErrorOut = "Введите логин аккаунта";
+		return false;
+	}
+	if(!IsValidAccountPin(pNewPin))
+	{
+		ErrorOut = "PIN должен состоять ровно из 4 цифр";
+		return false;
+	}
+	if(!m_pDatabase || !LoadAccountFromDatabase(pLogin))
+	{
+		ErrorOut = "Аккаунт не найден или база недоступна";
+		return false;
+	}
+	auto AccountIt = std::find_if(m_Accounts.begin(), m_Accounts.end(), [&](const auto &Entry) {
+		return str_comp_nocase(Entry.first.c_str(), pLogin) == 0;
+	});
+	if(AccountIt == m_Accounts.end())
+	{
+		ErrorOut = "Аккаунт не найден";
+		return false;
+	}
+
+	char aPinHash[128];
+	if(!HashPin(pNewPin, aPinHash, sizeof(aPinHash)))
+	{
+		ErrorOut = "Не удалось безопасно сохранить PIN";
+		return false;
+	}
+	if(!BrainTeeSqlExec(m_pDatabase, "BEGIN IMMEDIATE", "begin forced pin change"))
+	{
+		ErrorOut = "Не удалось изменить PIN";
+		return false;
+	}
+	sqlite3_stmt *pStmt = nullptr;
+	bool Success = sqlite3_prepare_v2(m_pDatabase,
+		"INSERT INTO account_pins(login,pin_hash) VALUES(?1,?2) "
+		"ON CONFLICT(login) DO UPDATE SET pin_hash=excluded.pin_hash", -1, &pStmt, nullptr) == SQLITE_OK;
+	if(Success)
+	{
+		sqlite3_bind_text(pStmt, 1, AccountIt->second.m_aLogin, -1, SQLITE_TRANSIENT);
+		sqlite3_bind_text(pStmt, 2, aPinHash, -1, SQLITE_TRANSIENT);
+		Success = sqlite3_step(pStmt) == SQLITE_DONE;
+	}
+	if(pStmt)
+		sqlite3_finalize(pStmt);
+	if(Success)
+		Success = BrainTeeSqlExec(m_pDatabase, "COMMIT", "commit forced pin change");
+	else
+		BrainTeeSqlExec(m_pDatabase, "ROLLBACK", "rollback forced pin change");
+	if(!Success)
+	{
+		ErrorOut = "Не удалось изменить PIN";
+		return false;
+	}
+	log_warn("braintee_security", "administrator changed PIN for account '%s'", AccountIt->second.m_aLogin);
 	return true;
 }
 
@@ -2156,6 +2711,7 @@ void CBrainTeeAccountManager::OnDisconnect(int ClientId)
 {
 	Logout(ClientId);
 	ClearInvitesForClient(ClientId);
+	m_ClientLoginAttemptTimes.erase(ClientId);
 }
 
 const SBrainTeeAccount *CBrainTeeAccountManager::GetByClient(int ClientId) const

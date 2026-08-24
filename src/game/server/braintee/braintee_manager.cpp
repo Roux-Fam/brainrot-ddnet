@@ -10,6 +10,7 @@
 
 #include <base/log.h>
 #include <base/io.h>
+#include <base/str.h>
 #include <base/time.h>
 
 #include <game/collision.h>
@@ -266,6 +267,7 @@ static const char *BrainTeeRarityNameRu(EBrainTeeRarity Rarity)
 	case EBrainTeeRarity::MYTHIC: return "Мифическая";
 	case EBrainTeeRarity::BRAINROT_GOD: return "Brainrot God";
 	case EBrainTeeRarity::SECRET: return "Секретная";
+	case EBrainTeeRarity::OG: return "OG";
 	case EBrainTeeRarity::NUM:
 	default: return "Неизвестная";
 	}
@@ -4719,7 +4721,29 @@ void CBrainTeeManager::LoadJails(bool Log)
 		std::string NameHash;
 		if(!(Row >> VersionOrUntil))
 			continue;
-		if(VersionOrUntil == "v2")
+		if(VersionOrUntil == "v3")
+		{
+			std::string EncodedLogin;
+			if(!(Row >> Record.m_Until >> EncodedLogin >> Ip >> TimeoutHash >> NameHash))
+				continue;
+			if(EncodedLogin != "-")
+			{
+				char aDecodedLogin[64];
+				const int DecodedLength = str_base64_decode(aDecodedLogin, sizeof(aDecodedLogin) - 1, EncodedLogin.c_str());
+				if(DecodedLength <= 0 || DecodedLength >= (int)sizeof(aDecodedLogin))
+					continue;
+				bool ContainsNull = false;
+				for(int i = 0; i < DecodedLength; i++)
+					ContainsNull |= aDecodedLogin[i] == '\0';
+				if(ContainsNull)
+					continue;
+				aDecodedLogin[DecodedLength] = '\0';
+				if(!str_utf8_check(aDecodedLogin))
+					continue;
+				Login = aDecodedLogin;
+			}
+		}
+		else if(VersionOrUntil == "v2")
 		{
 			if(!(Row >> Record.m_Until >> Login >> Ip >> TimeoutHash >> NameHash))
 				continue;
@@ -4773,9 +4797,12 @@ bool CBrainTeeManager::SaveJails() const
 			if(aReason[i] == '\r' || aReason[i] == '\n' || aReason[i] == '\t')
 				aReason[i] = ' ';
 		}
+		char aEncodedLogin[128] = "-";
+		if(Record.m_aLogin[0])
+			str_base64(aEncodedLogin, sizeof(aEncodedLogin), Record.m_aLogin, str_length(Record.m_aLogin));
 		char aLine[640];
-		str_format(aLine, sizeof(aLine), "v2 %lld %s %s %s %s %s\n", (long long)Record.m_Until,
-			Record.m_aLogin[0] ? Record.m_aLogin : "-",
+		str_format(aLine, sizeof(aLine), "v3 %lld %s %s %s %s %s\n", (long long)Record.m_Until,
+			aEncodedLogin,
 			Record.m_aIp[0] ? Record.m_aIp : "-",
 			Record.m_aTimeoutHash[0] ? Record.m_aTimeoutHash : "-",
 			Record.m_aNameHash[0] ? Record.m_aNameHash : "-", aReason);

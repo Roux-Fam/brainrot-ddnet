@@ -13,6 +13,7 @@ enum class EBrainTeeRarity
 	MYTHIC,
 	BRAINROT_GOD,
 	SECRET,
+	OG,
 	NUM
 };
 
