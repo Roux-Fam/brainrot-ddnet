@@ -64,6 +64,8 @@ static constexpr float BOUNCE_BONUS_SECONDS = 0.4f;
 static constexpr int MAX_BOUNCES = 5;
 static constexpr int MAX_VICTIMS = 4;
 static constexpr float RADIUS = 56.0f;
+static constexpr float COLLISION_RADIUS = 18.0f;
+static constexpr float MAX_MOVE_STEP = 4.0f;
 static constexpr float SPEED = 720.0f;
 static constexpr int VISUAL_SEGMENTS = 12;
 }
@@ -187,7 +189,40 @@ class CBurbulatorBall : public CEntity
 	std::array<vec2, BurbulatorWeapon::MAX_VICTIMS> m_aVictimFallbackPos{};
 	int m_NumVictims = 0, m_Owner = -1, m_StartTick = 0, m_Bounces = 0;
 	vec2 m_Vel;
-	vec2 m_LastBouncePos = vec2(1e9f, 1e9f);
+
+	static bool IntersectsClosedDoorAt(CGameContext *pGameServer, vec2 Pos)
+	{
+		CStealTeeBaseManager *pBases = pGameServer->StealTeeManager()->Bases();
+		for(int BaseId = 0; BaseId < pBases->NumBases(); BaseId++)
+		{
+			const SStealTeeBase *pBase = pBases->GetBase(BaseId);
+			if(!pBase || !pBase->m_HasDoor || !pBases->IsDoorClosed(BaseId))
+				continue;
+			const float MinY = std::min(pBase->m_DoorTop.y, pBase->m_DoorBottom.y) - BurbulatorWeapon::COLLISION_RADIUS;
+			const float MaxY = std::max(pBase->m_DoorTop.y, pBase->m_DoorBottom.y) + BurbulatorWeapon::COLLISION_RADIUS;
+			if(absolute(Pos.x - pBase->m_DoorTop.x) <= BurbulatorWeapon::COLLISION_RADIUS && Pos.y >= MinY && Pos.y <= MaxY)
+				return true;
+		}
+		return false;
+	}
+
+	static bool PositionBlockedImpl(CGameContext *pGameServer, vec2 Pos)
+	{
+		constexpr int SampleStep = 4;
+		constexpr int Radius = (int)BurbulatorWeapon::COLLISION_RADIUS;
+		for(int Y = -Radius; Y <= Radius; Y += SampleStep)
+			for(int X = -Radius; X <= Radius; X += SampleStep)
+				if(X * X + Y * Y <= Radius * Radius && pGameServer->Collision()->CheckPoint(Pos + vec2(X, Y)))
+					return true;
+		for(int i = 0; i < 24; i++)
+		{
+			const float Angle = 2.0f * pi * i / 24.0f;
+			if(pGameServer->Collision()->CheckPoint(Pos + vec2(std::cos(Angle), std::sin(Angle)) * BurbulatorWeapon::COLLISION_RADIUS))
+				return true;
+		}
+		return IntersectsClosedDoorAt(pGameServer, Pos);
+	}
+
 	bool IntersectsClosedDoor(vec2 From, vec2 To, vec2 *pColPos, vec2 *pBeforePos)
 	{
 		CStealTeeBaseManager *pBases = GameServer()->StealTeeManager()->Bases();
@@ -277,6 +312,8 @@ class CBurbulatorBall : public CEntity
 		m_MarkedForDestroy = true;
 	}
 public:
+	static bool PositionBlocked(CGameContext *pGameServer, vec2 Pos) { return PositionBlockedImpl(pGameServer, Pos); }
+
 	CBurbulatorBall(CGameWorld *pWorld, vec2 Pos, vec2 Direction, int Owner) : CEntity(pWorld, CGameWorld::ENTTYPE_LASER, false, Pos), m_Owner(Owner), m_StartTick(Server()->Tick()), m_Vel((length(Direction) > 0.01f ? normalize(Direction) : vec2(0.0f, -1.0f)) * BurbulatorWeapon::SPEED)
 	{
 		for(auto &Id : m_aSnapIds) Id = Server()->SnapNewId();
@@ -287,36 +324,34 @@ public:
 	{
 		const float LifeSeconds = BurbulatorWeapon::BASE_LIFE_SECONDS + m_Bounces * BurbulatorWeapon::BOUNCE_BONUS_SECONDS;
 		if(Server()->Tick() - m_StartTick >= (int)(LifeSeconds * Server()->TickSpeed())) { Explode(); return; }
-		vec2 Next = m_Pos + m_Vel / (float)Server()->TickSpeed(), ColPos, BeforePos;
-		const bool DoorHit = IntersectsClosedDoor(m_Pos, Next, &ColPos, &BeforePos);
-		if(DoorHit || GameServer()->Collision()->IntersectLine(m_Pos, Next, &ColPos, &BeforePos))
+		const vec2 Delta = m_Vel / (float)Server()->TickSpeed();
+		const int MoveSteps = std::max(1, (int)std::ceil(length(Delta) / BurbulatorWeapon::MAX_MOVE_STEP));
+		const vec2 MoveStep = Delta / (float)MoveSteps;
+		for(int Step = 0; Step < MoveSteps; Step++)
 		{
-			// Do not count repeated contacts caused by a position still touching
-			// the same surface as multiple bounces.
-			if(distance(ColPos, m_LastBouncePos) > 8.0f)
+			const vec2 Candidate = m_Pos + MoveStep;
+			if(!PositionBlockedImpl(GameServer(), Candidate))
 			{
-				m_Bounces++;
-				m_LastBouncePos = ColPos;
+				m_Pos = Candidate;
+				continue;
 			}
+			const bool BlockX = PositionBlockedImpl(GameServer(), vec2(m_Pos.x + MoveStep.x, m_Pos.y));
+			const bool BlockY = PositionBlockedImpl(GameServer(), vec2(m_Pos.x, m_Pos.y + MoveStep.y));
+			if(BlockX) m_Vel.x = -m_Vel.x;
+			if(BlockY) m_Vel.y = -m_Vel.y;
+			if(!BlockX && !BlockY) m_Vel = -m_Vel;
+			m_Bounces++;
 			if(m_Bounces > BurbulatorWeapon::MAX_BOUNCES) { Explode(); return; }
-			if(DoorHit || absolute(ColPos.x - BeforePos.x) > absolute(ColPos.y - BeforePos.y)) m_Vel.x = -m_Vel.x; else m_Vel.y = -m_Vel.y;
-			// Place the ball on the free side of the surface, in the direction
-			// of the reflected velocity. This prevents repeated intersection with
-			// the same wall/floor and the visual ring getting stuck in textures.
-			vec2 PushDir = normalize(m_Vel);
-			if(length(PushDir) < 0.1f)
-				PushDir = normalize(BeforePos - ColPos);
-			if(length(PushDir) < 0.1f)
-				PushDir = vec2(0.0f, -1.0f);
-			m_Pos = ColPos + PushDir * 8.0f;
+			break;
 		}
-		else m_Pos = Next;
 		CEntity *apEnts[MAX_CLIENTS];
 		const int Num = GameWorld()->FindEntities(m_Pos, BurbulatorWeapon::RADIUS, apEnts, MAX_CLIENTS, CGameWorld::ENTTYPE_CHARACTER);
 		for(int i = 0; i < Num && m_NumVictims < BurbulatorWeapon::MAX_VICTIMS; i++)
 		{
 			CCharacter *pChr = static_cast<CCharacter *>(apEnts[i]); if(!pChr || !pChr->IsAlive() || pChr->GetPlayer()->GetCid() == m_Owner) continue;
 			bool Known = false; for(int j = 0; j < m_NumVictims; j++) Known |= m_aVictims[j] == pChr->GetPlayer()->GetCid(); if(Known) continue;
+			vec2 ColPos, BeforePos;
+			if(GameServer()->Collision()->IntersectLine(m_Pos, pChr->m_Pos, &ColPos, &BeforePos) || IntersectsClosedDoor(m_Pos, pChr->m_Pos, &ColPos, &BeforePos)) continue;
 			m_aVictimFallbackPos[m_NumVictims] = pChr->m_Pos;
 			m_aVictims[m_NumVictims++] = pChr->GetPlayer()->GetCid(); pChr->SetCollisionDisabled(true); pChr->SetHookHitDisabled(true);
 		}
@@ -1711,6 +1746,13 @@ void CCharacter::FireWeapon()
 				const int Left = std::max(1, (m_BurbulatorCooldownUntilTick - Server()->Tick() + Server()->TickSpeed() - 1) / Server()->TickSpeed());
 				if(m_BurbulatorCooldownNoticeTick < 0) { char aBuf[256]; str_format(aBuf, sizeof(aBuf), "Burbulator cooldown: %d sec                                                                                                                                                 ", Left); GameServer()->SendBroadcast(aBuf, m_pPlayer->GetCid()); m_BurbulatorCooldownNoticeTick = Server()->Tick(); }
 				m_ReloadTimer = std::max(1, Server()->TickSpeed() / 5); break;
+			}
+			vec2 ColPos, BeforePos;
+			if(CBurbulatorBall::PositionBlocked(GameServer(), ProjStartPos) || GameServer()->Collision()->IntersectLine(m_Pos, ProjStartPos, &ColPos, &BeforePos))
+			{
+				GameServer()->SendBroadcast("Burbulator: move away from the wall", m_pPlayer->GetCid());
+				m_ReloadTimer = std::max(1, Server()->TickSpeed() / 5);
+				break;
 			}
 			new CBurbulatorBall(GameWorld(), ProjStartPos, Direction, m_pPlayer->GetCid());
 			GameServer()->CreateSound(m_Pos, SOUND_GRENADE_FIRE, TeamMask());

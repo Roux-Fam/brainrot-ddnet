@@ -108,17 +108,25 @@ void CStealTeeLobby::ParseServersConfig()
         auto ParseList = [&](const char *pConfig, bool RedirectTarget) {
                 char aConfig[512];
                 str_copy(aConfig, pConfig);
-                char *pSave = nullptr;
-                for(char *pEntry = strtok_r(aConfig, ",", &pSave); pEntry; pEntry = strtok_r(nullptr, ",", &pSave))
+                char *pEntry = aConfig;
+                while(pEntry)
                 {
-                        while(*pEntry == ' ')
-                                pEntry++;
-                        char *pLastColon = strrchr(pEntry, ':');
+                        char *pNext = strchr(pEntry, ',');
+                        if(pNext)
+                        {
+                                *pNext = '\0';
+                                pNext++;
+                        }
+                        char *pCurrent = pEntry;
+                        pEntry = pNext;
+                        while(*pCurrent == ' ')
+                                pCurrent++;
+                        char *pLastColon = strrchr(pCurrent, ':');
                         if(!pLastColon)
                                 continue;
                         *pLastColon = '\0';
                         const int Port = str_toint(pLastColon + 1);
-                        char *pMidColon = strrchr(pEntry, ':');
+                        char *pMidColon = strrchr(pCurrent, ':');
                         if(!pMidColon || Port <= 0)
                                 continue;
                         *pMidColon = '\0';
@@ -133,7 +141,7 @@ void CStealTeeLobby::ParseServersConfig()
                         }
 
                         SServer Server;
-                        Server.m_Name = pEntry;
+                        Server.m_Name = pCurrent;
                         Server.m_Host = pMidColon + 1;
                         Server.m_Port = Port;
                         Server.m_RedirectTarget = RedirectTarget;
